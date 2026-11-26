@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.agent.pii import mask_pii
-from app.api import manager
+from app.api import kp_customer, manager
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 
@@ -134,7 +134,11 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
     def healthz():
         from app.api.deps import WIRING  # noqa: PLC0415
         a = get_agent()
-        return {"ok": True, "model": getattr(a.llm, "model", None), "mode": a.mode, "wiring": WIRING}
+        out = {"ok": True, "model": getattr(a.llm, "model", None), "mode": a.mode, "wiring": WIRING}
+        status = getattr(a.llm, "status", None)
+        if callable(status):  # app/agent/failover.py: the provider chain and the providers marked down
+            out["llm_chain"] = status()
+        return out
 
     @app.post("/api/chat")
     async def chat(body: ChatIn, request: Request):
@@ -195,7 +199,7 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
                 s_["args"] = _mask_args(s_["args"])
         public = {k: d.get(k) for k in ("id", "status", "created", "updated", "handoff_code", "confidence")}
         return {"dialog": public, "status": public_status(d), "messages": msgs, "slots": d["slots"], "steps": steps,
-                "masked": not raw}
+                "masked": not raw, "kp_customer": kp_customer.public_customer(kp_customer.get_customer(st, dialog_id))}
 
     @app.get("/version")
     def version():
@@ -204,12 +208,16 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
     @app.get("/kp/{name}")
     def kp_file(name: str):
         kp_id = name.removesuffix(".pdf")
-        kp = get_agent().store.get_kp(kp_id)
+        a = get_agent()
+        kp = a.store.get_kp(kp_id)
         if not kp or not Path(kp["path"]).exists():
             raise HTTPException(404, "нет КП")
-        return FileResponse(kp["path"], media_type="application/pdf", filename=f"KP_{kp_id}.pdf")
+        # the version with the client's requisites when the dialog has them (app/api/kp_customer.py)
+        return FileResponse(kp_customer.kp_path(a, kp), media_type="application/pdf", filename=f"KP_{kp_id}.pdf",
+                            headers={"Cache-Control": "no-cache"})
 
     app.include_router(manager.router)
+    app.include_router(kp_customer.router)
     from app.webim.adapter import router as webim_router  # noqa: PLC0415  (Webim external bot, docs/WEBIM.md)
     app.include_router(webim_router)
     web = Path(web_dir)

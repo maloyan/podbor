@@ -22,6 +22,8 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from app.kp.requisites import customer_line
+
 FONT_DIR = Path(__file__).with_name("fonts")
 FONT = "DejaVuSans"
 FONT_BOLD = "DejaVuSans-Bold"
@@ -157,6 +159,13 @@ def _p(text: str, style: ParagraphStyle) -> Paragraph:
     return Paragraph(escape(text), style)
 
 
+def _customer_par(customer: dict, style: ParagraphStyle) -> Paragraph:
+    """«Заказчик: <company>,» on the first line, «ИНН …, КПП …» on the second (no break inside a number)."""
+    line = customer_line(customer)
+    head, _, tail = line.partition(", ИНН ")
+    return Paragraph(f"{escape(head)},<br/>ИНН {escape(tail)}", style)
+
+
 def article_column(articles: list[str]) -> tuple[float, float]:
     """Width (points) and font size for the article column so that no article wraps.
 
@@ -185,11 +194,14 @@ def build_kp(
     issue_date: date | None = None,
     price_date: date | None = None,
     discount: dict | None = None,
+    customer: dict | None = None,
 ) -> KPResult:
     """Write the draft КП PDF and return its path, id, total and computed lines.
 
     price_date = date of the feed the prices come from (default: the document date). It is printed
     in place of the tax sentence when any VAT cell is unknown.
+    customer = {company, inn, kpp} checked by app/kp/requisites.validate: the row «Заказчик: …, ИНН …, КПП …»
+    takes the place of «Куда: [Наименование заказчика]» of the template.
     """
     lines, total, vat_total = compute_lines(items)
     disc = discount_rows(total, discount, lines)
@@ -221,7 +233,7 @@ def build_kp(
     left = [_p("ПАО «Софтлайн»", company)] + [_p(t, small) for t in ADDRESS_LINES]
     right_col = [
         Spacer(1, 6),
-        _p(f"Куда: {client_name or MANAGER}", right),
+        _customer_par(customer, right) if customer else _p(f"Куда: {client_name or MANAGER}", right),
         Spacer(1, 6),
         _p(f"Исх. № бн от {issue:%d.%m.%Y}.", right),
     ]
@@ -240,7 +252,9 @@ def build_kp(
         # A plain string cell never wraps, so the article stays one token for a reader and for text extraction.
         name_cell = [_p(ln.name, cell)]
         if ln.note:
-            name_cell.append(_p(f"{ln.quantity} шт. ({ln.note})", note_style))
+            # the agent tool may send the note already as «1 шт. (пакет на 50 ПК)»: do not wrap it twice
+            note = ln.note if ln.note.startswith(f"{ln.quantity} шт.") else f"{ln.quantity} шт. ({ln.note})"
+            name_cell.append(_p(note, note_style))
         rows.append([
             ln.article,
             name_cell,

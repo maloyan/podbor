@@ -33,7 +33,8 @@
   var REASON_RU = {
     no_price: "цены нет на сайте", not_in_catalog: "продукта нет в каталоге", special_terms: "особые условия",
     tender: "закупка по тендеру", documents: "нужны документы", client_request: "вы позвали оператора",
-    low_confidence: "нужна проверка человеком", checker_fallback: "нужна проверка человеком"
+    low_confidence: "нужна проверка человеком", checker_fallback: "нужна проверка человеком",
+    model_unavailable: "ответит человек"
   };
   var PATH_RU = {
     fast_exact: "быстрый путь, без модели", fast_kb: "быстрый путь, без модели", fast_operator: "быстрый путь, без модели",
@@ -330,7 +331,7 @@
   var hoText = el("div", "pw-ho-text");
   var hoMain = el("div", "pw-ho-main");
   hoText.appendChild(hoMain);
-  hoText.appendChild(el("div", "pw-ho-sub", "Можно писать дальше: агент ответит сразу, оператор видит весь диалог."));
+  hoText.appendChild(el("div", "pw-ho-sub", "Можно писать дальше: оператор видит весь диалог."));
   hoBar.appendChild(hoText);
   hoBar.appendChild(el("span", "pw-ho-pulse"));
   composer.appendChild(opBar);
@@ -382,23 +383,26 @@
     updateOp();
     if (!b) input.focus();
   }
-  // First screen: the whole scope in one line + 4 starters (selection, price by article, after purchase, operator)
+  // First screen: the scope in one line + the customer's two check requests (task slide) + two everyday ones.
+  // The operator button is always visible under the log, so it is not repeated here.
   var STARTERS = [
-    ["Подобрать продукт", "не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников"],
+    ["Подбор по задаче", "не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников"],
+    ["Точная версия", "нужен MDaemon Standard"],
     ["Цена по артикулу", "сколько стоит KL4863RAQFS на 50 узлов?"],
-    ["Где мой ключ?", "оплатили счёт вчера, когда придёт ключ?"],
-    ["Позвать оператора", null]
+    ["После покупки", "оплатили счёт вчера, когда придёт ключ?"]
   ];
   function showEmpty() {
     var e = el("div", "pw-empty");
     e.appendChild(el("b", null, "Здравствуйте!"));
-    e.appendChild(el("p", null, "Помогу подобрать продукт, назову цену и наличие, подскажу про оплату, ключи и документы. Оператор — в один клик."));
+    e.appendChild(el("p", null, "Подберу продукт из каталога Store, посчитаю сумму и подготовлю черновик КП. Нужен человек: кнопка «Позвать оператора» внизу."));
+    e.appendChild(el("div", "pw-starters-label", "Например:"));
     var q = el("div", "pw-starters");
     STARTERS.forEach(function (s) {
-      var b = el("button", s[1] ? null : "pw-qr-op", s[0]);
+      var b = el("button");
       b.type = "button";
-      if (s[1]) b.title = s[1];
-      b.addEventListener("click", function () { if (busy) return; if (s[1]) send(s[1]); else callOperator(); });
+      b.appendChild(el("span", "pw-starter-text", s[1]));
+      b.appendChild(el("span", "pw-starter-tag", s[0]));
+      b.addEventListener("click", function () { if (!busy) send(s[1]); });
       q.appendChild(b);
     });
     e.appendChild(q);
@@ -504,8 +508,6 @@
       var mt = listText(miss);
       out.push(["pw-card-miss", Array.isArray(miss) ? "не закрывает: " + mt : mt]);
     }
-    var cov = covers(c);
-    if (cov) out.push(["pw-card-covers", cov]);
     var bn = buyerShort(c.buyer_note);
     if (bn) out.push(["pw-card-buyer", bn, String(c.buyer_note)]);
     return out;
@@ -533,6 +535,12 @@
     var art = cardField(c, ["article", "vendor_code", "vendorCode"]);
     if (!art && c.offer_id) art = "ID Store " + c.offer_id;
     if (art) metaRow.appendChild(el("span", "pw-card-art", art));
+    // «российское ПО»: the catalog flag (vendor in the registry list), sent by the server as is_russian
+    if (c.is_russian === true || c.is_russian === 1 || c.russian === true) {
+      var ru = el("span", "pw-card-ru", "российское ПО");
+      ru.title = "Продукт российского разработчика (по данным каталога)";
+      metaRow.appendChild(ru);
+    }
     card.appendChild(metaRow);
     var priceBox = el("div", "pw-card-price");
     var unitPrice = c.unit_price != null ? c.unit_price : c.price;
@@ -551,6 +559,9 @@
       } else if (!/^пакет/.test(covers(c))) {
         priceBox.appendChild(el("div", "pw-card-unit", hasZa ? money(unitPrice) + " " + unit : money(unitPrice) + " за " + unit));
       }
+      // what the sum buys: «пакет на 50 ПК», «для 50 узлов» (was in the fit line, where it was cut off)
+      var cv = covers(c);
+      if (cv && (/^пакет/.test(cv) || +qty <= 1)) priceBox.appendChild(el("div", "pw-card-covers", cv));
     } else {
       priceBox.appendChild(el("div", "pw-card-total", money(unitPrice)));
       priceBox.appendChild(el("div", "pw-card-unit", hasZa ? unit : "за " + unit));
@@ -684,6 +695,7 @@
       }
       f.appendChild(ft);
       m.appendChild(f);
+      m.appendChild(kpReqBlock(f));
     }
     if (ans.handoff) {
       var n = el("div", "pw-notice");
@@ -706,6 +718,180 @@
       });
       m.appendChild(q);
     }
+  }
+
+  // ---------- «Реквизиты для КП» (company, ИНН, КПП for the «Заказчик» row of the КП) ----------
+  // The organizer: the КП needs the same fields as an order. Optional: a КП with no requisites is a valid draft,
+  // the manager adds them. Posted to POST /api/dialogs/{id}/kp/customer, never to the chat (the model never sees
+  // them). Same checks as app/kp/requisites.py; the server checks again.
+  var FORM_KEY = KEY + ".kpform";
+  var kpCustomer = null;   // {company, inn, kpp, line} saved on the server
+  var kpEditing = false;
+  function reqCheck(company, inn, kpp) {
+    var errs = {};
+    var name = String(company || "").replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim();
+    if (name.length < 2) errs.company = "Укажите название компании";
+    else if (name.length > 200) errs.company = "Название: не больше 200 знаков";
+    var v = String(inn || "").replace(/[\s -]/g, "");
+    var ctl = function (w, n) {
+      var t = 0;
+      for (var i = 0; i < w.length; i++) t += +v.charAt(i) * w[i];
+      return t % 11 % 10 === +v.charAt(n);
+    };
+    var e = null;
+    if (!v) e = "Укажите ИНН";
+    else if (!/^\d+$/.test(v) || (v.length !== 10 && v.length !== 12)) e = "ИНН: 10 или 12 цифр";
+    else if (v.length === 10 ? !ctl([2, 4, 10, 3, 5, 9, 4, 6, 8], 9)
+             : !(ctl([7, 2, 4, 10, 3, 5, 9, 4, 6, 8], 10) && ctl([3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8], 11))) {
+      e = "ИНН с ошибкой: не сходится контрольное число";
+    }
+    if (e) errs.inn = e;
+    var k = String(kpp || "").trim().toUpperCase() || null;
+    if (v.length === 12 && !e) k = null;
+    else if (v.length !== 12) {
+      if (!k) errs.kpp = "Укажите КПП";
+      else if (!/^\d{4}[0-9A-Z]{2}\d{3}$/.test(k)) errs.kpp = "КПП: 9 знаков, например 773601001";
+    }
+    return { ok: !Object.keys(errs).length, req: { company: name, inn: v, kpp: k }, errors: errs };
+  }
+  window.PodborReqCheck = window.PodborReqCheck || reqCheck;
+  function custLine(c) {
+    if (!c) return "";
+    return c.line || ("Заказчик: " + c.company + ", ИНН " + c.inn + (c.kpp ? ", КПП " + c.kpp : ""));
+  }
+  function formDraft() { try { return JSON.parse(store("get", FORM_KEY) || "null") || {}; } catch (e) { return {}; } }
+  function postCustomer(body) {
+    if (MOCK) return loadMock().then(function () { return window.PodborMock.kpCustomer(dialogId, body); });
+    return fetch(API + "/api/dialogs/" + encodeURIComponent(dialogId) + "/kp/customer", {
+      method: "POST", headers: keyHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (r.ok) return j;
+        var err = new Error(typeof j.detail === "string" ? j.detail : (j.detail && j.detail.message) || ("HTTP " + r.status));
+        err.fields = j.detail && j.detail.errors;
+        throw err;
+      });
+    });
+  }
+  function kpReqBlock(fileEl) {
+    // only the newest КП card keeps the form
+    Array.prototype.forEach.call(log.querySelectorAll(".pw-kpreq"), function (x) { x.remove(); });
+    var box = el("div", "pw-kpreq");
+    function setFile(url) {
+      if (url) fileEl.href = /^https?:/i.test(url) ? url : API + url;
+      var sub = fileEl.querySelector(".pw-file-cust");
+      if (kpCustomer) {
+        if (!sub) { sub = el("div", "pw-file-cust"); fileEl.querySelector(".pw-file-name").parentNode.appendChild(sub); }
+        sub.textContent = custLine(kpCustomer);
+      } else if (sub) sub.remove();
+    }
+    function draw() {
+      box.textContent = "";
+      setFile(null);
+      if (kpCustomer && !kpEditing) {
+        var row = el("div", "pw-kpreq-done");
+        row.appendChild(el("span", null, "Реквизиты добавлены в КП"));
+        var ed = el("button", "pw-linkbtn", "Изменить");
+        ed.type = "button";
+        ed.addEventListener("click", function () { kpEditing = true; draw(); });
+        row.appendChild(ed);
+        box.appendChild(row);
+        return;
+      }
+      var dr = formDraft();
+      var src = kpEditing && kpCustomer ? { company: kpCustomer.company, inn: kpCustomer.inn, kpp: kpCustomer.kpp || "" } : dr;
+      var form = el("form", "pw-kpform");
+      form.noValidate = true;
+      var head = el("div", "pw-kpform-head");
+      head.appendChild(el("b", null, "Реквизиты для КП"));
+      head.appendChild(el("span", null, "необязательно: иначе их добавит менеджер"));
+      form.appendChild(head);
+      var fields = {};
+      function field(name, label, attrs) {
+        var w = el("label", "pw-fld pw-fld-" + name);
+        w.appendChild(el("span", "pw-fld-label", label));
+        var i = el("input");
+        i.name = name;
+        Object.keys(attrs).forEach(function (k) { i.setAttribute(k, attrs[k]); });
+        i.value = src[name] || "";
+        w.appendChild(i);
+        var er = el("span", "pw-fld-err");
+        er.id = "pw-err-" + name;
+        i.setAttribute("aria-describedby", er.id);
+        w.appendChild(er);
+        fields[name] = { wrap: w, input: i, err: er };
+        return w;
+      }
+      form.appendChild(field("company", "Компания", { autocomplete: "organization", maxlength: "200", placeholder: "ООО «Ромашка»" }));
+      var row2 = el("div", "pw-kpform-row");
+      row2.appendChild(field("inn", "ИНН", { inputmode: "numeric", autocomplete: "off", maxlength: "14", placeholder: "10 или 12 цифр" }));
+      row2.appendChild(field("kpp", "КПП", { autocomplete: "off", maxlength: "9", placeholder: "9 знаков" }));
+      form.appendChild(row2);
+      var act = el("div", "pw-kpform-act");
+      var btn = el("button", "pw-kpform-btn", "Добавить в КП");
+      btn.type = "submit";
+      act.appendChild(btn);
+      if (kpEditing) {
+        var cancel = el("button", "pw-linkbtn", "Отмена");
+        cancel.type = "button";
+        cancel.addEventListener("click", function () { kpEditing = false; draw(); });
+        act.appendChild(cancel);
+      }
+      var formErr = el("span", "pw-fld-err pw-form-err");
+      formErr.setAttribute("role", "alert");
+      act.appendChild(formErr);
+      form.appendChild(act);
+      // КПП is only for a 10-digit ИНН (an organization); an ИП (12 digits) has none
+      function syncKpp() {
+        var v = fields.inn.input.value.replace(/[\s -]/g, "");
+        fields.kpp.wrap.hidden = v.length === 12;
+      }
+      function showErr(errs) {
+        Object.keys(fields).forEach(function (k) {
+          fields[k].err.textContent = (errs && errs[k]) || "";
+          fields[k].input.setAttribute("aria-invalid", errs && errs[k] ? "true" : "false");
+        });
+      }
+      Object.keys(fields).forEach(function (k) {
+        fields[k].input.addEventListener("input", function () {
+          if (!kpEditing) {
+            var d = formDraft(); d[k] = fields[k].input.value; store("set", FORM_KEY, JSON.stringify(d));
+          }
+          if (fields[k].err.textContent) { fields[k].err.textContent = ""; fields[k].input.setAttribute("aria-invalid", "false"); }
+          if (k === "inn") syncKpp();
+        });
+      });
+      syncKpp();
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        formErr.textContent = "";
+        var chk = reqCheck(fields.company.input.value, fields.inn.input.value, fields.kpp.input.value);
+        showErr(chk.errors);
+        if (!chk.ok) {
+          var first = ["company", "inn", "kpp"].filter(function (k) { return chk.errors[k]; })[0];
+          if (first) fields[first].input.focus();
+          return;
+        }
+        if (!dialogId) { formErr.textContent = "Диалог не найден: начните заново"; return; }
+        btn.disabled = true;
+        btn.textContent = "Добавляю…";
+        postCustomer(chk.req).then(function (out) {
+          kpCustomer = Object.assign({}, out.customer, { line: out.customer_line });
+          kpEditing = false;
+          store("del", FORM_KEY);
+          draw();
+          setFile(out.kp_url);
+        }, function (err) {
+          btn.disabled = false;
+          btn.textContent = "Добавить в КП";
+          if (err && err.fields) showErr(err.fields);
+          else formErr.textContent = "Не удалось сохранить" + (err && err.message ? ": " + short(err.message, 80) : "");
+        });
+      });
+      box.appendChild(form);
+    }
+    draw();
+    return box;
   }
 
   function retireQuickReplies() {
@@ -733,7 +919,12 @@
       body: JSON.stringify(body),
       signal: signal
     }).then(function (res) {
-      if (!res.ok) throw new Error("HTTP " + res.status);
+      if (!res.ok) {
+        // the server explains in Russian (429 «слишком много сообщений…», 413, 403): show its words
+        return res.json().catch(function () { return {}; }).then(function (j) {
+          throw new Error(typeof j.detail === "string" ? j.detail : "сервер ответил ошибкой " + res.status);
+        });
+      }
       if (!res.body || !res.body.getReader) throw new Error("no stream");
       var reader = res.body.getReader();
       var dec = new TextDecoder();
@@ -927,9 +1118,12 @@
         if (steps.length) m.insertBefore(buildStepsToggle(steps), m.firstChild);
       }
       var box = el("div", "pw-error");
+      // a browser network error («Failed to fetch», «Load failed», «NetworkError…») is not for the client
+      var offline = kind === "network" && (!msg || /fetch|network|load failed|no stream/i.test(msg));
       var txt = kind === "timeout" ? "Агент не ответил за " + Math.round(IDLE_TIMEOUT_MS / 1000) + " с."
         : kind === "empty" ? "Ответ не пришёл целиком."
-        : "Не удалось получить ответ" + (msg ? ": " + short(msg, 80) : ".");
+        : offline ? "Нет связи с сервером. Проверьте интернет и повторите."
+        : "Не удалось получить ответ: " + short(msg, 80);
       box.appendChild(el("span", null, txt));
       var r = el("button", null, "Повторить");
       r.type = "button";
@@ -972,7 +1166,7 @@
     opBtn.disabled = busy || wait;
     opTxt.textContent = "Позвать оператора";
     opState.textContent = "";
-    input.placeholder = wait ? "Допишите вопрос: агент ответит, оператор увидит" : "Опишите задачу или назовите продукт";
+    input.placeholder = wait ? "Допишите вопрос" : "Опишите задачу или назовите продукт";
   }
   function enterHandoff(code) {
     waitState = "handoff";
@@ -1019,7 +1213,9 @@
       m.remove();
       setBusy(false);
       var box = el("div", "pw-error");
-      box.appendChild(el("span", null, "Не удалось позвать оператора" + (err && err.message ? ": " + short(err.message, 60) : ".")));
+      var em = err && err.message;
+      box.appendChild(el("span", null, !em || /fetch|network|load failed/i.test(em) ? "Нет связи с сервером: оператора позвать не удалось."
+        : "Не удалось позвать оператора: " + short(em, 60)));
       var r = el("button", null, "Повторить");
       r.type = "button";
       r.addEventListener("click", function () { box.remove(); callOperator(); });
@@ -1037,6 +1233,7 @@
     return fetchDialog(dialogId).then(function (d) {
       if (!d) { dialogId = null; dialogKey = null; store("del", KEY); store("del", DKEY); showEmpty(); return; }
       var msgs = d.messages || [];
+      kpCustomer = d.kp_customer || null;
       // Steps carry a turn number; the k-th agent answer gets the k-th group of steps.
       var groups = [], byTurn = {};
       (d.steps || []).forEach(function (s) {
@@ -1156,6 +1353,9 @@
     dialogKey = null;
     store("del", CODE_KEY);
     store("del", DKEY);
+    store("del", FORM_KEY);
+    kpCustomer = null;
+    kpEditing = false;
     updateOp();
     serverCount = 0;
     store("del", PENDING_KEY);

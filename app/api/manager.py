@@ -31,16 +31,35 @@ class Reply(BaseModel):
     author: str | None = None     # manager name for the entry; else header X-Manager-Name
 
 
+def with_questions(st, rows: list[dict]) -> list[dict]:
+    """Add `question` = the last client message (PII-masked) to each row: the list shows what the client asked,
+    not a 32-hex id."""
+    if not rows or not hasattr(st, "db"):
+        return rows
+    with st.lock:
+        got = st.db.execute(
+            "SELECT dialog_id, masked, content FROM messages WHERE id IN "
+            "(SELECT MAX(id) FROM messages WHERE role='user' GROUP BY dialog_id)").fetchall()
+    from app.agent.pii import mask_pii  # noqa: PLC0415
+    last = {r[0]: r[1] or mask_pii(r[2] or "") for r in got}
+    for r in rows:
+        q = last.get(r.get("dialog_id") or r.get("id"))
+        if q:
+            r["question"] = q[:200]
+    return rows
+
+
 @router.get("/queue", dependencies=[Depends(require_token)])
 def queue(request: Request):
     st = _agent(request).store
     dialogs = [d for d in st.list_dialogs() if d["status"] == "handoff" or d["has_draft"]]
-    return {"dialogs": dialogs, "kps": st.kps(status="draft")}
+    return {"dialogs": with_questions(st, dialogs), "kps": with_questions(st, st.kps(status="draft"))}
 
 
 @router.get("/dialogs", dependencies=[Depends(require_token)])
 def dialogs(request: Request, status: str | None = None):
-    return {"dialogs": _agent(request).store.list_dialogs(status=status)}
+    st = _agent(request).store
+    return {"dialogs": with_questions(st, st.list_dialogs(status=status))}
 
 
 @router.get("/dialogs/{dialog_id}", dependencies=[Depends(require_token)])
@@ -49,7 +68,11 @@ def dialog(request: Request, dialog_id: str):
     d = st.get(dialog_id)
     if not d:
         raise HTTPException(404, "нет диалога")
-    return {"dialog": d, "messages": st.messages(dialog_id), "steps": st.steps(dialog_id)}
+    from app.api import kp_customer  # noqa: PLC0415  (imports this module)
+    kp = kp_customer.last_kp(st, dialog_id)
+    return {"dialog": d, "messages": st.messages(dialog_id), "steps": st.steps(dialog_id),
+            "kp": {"id": kp["id"], "url": f"/kp/{kp['id']}.pdf", "status": kp["status"]} if kp else None,
+            "kp_customer": kp_customer.public_customer(kp_customer.get_customer(st, dialog_id))}
 
 
 @router.post("/dialogs/{dialog_id}/reply", dependencies=[Depends(require_token)])

@@ -77,12 +77,12 @@ def _kp_adapter(build_kp: Any) -> Any:
     """Turn the agent's rows into KPItem and call build_kp of module D; return the PDF path."""
     from app.kp.kp import KPItem  # noqa: PLC0415
 
-    def call(items, client_name, payment_terms, delivery_term, valid_until, discount=None):
+    def call(items, client_name, payment_terms, delivery_term, valid_until, discount=None, customer=None):
         kp_items = [KPItem(article=i["article"], name=i["name"], quantity=int(i["quantity"]),
                            unit_price=i["price"], note=i.get("note")) for i in items]
         res = build_kp(kp_items, client_name=client_name, payment_terms=payment_terms,
                        delivery_term=delivery_term, valid_until=valid_until, out_dir=KP_DIR,
-                       price_date=catalog_price_date(CATALOG_PATH), discount=discount)
+                       price_date=catalog_price_date(CATALOG_PATH), discount=discount, customer=customer)
         return getattr(res, "path", res)
     return call
 

@@ -48,23 +48,23 @@
   }
   var KES_STD = card({
     offer_id: "4986", name: "Kaspersky Endpoint Security для бизнеса Стандартный базовая лицензия на 1 год. Количество узлов",
-    article: "KL4863RAQFS", price: "2715.30", unit: "за единицу", url: "https://store.softline.ru/kaspersky/kl4863laqfs-4986/",
+    article: "KL4863RAQFS", is_russian: true, price: "2715.30", unit: "за единицу", url: "https://store.softline.ru/kaspersky/kl4863laqfs-4986/",
     quantity: 50, total: "135765", covers: 50, covers_text: "для 50 узлов", buyer_note: LEGAL,
     platform: "Windows", fit_text: "закрывает рабочие места и файлы"
   });
   var KES_ADV = card({
     offer_id: "4857", name: "Kaspersky Endpoint Security для бизнеса Расширенный лицензия Base на 1 год по количеству узлов",
-    article: "KL4867RAQFS", price: "3940.20", unit: "за единицу", url: "https://store.softline.ru/kaspersky/kl4867laqfs-4857/",
+    article: "KL4867RAQFS", is_russian: true, price: "3940.20", unit: "за единицу", url: "https://store.softline.ru/kaspersky/kl4867laqfs-4857/",
     quantity: 50, total: "197010", covers: 50, covers_text: "для 50 узлов", buyer_note: LEGAL
   });
   var KS_MAIL = card({
     offer_id: "3850", name: "Kaspersky Security для почтовых серверов базовая лицензия на 1 год по количеству почтовых адресов",
-    article: "KL4313RAQFS", price: "1670.94", unit: "за единицу", url: "https://store.softline.ru/kaspersky/kl4313raqfs-3850/",
+    article: "KL4313RAQFS", is_russian: true, price: "1670.94", unit: "за единицу", url: "https://store.softline.ru/kaspersky/kl4313raqfs-3850/",
     quantity: 50, total: "83547", covers: 50, covers_text: "для 50 почтовых адресов", buyer_note: LEGAL
   });
   var DRWEB_50 = card({
     offer_id: "229556", name: "Доктор Веб Комплексная защита + Центр управления на 1 год на 50 ПК",
-    article: "LBW-BC-12M-50-A3", price: "80818.40", unit: "за пакет на 50", url: "https://store.softline.ru/drweb/lbw-bc-12m-50-a3-229556/",
+    article: "LBW-BC-12M-50-A3", is_russian: true, price: "80818.40", unit: "за пакет на 50", url: "https://store.softline.ru/drweb/lbw-bc-12m-50-a3-229556/",
     quantity: 1, total: "80818.40", covers: 50, covers_text: "пакет на 50 ПК", buyer_note: LEGAL,
     platform: "Windows", fit_text: "закрывает почту, файлы и рабочие места"
   });
@@ -75,7 +75,7 @@
   });
   var MYOFFICE = card({
     offer_id: "502704", name: "МойОфис Стандартный, сертифицированный ФСТЭК, корпоративная лицензия на 1 устройство, бессрочная",
-    article: "X5-STD-CF-3NDNL-A", price: "34810", unit: "за единицу", url: "https://store.softline.ru/ncloudtech/x5-std-cf-3ndnl-a-502704/"
+    article: "X5-STD-CF-3NDNL-A", is_russian: true, price: "34810", unit: "за единицу", url: "https://store.softline.ru/ncloudtech/x5-std-cf-3ndnl-a-502704/"
   });
   var SOLARWINDS = card({
     offer_id: "284573", name: "SolarWinds Security Event Manager, SEM (подписка на 1 год), до 800 узлов",
@@ -454,12 +454,33 @@
       dialog: { id: h.id, status: h.status || "open", handoff_code: h.status === "handoff" ? (h.code || "client_request") : null, confidence: null },
       status: h.status || "open",
       messages: h.messages.map(function (m) { return { ts: m.ts, role: m.role, content: m.content, rendered: m.rendered || null }; }),
-      slots: {}, steps: steps, masked: true
+      slots: {}, steps: steps, masked: true, kp_customer: h.customer || null
     });
   }
 
   function reset() {
     try { window.sessionStorage.removeItem(KEY); } catch (e) { /* storage blocked */ }
+  }
+
+  // POST /api/dialogs/{id}/kp/customer (app/api/kp_customer.py): same checks (widget.js reqCheck), same answer shape
+  function custLine(r) { return "Заказчик: " + r.company + ", ИНН " + r.inn + (r.kpp ? ", КПП " + r.kpp : ""); }
+  function checkReq(body) {
+    var chk = window.PodborReqCheck ? window.PodborReqCheck(body.company, body.inn, body.kpp) : { ok: true, req: body, errors: {} };
+    if (!chk.ok) { var e = new Error("проверьте реквизиты"); e.fields = chk.errors; throw e; }
+    return chk.req;
+  }
+  function kpCustomer(id, body) {
+    return wait(350).then(function () {
+      var h = load();
+      if (!id || h.id !== id) throw new Error("нет доступа к диалогу");
+      var hasKp = h.messages.some(function (m) { return m.rendered && m.rendered.kp_url; });
+      if (!hasKp) throw new Error("в диалоге ещё нет черновика КП");
+      var req = checkReq(body || {});
+      h.customer = Object.assign({}, req, { line: custLine(req), author: "клиент" });
+      save(h);
+      var kp = h.messages.filter(function (m) { return m.rendered && m.rendered.kp_url; }).pop().rendered.kp_url;
+      return { ok: true, customer: req, customer_line: custLine(req), kp_url: kp };
+    });
   }
 
   // ---------------- manager mock: the shapes of app/api/manager.py + app/agent/memory.py ----------------
@@ -685,6 +706,13 @@
       }
       return out;
     }
+    if ((m = /^\/dialogs\/([^/]+)\/kp\/customer$/.exec(p)) && method === "POST") {
+      var dc = DIALOGS.filter(function (y) { return y.id === m[1]; })[0];
+      if (!dc) return null;
+      var rq = checkReq(body || {});
+      dc.customer = Object.assign({}, rq, { line: custLine(rq), author: "менеджер" });
+      return { ok: true, customer: rq, customer_line: custLine(rq), kp_id: "mock-kp-two", kp_url: "mock-kp-two.pdf" };
+    }
     if ((m = /^\/kp\/([^/]+)\/approve$/.exec(p)) && method === "POST") {
       KPS.forEach(function (k) { if (k.id === m[1]) k.status = "approved"; });
       return { id: m[1], status: "approved" };
@@ -696,14 +724,15 @@
       return {
         dialog: Object.assign(row, { slots: x.slots || {}, picks: {}, summary: "", draft: null, handoff_summary: x.handoff_summary || null,
                                      manager_replied: 0, busy_ms: 0, outcome: x.outcome }),
-        messages: x.messages, steps: x.steps || []
+        messages: x.messages, steps: x.steps || [], kp_customer: x.customer || null,
+        kp: KPS.filter(function (k) { return k.dialog_id === x.id; }).map(function (k) { return { id: k.id, url: k.id + ".pdf", status: k.status }; })[0] || null
       };
     }
     return null;
   }
 
   window.PodborMock = {
-    chat: chat, getDialog: getDialog, operator: operator, reset: reset,
+    chat: chat, getDialog: getDialog, operator: operator, reset: reset, kpCustomer: kpCustomer,
     manager: function (method, path, body) {
       return wait(180).then(function () { return manager(method, path, body); });
     }

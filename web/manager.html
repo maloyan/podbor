@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>var WEB_VERSION = "w6-20261126b"; /* bump on every change of web/: widget.js, widget.css, manager.js, mock.js load with ?v= */</script>
+<script>var WEB_VERSION = "w7-20261126a"; /* bump on every change of web/: widget.js, widget.css, manager.js, mock.js load with ?v= */</script>
 <title>Экран менеджера</title>
 <style>
   :root {
@@ -170,6 +170,21 @@
     .tok { margin-left: 0; width: 100%; }
     .tok input { flex: 1; max-width: none; }
   }
+  /* КП requisites (Заказчик) */
+  .btn.sm { padding: 4px 10px; font-size: 12px; }
+  .item-q { font-size: 13px; font-weight: 600; margin: 2px 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .kp-req { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; border-top: 1px solid var(--border); padding-top: 10px; font-size: 13px; }
+  .kp-req-line { font-weight: 600; overflow-wrap: anywhere; }
+  .kp-req-line.none { font-weight: 400; color: var(--muted); }
+  .kp-req-by { font-size: 12px; color: var(--muted); }
+  .req-form { flex: 1; display: grid; grid-template-columns: minmax(180px, 2fr) minmax(120px, 1fr) minmax(110px, 1fr) auto; gap: 8px; align-items: start; }
+  .req-f { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); font-weight: 600; min-width: 0; }
+  .req-f[hidden] { display: none; }
+  .req-f input { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 400; }
+  .req-err { font-style: normal; color: var(--err); font-weight: 400; }
+  .req-err:empty { display: none; }
+  .req-act { display: flex; gap: 6px; align-self: end; padding-bottom: 1px; }
+  @media (max-width: 760px) { .req-form { grid-template-columns: 1fr 1fr; } .req-company { grid-column: 1 / -1; } }
 </style>
 </head>
 <body>

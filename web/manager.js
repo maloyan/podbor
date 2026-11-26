@@ -14,7 +14,8 @@
   var REASONS = [
     ["no_price", "нет цены"], ["not_in_catalog", "нет в каталоге"], ["special_terms", "особые условия"],
     ["tender", "тендер"], ["documents", "документы"], ["client_request", "клиент позвал оператора"],
-    ["low_confidence", "низкая уверенность"], ["checker_fallback", "сбой проверки ответа"]
+    ["low_confidence", "низкая уверенность"], ["checker_fallback", "сбой проверки ответа"],
+    ["model_unavailable", "модель недоступна"]
   ];
   var REASON_RU = {};
   REASONS.forEach(function (r) { REASON_RU[r[0]] = r[1]; });
@@ -86,6 +87,36 @@
       return r.status === 204 ? null : r.json();
     });
   }
+
+  // Requisites of the КП (company, ИНН, КПП): same checks as app/kp/requisites.py and widget.js reqCheck
+  function reqCheck(company, inn, kpp) {
+    var errs = {};
+    var name = String(company || "").replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim();
+    if (name.length < 2) errs.company = "Укажите название компании";
+    else if (name.length > 200) errs.company = "Название: не больше 200 знаков";
+    var v = String(inn || "").replace(/[\s\u00a0-]/g, "");
+    var ctl = function (w, n) {
+      var t = 0;
+      for (var i = 0; i < w.length; i++) t += +v.charAt(i) * w[i];
+      return t % 11 % 10 === +v.charAt(n);
+    };
+    var e = null;
+    if (!v) e = "Укажите ИНН";
+    else if (!/^\d+$/.test(v) || (v.length !== 10 && v.length !== 12)) e = "ИНН: 10 или 12 цифр";
+    else if (v.length === 10 ? !ctl([2, 4, 10, 3, 5, 9, 4, 6, 8], 9)
+             : !(ctl([7, 2, 4, 10, 3, 5, 9, 4, 6, 8], 10) && ctl([3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8], 11))) {
+      e = "ИНН с ошибкой: не сходится контрольное число";
+    }
+    if (e) errs.inn = e;
+    var k = String(kpp || "").trim().toUpperCase() || null;
+    if (v.length === 12 && !e) k = null;
+    else if (v.length !== 12) {
+      if (!k) errs.kpp = "Укажите КПП";
+      else if (!/^\d{4}[0-9A-Z]{2}\d{3}$/.test(k)) errs.kpp = "КПП: 9 знаков, например 773601001";
+    }
+    return { ok: !Object.keys(errs).length, req: { company: name, inn: v, kpp: k }, errors: errs };
+  }
+  window.PodborReqCheck = window.PodborReqCheck || reqCheck;
 
   function alertMsg(t) {
     var a = $("alert");
@@ -313,9 +344,13 @@
       if (state.current && state.current.dialog_id === it.dialog_id) b.setAttribute("aria-current", "true");
       var top2 = el("div", "item-top");
       top2.appendChild(badgeFor(it));
-      top2.appendChild(el("span", "item-id", it.dialog_id));
+      var idEl = el("span", "item-id", "#" + String(it.dialog_id || "").slice(0, 6));
+      idEl.title = it.dialog_id;
+      top2.appendChild(idEl);
       top2.appendChild(el("span", "item-time", when(it.updated_at || it.created_at)));
       b.appendChild(top2);
+      // what the client asked (last client message, masked by the server); the reason line under it
+      if (it.question) b.appendChild(el("div", "item-q", "«" + it.question + "»"));
       b.appendChild(el("div", "item-sum", it.summary || it.last_message || ""));
       var cc = confChip(it.confidence);
       if (cc) { var bot = el("div", "item-bot"); bot.appendChild(cc); b.appendChild(bot); }
@@ -348,7 +383,8 @@
     box.appendChild(back);
 
     var h = el("h2");
-    h.appendChild(document.createTextNode("Диалог " + d.dialog_id));
+    h.appendChild(document.createTextNode("Диалог #" + String(d.dialog_id || "").slice(0, 6)));
+    h.title = d.dialog_id;
     h.appendChild(badgeFor(d));
     box.appendChild(h);
     var meta = el("div", "meta");
@@ -381,6 +417,7 @@
         }, function (e) { ap.disabled = false; alertMsg("Не удалось утвердить КП: " + e.message); });
       });
       k.appendChild(ap);
+      k.appendChild(reqBlock(d));
       box.appendChild(k);
     }
 
@@ -705,6 +742,67 @@
     return d;
   }
 
+  // «Заказчик» of the КП: what the client entered, or the manager adds and fixes it (POST .../kp/customer)
+  function reqBlock(d) {
+    var wrap = el("div", "kp-req");
+    var kc = d.kp_customer;
+    var editing = state.reqEdit === d.dialog_id;
+    if (!editing) {
+      wrap.appendChild(el("span", "kp-req-line" + (kc ? "" : " none"), kc ? (kc.line || ("Заказчик: " + kc.company + ", ИНН " + kc.inn + (kc.kpp ? ", КПП " + kc.kpp : ""))) : "Реквизиты заказчика не указаны"));
+      if (kc && kc.author) wrap.appendChild(el("span", "kp-req-by", "внёс: " + kc.author));
+      var eb = el("button", "btn ghost sm", kc ? "Изменить" : "Добавить реквизиты");
+      eb.type = "button";
+      eb.addEventListener("click", function () { state.reqEdit = d.dialog_id; state.reqDraft = null; renderDetail(d); });
+      wrap.appendChild(eb);
+      return wrap;
+    }
+    var src = state.reqDraft || (kc ? { company: kc.company, inn: kc.inn, kpp: kc.kpp || "" } : {});
+    var f = el("form", "req-form");
+    f.noValidate = true;
+    var inputs = {};
+    [["company", "Компания", "ООО «Ромашка»"], ["inn", "ИНН", "10 или 12 цифр"], ["kpp", "КПП", "9 знаков"]].forEach(function (x) {
+      var l = el("label", "req-f req-" + x[0]);
+      l.appendChild(el("span", null, x[1]));
+      var i = el("input"); i.type = "text"; i.name = x[0]; i.placeholder = x[2]; i.value = src[x[0]] || "";
+      l.appendChild(i);
+      var er = el("em", "req-err");
+      l.appendChild(er);
+      inputs[x[0]] = { input: i, err: er, wrap: l };
+      i.addEventListener("input", function () {
+        state.reqDraft = { company: inputs.company.input.value, inn: inputs.inn.input.value, kpp: inputs.kpp.input.value };
+        er.textContent = "";
+        if (x[0] === "inn") inputs.kpp.wrap.hidden = inputs.inn.input.value.replace(/[\s\u00a0-]/g, "").length === 12;
+      });
+      f.appendChild(l);
+    });
+    inputs.kpp.wrap.hidden = String(src.inn || "").replace(/[\s\u00a0-]/g, "").length === 12;
+    var save = el("button", "btn sm", "Сохранить в КП");
+    save.type = "submit";
+    var cancel = el("button", "btn ghost sm", "Отмена");
+    cancel.type = "button";
+    cancel.addEventListener("click", function () { state.reqEdit = null; state.reqDraft = null; renderDetail(d); });
+    var act = el("div", "req-act");
+    act.appendChild(save); act.appendChild(cancel);
+    f.appendChild(act);
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var chk = reqCheck(inputs.company.input.value, inputs.inn.input.value, inputs.kpp.input.value);
+      Object.keys(inputs).forEach(function (k2) { inputs[k2].err.textContent = chk.errors[k2] || ""; });
+      if (!chk.ok) return;
+      save.disabled = true;
+      api("POST", "/api/manager/dialogs/" + encodeURIComponent(d.dialog_id) + "/kp/customer", chk.req).then(function () {
+        state.reqEdit = null; state.reqDraft = null; state.currentJson = "";
+        return loadDialog(d.dialog_id);
+      }, function (er2) {
+        save.disabled = false;
+        if (er2 && er2.fields) Object.keys(er2.fields).forEach(function (k2) { if (inputs[k2]) inputs[k2].err.textContent = er2.fields[k2]; });
+        else alertMsg("Реквизиты не сохранены: " + (er2 && er2.message));
+      });
+    });
+    wrap.appendChild(f);
+    return wrap;
+  }
+
   function collectCards(msgs) {
     var out = [], seen = {};
     msgs.forEach(function (m) {
@@ -733,8 +831,12 @@
             kp_url: rd.kp_url || meta.kp_url, handoff: rd.handoff != null ? rd.handoff : meta.handoff,
             approved_by_manager: meta.approved_by_manager, path: meta.path || null, usage: meta.usage || null });
         });
+        d.kp_customer = raw.kp_customer || null;
         var kpMsg = d.messages.filter(function (m) { return m.kp_url; }).pop();
-        if (kpMsg) {
+        if (raw.kp && raw.kp.url) {
+          d.kp = { id: raw.kp.id, url: /^https?:/.test(raw.kp.url) || MOCK ? raw.kp.url : API + raw.kp.url,
+                   status: raw.kp.status === "approved" ? "approved" : "draft" };
+        } else if (kpMsg) {
           var kid = kpIdFromUrl(kpMsg.kp_url);
           var pending = (state.kps || []).some(function (k) { return k.kp_id === kid; });
           d.kp = { id: kid, url: /^https?:/.test(kpMsg.kp_url) ? kpMsg.kp_url : API + kpMsg.kp_url, status: pending ? "draft" : "approved" };
@@ -748,6 +850,7 @@
       if (!d.kp && listed.kp_url) d.kp = { id: listed.kp_id, url: listed.kp_url, status: listed.status === "kp_approved" ? "approved" : "draft" };
       var j = JSON.stringify(d);
       if (j === state.currentJson) return;
+      if (state.reqEdit === d.dialog_id && state.current && state.current.dialog_id === d.dialog_id && state.currentJson) return;
       var scroll = $("detail").scrollTop;
       var sameDialog = state.current && state.current.dialog_id === d.dialog_id;
       state.current = d;
