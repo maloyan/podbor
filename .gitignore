@@ -10,3 +10,5 @@ var/
 *.sqlite
 *.db
 .DS_Store
+eval/runs/
+eval/cache/

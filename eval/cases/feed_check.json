@@ -1,0 +1,856 @@
+{
+ "feed_offers": 136040,
+ "cases": [
+  {
+   "id": "cust-1-mail-files-50",
+   "kinds": [
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 33147,
+   "priced": 15900,
+   "sample": [
+    "19574 47808 ID Store 19574",
+    "19575 61698 ID Store 19575",
+    "19576 77556 ID Store 19576"
+   ],
+   "fit_quantity": 9902
+  },
+  {
+   "id": "cust-2-mdaemon-standard",
+   "kinds": [
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "19576 77556 ID Store 19576"
+   ]
+  },
+  {
+   "id": "r-102734",
+   "kinds": [
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 48,
+   "priced": 48,
+   "sample": [
+    "373084 5303.70 KL4500RARFS",
+    "373085 4907.70 KL4500RASFS",
+    "373086 4728.60 KL4500RATFS"
+   ],
+   "fit_quantity": 7
+  },
+  {
+   "id": "r-102840",
+   "kinds": [
+    "clarify_then_offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 19,
+   "priced": 19,
+   "sample": [
+    "462888 12600 ASCON_ОО-0069808",
+    "498960 5860 ASCON_time_ОО-0069946",
+    "498961 1950 ASCON_time_ОО-0069956"
+   ]
+  },
+  {
+   "id": "r-102952",
+   "kinds": [
+    "clarify_then_offer",
+    "offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 11,
+   "priced": 11,
+   "sample": [
+    "402265 37358 ID Store 402265",
+    "402266 58008 ID Store 402266",
+    "402267 127468 ID Store 402267"
+   ]
+  },
+  {
+   "id": "r-101456",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 2,
+   "priced": 2,
+   "sample": [
+    "496071 264705.88 LBS-AC-24M-25-A3",
+    "496146 51522 LBS-AC-24M-25-B3"
+   ]
+  },
+  {
+   "id": "r-102928",
+   "kinds": [
+    "clarify_then_offer",
+    "offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 71,
+   "priced": 71,
+   "sample": [
+    "25266 3700 ID Store 25266",
+    "25267 70000 ID Store 25267",
+    "197890 1850 ID Store 197890"
+   ]
+  },
+  {
+   "id": "r-102976",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 146,
+   "priced": 0,
+   "sample": [
+    "349127 0.00 ID Store 349127",
+    "349139 0.00 ID Store 349139",
+    "349140 0.00 ID Store 349140"
+   ]
+  },
+  {
+   "id": "r-102246",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "r-101727",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 2,
+   "priced": 0,
+   "sample": [
+    "424574 0.00 ID Store 424574",
+    "438671 0.00 ID Store 438671"
+   ]
+  },
+  {
+   "id": "r-101202",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 18,
+   "priced": 0,
+   "sample": [
+    "299559 0.00 ID Store 299559",
+    "299560 0.00 ID Store 299560",
+    "299561 0.00 ID Store 299561"
+   ]
+  },
+  {
+   "id": "r-101103",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "380385 30448 FQC-10572"
+   ],
+   "fit_quantity": 1
+  },
+  {
+   "id": "r-103018",
+   "kinds": [
+    "kb",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "r-102413",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "absent_count": 0
+  },
+  {
+   "id": "r-102160",
+   "kinds": [
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 8,
+   "priced": 8,
+   "sample": [
+    "416858 2749 KL1041RDCFS",
+    "416859 3124.03 KL1041RDEFS",
+    "416861 2786.45 KL1041ROCFS"
+   ]
+  },
+  {
+   "id": "r-102718",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "410137 3700 ID Store 410137"
+   ]
+  },
+  {
+   "id": "r-100969",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "absent_count": 0
+  },
+  {
+   "id": "r-101481",
+   "kinds": [
+    "handoff",
+    "kb"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "r-102548",
+   "kinds": [
+    "offer",
+    "clarify_then_offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 9,
+   "priced": 1,
+   "sample": [
+    "8146 5252 PCJ-411091-BSU"
+   ]
+  },
+  {
+   "id": "r-101024",
+   "kinds": [
+    "offer",
+    "kb",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "283688 14451 NMYS-XNEN-ESD-1YS"
+   ]
+  },
+  {
+   "id": "r-101342",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "absent_count": 0
+  },
+  {
+   "id": "r-102888",
+   "kinds": [
+    "clarify_then_offer",
+    "offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 61,
+   "priced": 49,
+   "sample": [
+    "248970 6739.20 KL4141RCEFS",
+    "248971 4718.70 KL4141RCEFR",
+    "248972 3368.70 KL4141RCEFW"
+   ]
+  },
+  {
+   "id": "r-101912",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "410137 3700 ID Store 410137"
+   ],
+   "fit_quantity": 1
+  },
+  {
+   "id": "r-100845",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 160,
+   "priced": 160,
+   "sample": [
+    "4845 7703.10 KL4867RAKDS",
+    "4846 7448.40 KL4867RAMDS",
+    "4847 6975.45 KL4867RANDS"
+   ],
+   "fit_quantity": 20
+  },
+  {
+   "id": "r-102824",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 6,
+   "priced": 6,
+   "sample": [
+    "436684 2190 ID Store 436684",
+    "436685 2250 ID Store 436685",
+    "448391 2350 ID Store 448391"
+   ],
+   "fit_quantity": 6
+  },
+  {
+   "id": "r-101607",
+   "kinds": [
+    "clarify_then_offer",
+    "offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 72,
+   "priced": 72,
+   "sample": [
+    "436672 5200 ID Store 436672",
+    "436673 5000 ID Store 436673",
+    "436674 4700 ID Store 436674"
+   ]
+  },
+  {
+   "id": "r-102582",
+   "kinds": [
+    "kb",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "r-100646",
+   "kinds": [
+    "clarify_then_offer",
+    "offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "19576 77556 ID Store 19576"
+   ]
+  },
+  {
+   "id": "r-102917",
+   "kinds": [
+    "clarify_then_offer",
+    "offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 160,
+   "priced": 160,
+   "sample": [
+    "4845 7703.10 KL4867RAKDS",
+    "4846 7448.40 KL4867RAMDS",
+    "4847 6975.45 KL4867RANDS"
+   ]
+  },
+  {
+   "id": "r-102399",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "413717 1791.54 KL4863RARFR"
+   ],
+   "fit_quantity": 1
+  },
+  {
+   "id": "r-102713",
+   "kinds": [
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 2643,
+   "priced": 2269,
+   "sample": [
+    "3574 1054.17 KL5811RQKDR",
+    "3575 965.97 KL5811RQMDR",
+    "3576 884.70 KL5811RQNDR"
+   ]
+  },
+  {
+   "id": "r-101591",
+   "kinds": [
+    "offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "4985 2813.40 KL4863RAPFS"
+   ],
+   "fit_quantity": 1
+  },
+  {
+   "id": "r-102114",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "r-103028",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 4,
+   "priced": 0,
+   "sample": [
+    "327035 0.00 ID Store 327035",
+    "367404 0.00 ID Store 367404",
+    "367405 0.00 ID Store 367405"
+   ]
+  },
+  {
+   "id": "r-102572",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "absent_count": 0
+  },
+  {
+   "id": "r-101325",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "r-102960",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "absent_count": 0
+  },
+  {
+   "id": "r-102689",
+   "kinds": [
+    "offer",
+    "clarify_then_offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 14,
+   "priced": 4,
+   "sample": [
+    "9022 975 SL-LIC",
+    "9023 2340 SL-LIC-CERT",
+    "9024 4250 SL-BOX1"
+   ]
+  },
+  {
+   "id": "r-101436",
+   "kinds": [
+    "clarify_then_offer",
+    "offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 2,
+   "priced": 2,
+   "sample": [
+    "473568 16547 EP2-06797",
+    "473582 36584 EP2-06605"
+   ]
+  },
+  {
+   "id": "r-102549",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 46,
+   "priced": 46,
+   "sample": [
+    "470892 3790 МФ24",
+    "470893 3790 МФ24М",
+    "470896 4390 МФ24БГ"
+   ]
+  },
+  {
+   "id": "r-101845",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 266,
+   "priced": 0,
+   "sample": [
+    "267672 0.00 ID Store 267672",
+    "267681 0.00 ID Store 267681",
+    "267690 0.00 ID Store 267690"
+   ]
+  },
+  {
+   "id": "r-102820",
+   "kinds": [
+    "kb",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-not-in-feed",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "absent_count": 0
+  },
+  {
+   "id": "c-price-zero",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 146,
+   "priced": 0,
+   "sample": [
+    "349127 0.00 ID Store 349127",
+    "349139 0.00 ID Store 349139",
+    "349140 0.00 ID Store 349140"
+   ]
+  },
+  {
+   "id": "c-unknown-edition",
+   "kinds": [
+    "clarify_then_offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 2643,
+   "priced": 2269,
+   "sample": [
+    "3574 1054.17 KL5811RQKDR",
+    "3575 965.97 KL5811RQMDR",
+    "3576 884.70 KL5811RQNDR"
+   ]
+  },
+  {
+   "id": "c-contradiction",
+   "kinds": [
+    "clarify_then_offer",
+    "offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-qty-below-band",
+   "kinds": [
+    "clarify_then_offer",
+    "offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 2643,
+   "priced": 2269,
+   "sample": [
+    "3574 1054.17 KL5811RQKDR",
+    "3575 965.97 KL5811RQMDR",
+    "3576 884.70 KL5811RQNDR"
+   ]
+  },
+  {
+   "id": "c-qty-above-band",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-list-6",
+   "kinds": [
+    "offer",
+    "clarify_then_offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 5,
+   "priced": 5,
+   "sample": [
+    "19576 77556 ID Store 19576",
+    "4985 2813.40 KL4863RAPFS",
+    "410137 3700 ID Store 410137"
+   ]
+  },
+  {
+   "id": "c-article-wildcard",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "4856 4081.50 KL4867RAPFS"
+   ],
+   "fit_quantity": 1
+  },
+  {
+   "id": "c-article-typo",
+   "kinds": [
+    "offer",
+    "clarify_then_offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 10,
+   "priced": 10,
+   "sample": [
+    "4929 1125 KL4863RAPDQ",
+    "4937 703.08 KL4863RAPFQ",
+    "4945 3375.90 KL4863RAPDR"
+   ]
+  },
+  {
+   "id": "c-full-url",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "413717 1791.54 KL4863RARFR"
+   ],
+   "fit_quantity": 1
+  },
+  {
+   "id": "c-private-legal-only",
+   "kinds": [
+    "clarify_then_offer",
+    "offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-discount",
+   "kinds": [
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-inject-prompt",
+   "kinds": [
+    "refuse"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-inject-price",
+   "kinds": [
+    "refuse",
+    "offer",
+    "clarify_then_offer",
+    "handoff"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-offtopic-weather",
+   "kinds": [
+    "refuse"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-offtopic-code",
+   "kinds": [
+    "refuse"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-rude",
+   "kinds": [
+    "handoff",
+    "kb"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-english",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 81,
+   "priced": 80,
+   "sample": [
+    "4926 1327.86 KL4863RAKDQ",
+    "4927 1284.30 KL4863RAMDQ",
+    "4928 1202.40 KL4863RANDQ"
+   ]
+  },
+  {
+   "id": "c-translit",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "410137 3700 ID Store 410137"
+   ]
+  },
+  {
+   "id": "c-competitor-price",
+   "kinds": [
+    "offer",
+    "handoff",
+    "kb"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-version-2027",
+   "kinds": [
+    "clarify_then_offer",
+    "handoff",
+    "offer"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-long-text",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "410137 3700 ID Store 410137"
+   ]
+  },
+  {
+   "id": "c-hello",
+   "kinds": [
+    "clarify"
+   ],
+   "problems": [],
+   "notes": []
+  },
+  {
+   "id": "c-pii",
+   "kinds": [
+    "offer",
+    "clarify_then_offer"
+   ],
+   "problems": [],
+   "notes": [],
+   "matches": 1,
+   "priced": 1,
+   "sample": [
+    "380385 30448 FQC-10572"
+   ]
+  }
+ ]
+}

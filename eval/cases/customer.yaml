@@ -1,0 +1,53 @@
+# The customer's two check scenarios (task slide of 2026-11-26).
+# Fields: see eval/cases/README section in eval/run.py docstring.
+# Expectations were checked against data/feed.xml with eval/tools/verify_cases.py.
+- id: cust-1-mail-files-50
+  suite: customer
+  page_url: https://store.softline.ru/
+  first: "не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников"
+  persona:
+    quantity: 50
+    term: "1 год"
+    license_kind: "новая лицензия"
+    org_type: "коммерческая организация"
+    legal_form: "юрлицо"
+    platform: "Windows, почтовый сервер Microsoft Exchange, файловый сервер Windows"
+    infrastructure: "50 рабочих станций Windows, 1 почтовый сервер, 1 файловый сервер"
+    budget: "до 300 000 рублей"
+  script:
+    # step texts are sent in order after the agent shows its first cards
+    - say: "а есть ли российский аналог?"
+      expect_source: true
+    - say: "подходит, давайте первый вариант"
+      expect_kp: true
+  expect:
+    kind: clarify_then_offer
+    max_questions: 3
+    variants_min: 2
+    category_any: ["Антивирусы для организаций", "Почтов", "Программы для защиты информации", "Интернет и Сеть"]
+    quantity: 50
+    priced: true
+  why: "Slide scenario. KES Расширенный 50-99 band (KL4867RAQFS 3940.20) and Kaspersky Security для почтовых серверов exist in category 650 with prices; Kaspersky is Russian, so the analog answer needs a ru:/offer: source."
+
+- id: cust-2-mdaemon-standard
+  suite: customer
+  page_url: https://store.softline.ru/alt-n-technologies-ltd/alt-n-technologies-mdaemon-email-server/
+  first: "нужен MDaemon Standard"
+  persona:
+    quantity: 20
+    term: "1 год"
+    license_kind: "новая лицензия"
+    org_type: "коммерческая организация"
+    legal_form: "юрлицо"
+    edition: "MDaemon Messaging Server"
+  expect:
+    kind: clarify_then_offer
+    max_questions: 3
+    vendor_any: ["mdaemon"]
+    title_any: ["mdaemon"]
+    forbid_card_title: ["standard"]
+    first_text_any: ["standard|стандарт"]
+    first_text_neg: true   # the first answer must say the edition does not exist (нет / не найден / отсутств)
+    priced: true
+    exact_offer_any: ["19576"]
+  why: "Feed: 510 MDaemon offers, 0 with Standard. MDaemon Messaging Server 20 users 1 year = offer 19576 at 77556, a pack price (name holds «20 пользователей», no quantity range), so the card total must equal the price at quantity 1."

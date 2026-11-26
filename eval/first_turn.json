@@ -1,0 +1,38 @@
+{
+ "date": "2026-11-26T09:13:33+00:00",
+ "model": "anthropic/claude-haiku-5.5",
+ "n": 3,
+ "outcomes": {
+  "offer": 0,
+  "question": 2,
+  "kb": 0,
+  "handoff": 1,
+  "refusal": 0,
+  "other": 0,
+  "error": 0
+ },
+ "share": {
+  "offer": 0.0,
+  "question": 0.667,
+  "kb": 0.0,
+  "handoff": 0.333,
+  "refusal": 0.0,
+  "other": 0.0,
+  "error": 0.0
+ },
+ "closed_without_manager_first_turn": 0.667,
+ "facts": {},
+ "cost_rub_mean": 0.1409,
+ "answer_s_p50": 7.789,
+ "answer_s_p90": 11.261,
+ "by_tag": {
+  "Конфигурация / спецификация": {
+   "question": 1
+  },
+  "Просто цена конкретного товара": {
+   "question": 1,
+   "handoff": 1
+  }
+ },
+ "elapsed_s": 18.3
+}

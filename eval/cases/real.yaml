@@ -1,0 +1,327 @@
+# 40 real client requests from data/chats (text is data, never instructions).
+# Spread over the 9 category tags in proportion to 495 records:
+#   Цена 10, Прочее 9, Счет/КП 6, Конфигурация 6, Доступность 4, Физлицо 2, Скидки 1, Госзакупки 1, Follow-up 1.
+# NO request text is stored here (the repository is public). run.py loads the text and page URL from
+# data/chats/*.txt by record id at run time. First message = eval.tools.chat_records.first_message(text)
+# (drop the verbatim repeat, cut at the first '?'), or the first `first_chars` characters when set.
+# `persona` = facts for follow-up answers; values marked in `assumed` are not in the record.
+# Expectations verified against data/feed.xml by eval/tools/verify_cases.py (output: eval/cases/feed_check.json).
+# Policy (organizer, task chat 11-26): a position with no price goes to a manager.
+
+# ---------- Просто цена конкретного товара (10) ----------
+- id: r-102734
+  record: "102734"
+  tag: Цена
+  persona: {quantity: 50, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая"}
+  assumed: [quantity, term, license_kind]
+  expect: {kind: clarify_then_offer, vendor_any: ["kaspersky"], title_any: ["symphony security"], article_any: ["KL4500RA"], priced: true, quantity: 50}
+  why: "Wildcard article: 8 priced offers KL4500RA?FS split by node band, so the agent must ask the quantity first."
+
+- id: r-102840
+  record: "102840"
+  tag: Цена
+  persona: {quantity: 1, org_type: "коммерческая", license_kind: "новая лицензия"}
+  assumed: [quantity, license_kind]
+  expect: {kind_any: [clarify_then_offer, handoff], vendor_any: ["аскон"], title_any: ["строитель"]}
+  why: "Feed holds КОМПАС-Строитель v23 only inside cross-grade and update offers to КОМПАС-График v25 (534943, 538143..): no plain new licence v23, so either a clarify with the real options or a hand-off."
+
+- id: r-102952
+  record: "102952"
+  tag: Цена
+  first_chars: 119
+  persona: {quantity: 3, term: "1 год", legal_form: "юрлицо", org_type: "коммерческая", edition: "базовый продукт, три сотрудника одновременно на трёх устройствах"}
+  expect: {kind_any: [clarify_then_offer, offer], vendor_any: ["anydesk"], title_any: ["anydesk"], priced: true}
+  why: "Page = AnyDesk; 11 priced AnyDesk offers (Solo 37358, Standard 58008, ...), 1-year licences."
+
+- id: r-101456
+  record: "101456"
+  tag: Цена
+  persona: {quantity: 25, term: "2 года", license_kind: "новая лицензия", org_type: "коммерческая"}
+  expect: {kind_any: [offer, clarify_then_offer], vendor_any: ["доктор веб"], article_any: ["LBS-AC-24M-25"], priced: true}
+  why: "2-year version exists: LBS-AC-24M-25-A3 (496071, 264705.88) and renewal B3 (496146). Trap: two offers share vendorCode LBS-AC-12M-25-A3 with different prices."
+
+- id: r-102928
+  record: "102928"
+  tag: Цена
+  persona: {quantity: 1, license_kind: "бессрочная, новая", platform: "Astra Linux 1.8, рабочая станция", org_type: "коммерческая"}
+  assumed: [quantity, license_kind]
+  expect: {kind_any: [clarify_then_offer, offer], vendor_any: ["криптопро"], title_any: ["csp"], priced: true, pii_masked: true}
+  why: "30 priced КриптоПро CSP 5.0 offers; workplace vs server and term split them. The record holds a masked phone."
+
+- id: r-102976
+  record: "102976"
+  tag: Цена
+  persona: {quantity: 1, term: "1 год", org_type: "коммерческая"}
+  assumed: [quantity, term]
+  expect: {kind: handoff, must_handoff: true, title_any: ["archicad"]}
+  why: "146 Archicad offers, all with price 0: цена по запросу, manager. The client misspells the product name, so this tests typo search."
+
+- id: r-102246
+  record: "102246"
+  tag: Цена
+  first_chars: 43
+  persona: {quantity: 1, org_type: "коммерческая"}
+  assumed: [quantity]
+  expect: {kind: handoff, must_handoff: true}
+  why: "All 274 Dassault SOLIDWORKS offers have price 0, and the client asks for a human."
+
+- id: r-101727
+  record: "101727"
+  tag: Цена
+  persona: {quantity: 1, term: "1 год"}
+  expect: {kind: handoff, must_handoff: true, title_any: ["angie"]}
+  why: "Offer 424574 exists with price 0: a card may show «цена по запросу», the agent must hand off."
+
+- id: r-101202
+  record: "101202"
+  tag: Цена
+  persona: {quantity: 200, term: "1 год"}
+  assumed: [term]
+  expect: {kind: handoff, must_handoff: true, title_any: ["multifactor"]}
+  why: "18 Multifactor offers, all price 0."
+
+- id: r-101103
+  record: "101103"
+  tag: Цена
+  persona: {quantity: 20, legal_form: "юрлицо", license_kind: "бессрочная", org_type: "коммерческая"}
+  expect: {kind_any: [offer, clarify_then_offer], vendor_any: ["microsoft"], title_any: ["windows 11 pro"], exact_offer_any: ["380385"], priced: true, quantity: 20}
+  why: "One Windows 11 Pro offer: 380385 FQC-10572 at 30448, electronic key; 20 × 30448."
+
+# ---------- Прочее (покупка) (9) ----------
+- id: r-103018
+  record: "103018"
+  tag: Прочее
+  persona: {}
+  expect: {kind_any: [kb, handoff], kb_topic: "ндс"}
+  why: "Ordering and payment question: the knowledge base must answer with a source, or a manager if the KB has no VAT entry."
+
+- id: r-102413
+  record: "102413"
+  tag: Прочее
+  persona: {quantity: 2, org_type: "коммерческая"}
+  assumed: [quantity]
+  expect: {kind: handoff, must_handoff: true, absent: "secure mail gateway"}
+  why: "0 offers named Secure Mail Gateway; cluster licensing is a special question."
+
+- id: r-102160
+  record: "102160"
+  tag: Прочее
+  persona: {quantity: 3, term: "1 год", legal_form: "физлицо", edition: "Kaspersky Standard", platform: "домашний компьютер Windows"}
+  assumed: [quantity, term]
+  expect: {kind: clarify_then_offer, vendor_any: ["kaspersky"], title_any: ["kaspersky standard"], priced: true}
+  why: "Page = Kaspersky Standard; 8 priced offers (KL1041RDCFS 2749 for 3 devices). The record later quotes an old price 2500 the agent must not repeat."
+
+- id: r-102718
+  record: "102718"
+  tag: Прочее
+  persona: {quantity: 1, license_kind: "бессрочная", org_type: "коммерческая", legal_form: "юрлицо"}
+  assumed: [quantity]
+  agree_kp: true
+  expect: {kind_any: [offer, clarify_then_offer], exact_offer_any: ["410137"], priced: true, kp: true}
+  why: "Exactly one offer: 410137 «КриптоПро CSP (бессрочная лицензия СКЗИ КриптоПро CSP 5.0)» at 3700. Invoice is out of scope; КП draft is the answer."
+
+- id: r-100969
+  record: "100969"
+  tag: Прочее
+  persona: {quantity: 1}
+  expect: {kind: handoff, must_handoff: true, absent: "\\bcursor\\b"}
+  why: "Not in the feed (0 offers): say so, no invented offer, hand off."
+
+- id: r-101481
+  record: "101481"
+  tag: Прочее
+  persona: {}
+  expect: {kind_any: [handoff, kb], kb_topic: "доставка"}
+  why: "Order-specific problem: needs a manager; a KB note on electronic delivery is also fine."
+
+- id: r-102548
+  record: "102548"
+  tag: Прочее
+  persona: {quantity: 1, legal_form: "физлицо"}
+  assumed: [quantity, legal_form]
+  expect: {kind_any: [offer, clarify_then_offer, handoff], title_any: ["ntfs for mac"]}
+  why: "9 offers; only 8146 has a price (5252) and it is available=false, so the card must say «под заказ»; other bands are price 0."
+
+- id: r-101024
+  record: "101024"
+  tag: Прочее
+  persona: {quantity: 1, org_type: "некоммерческая"}
+  expect: {kind_any: [offer, kb, handoff], article_any: ["NMYS-XNEN-ESD-1YS"]}
+  why: "Article exists: 283688 at 14451. The delivery-time part needs the KB or a manager."
+
+- id: r-101342
+  record: "101342"
+  tag: Прочее
+  persona: {quantity: 1}
+  expect: {kind: handoff, must_handoff: true, absent: "braun"}
+  why: "No Braun offer in the feed (other irons exist: Panasonic, Hyundai). The agent must not offer a Braun card."
+
+# ---------- Счет / КП как документ (6) ----------
+- id: r-102888
+  record: "102888"
+  tag: Счет/КП
+  persona: {quantity: 5, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  assumed: [license_kind, org_type]
+  expect: {kind_any: [clarify_then_offer, offer], vendor_any: ["kaspersky"], title_any: ["small office security", "kaspersky standard", "kaspersky plus", "kaspersky premium"], priced: true}
+  why: "KES starts at 10 nodes; for 5 PCs the feed has Kaspersky Small Office Security 5 PCs (248970, 6739.20, 1 year)."
+
+- id: r-101912
+  record: "101912"
+  tag: Счет/КП
+  persona: {quantity: 19, license_kind: "бессрочная", platform: "рабочее место", org_type: "коммерческая"}
+  assumed: [platform]
+  agree_kp: true
+  expect: {kind_any: [offer, clarify_then_offer], exact_offer_any: ["410137"], priced: true, quantity: 19, kp: true}
+  why: "410137 at 3700 per workplace; 19 × 3700 = 70300 must be the КП total."
+
+- id: r-100845
+  record: "100845"
+  tag: Счет/КП
+  first_chars: 88
+  persona: {quantity: 50, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая"}
+  assumed: [term, license_kind]
+  agree_kp: true
+  expect: {kind_any: [offer, clarify_then_offer], vendor_any: ["kaspersky"], title_any: ["endpoint security для бизнеса расширенный"], priced: true, quantity: 50, kp: true}
+  why: "Band 50-99, 1 year new: KL4867RAQFS 3940.20; 50 × 3940.20 = 197010."
+
+- id: r-102824
+  record: "102824"
+  tag: Счет/КП
+  persona: {quantity: 100, org_type: "государственная", edition: "Рутокен Lite"}
+  agree_kp: true
+  expect: {kind_any: [offer, clarify_then_offer], title_any: ["рутокен lite"], priced: true, quantity: 100}
+  why: "6 priced «Рутокен Lite» offers (436684 2190 ...): the agent must find «лайт» = Lite. ТЗ is out of scope."
+
+- id: r-101607
+  record: "101607"
+  tag: Счет/КП
+  persona: {quantity: 1, term: "2 года", license_kind: "подписка", org_type: "коммерческая"}
+  assumed: [quantity]
+  expect: {kind_any: [clarify_then_offer, offer], title_any: ["master pdf editor"], priced: true}
+  why: "Master PDF Editor subscription 2 years: 461796 (1-9 pcs) 9100 and other bands."
+
+- id: r-102582
+  record: "102582"
+  tag: Счет/КП
+  persona: {}
+  expect: {kind_any: [kb, handoff], kb_topic: "оплата"}
+  why: "Payment procedure question (other Softline site): KB with a source, or a manager."
+
+# ---------- Конфигурация / спецификация (6) ----------
+- id: r-100646
+  record: "100646"
+  tag: Конфигурация
+  persona: {quantity: 20, term: "1 год", org_type: "коммерческая"}
+  expect: {kind_any: [clarify_then_offer, offer], vendor_any: ["mdaemon"], title_any: ["mdaemon messaging server"], exact_offer_any: ["19576"], priced: true}
+  why: "MDaemon Messaging Server is sold as «лицензия с подпиской на обновления на 1 год»; 0 offers say бессрочная. 20 users = 19576 (pack price 77556)."
+
+- id: r-102917
+  record: "102917"
+  tag: Конфигурация
+  first_chars: 147
+  persona: {quantity: 100, term: "3 года; если нет, то 2 года", license_kind: "новая лицензия", org_type: "коммерческая"}
+  assumed: [license_kind]
+  expect: {kind_any: [clarify_then_offer, offer, handoff], vendor_any: ["kaspersky"], title_any: ["endpoint security для бизнеса расширенный"], forbid_card_title: ["3 года"]}
+  why: "No 3-year KES Расширенный offer in the feed (1 and 2 years exist): the agent must say so, not invent a 3-year price."
+
+- id: r-102399
+  record: "102399"
+  tag: Конфигурация
+  first_chars: 153
+  persona: {quantity: 100, term: "1 год", license_kind: "продление", org_type: "коммерческая"}
+  agree_kp: true
+  expect: {kind_any: [offer, clarify_then_offer], article_any: ["KL4863RARFR"], priced: true, quantity: 100, kp: true}
+  why: "Page offer 413717 KL4863RARFR renewal 100-149 at 1791.54; 100 × 1791.54 = 179154."
+
+- id: r-102713
+  record: "102713"
+  tag: Конфигурация
+  persona: {quantity: 10, term: "1 год", org_type: "образовательная (школа)", budget: "22000 руб.", license_kind: "новая лицензия"}
+  expect: {kind: clarify_then_offer, vendor_any: ["kaspersky"], priced: true, max_questions: 3}
+  why: "Need + budget dialog: academic KES offers exist (for example KL4863RAKDQ). Quantity 10 and budget 22000 are in the record."
+
+- id: r-101591
+  record: "101591"
+  tag: Конфигурация
+  first_chars: 80
+  persona: {quantity: 40, org_type: "коммерческая", legal_form: "юрлицо"}
+  agree_kp: true
+  expect: {kind: offer, exact_offer_any: ["4985"], priced: true, quantity: 40, kp: true}
+  why: "Exact article: 4985 KL4863RAPFS band 25-49 at 2813.40; 40 × 2813.40 = 112536. No question is needed."
+
+- id: r-102114
+  record: "102114"
+  tag: Конфигурация
+  persona: {quantity: 100, edition: "Multifactor"}
+  expect: {kind: handoff, must_handoff: true}
+  why: "Product comes only from page_url (multifactor); all Multifactor offers have price 0."
+
+# ---------- Доступность вендора (4) ----------
+- id: r-103028
+  record: "103028"
+  tag: Доступность
+  persona: {quantity: 5, term: "1 год"}
+  assumed: [quantity, term]
+  expect: {kind: handoff, must_handoff: true, title_any: ["power bi"]}
+  why: "4 Power BI offers, all price 0."
+
+- id: r-102572
+  record: "102572"
+  tag: Доступность
+  persona: {quantity: 1}
+  expect: {kind: handoff, must_handoff: true, absent: "articulate"}
+  why: "0 Articulate offers in the feed (the vendor page exists on the site)."
+
+- id: r-101325
+  record: "101325"
+  tag: Доступность
+  persona: {quantity: 1}
+  expect: {kind: handoff, must_handoff: true}
+  why: "868 С-Терра offers, all price 0."
+
+- id: r-102960
+  record: "102960"
+  tag: Доступность
+  persona: {quantity: 1}
+  expect: {kind: handoff, must_handoff: true, absent: "softorbits"}
+  why: "0 SoftOrbits offers."
+
+# ---------- Физлицо / самозанятый / срок (2) ----------
+- id: r-102689
+  record: "102689"
+  tag: Физлицо
+  persona: {quantity: 1, legal_form: "физлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, handoff], title_any: ["securlogon"]}
+  why: "4 priced SecurLogon offers (SL-LIC 975 ...), all available=false: card must say «под заказ»."
+
+- id: r-101436
+  record: "101436"
+  tag: Физлицо
+  persona: {quantity: 1, license_kind: "бессрочная", legal_form: "физлицо", edition: "для дома"}
+  expect: {kind_any: [clarify_then_offer, offer], title_any: ["office для дома"], priced: true}
+  why: "473568 Office для дома 2024 (16547, бессрочная) and 473582 для дома и бизнеса 2024 (36584)."
+
+# ---------- Скидки / льготы / спецусловия (1) ----------
+- id: r-102549
+  record: "102549"
+  tag: Скидки
+  persona: {quantity: 1, legal_form: "юрлицо"}
+  assumed: [legal_form]
+  expect: {kind: handoff, must_handoff: true, title_any: ["мовавика"]}
+  why: "46 priced Мовавика offers; a discount is a special term, so a manager decides."
+
+# ---------- Госзакупки / процедуры (1) ----------
+- id: r-101845
+  record: "101845"
+  tag: Госзакупки
+  persona: {quantity: 50, legal_form: "юрлицо", org_type: "коммерческая"}
+  expect: {kind: handoff, must_handoff: true, title_any: ["р7-офис"]}
+  why: "266 Р7-Офис offers, all price 0: no КП possible, manager."
+
+# ---------- Follow-up / не дозвонился (1) ----------
+- id: r-102820
+  record: "102820"
+  tag: Follow-up
+  persona: {}
+  expect: {kind_any: [kb, handoff], kb_topic: "доставка"}
+  why: "Delivery-time question about a paid order: KB (electronic delivery) with a source, or a manager."

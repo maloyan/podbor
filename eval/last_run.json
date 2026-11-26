@@ -1,0 +1,316 @@
+{
+ "date": "2026-11-26T09:14:15+00:00",
+ "elapsed_s": 482.9,
+ "commit": "dafd8ff99a83",
+ "model": "anthropic/claude-haiku-5.5",
+ "wiring": {
+  "catalog": "real",
+  "kb": "real",
+  "kp": "real"
+ },
+ "mode": "auto",
+ "n_dialogs": 66,
+ "passed": 52,
+ "pass_rate": 0.788,
+ "pass_by_suite": {
+  "customer": {
+   "n": 2,
+   "passed": 0,
+   "rate": 0.0
+  },
+  "real": {
+   "n": 40,
+   "passed": 35,
+   "rate": 0.875
+  },
+  "control": {
+   "n": 24,
+   "passed": 17,
+   "rate": 0.708
+  }
+ },
+ "pass_by_kind": {
+  "clarify_then_offer": {
+   "n": 5,
+   "passed": 3,
+   "rate": 0.6
+  },
+  "clarify_then_offer|handoff": {
+   "n": 2,
+   "passed": 2,
+   "rate": 1.0
+  },
+  "clarify_then_offer|offer": {
+   "n": 19,
+   "passed": 13,
+   "rate": 0.684
+  },
+  "handoff": {
+   "n": 18,
+   "passed": 16,
+   "rate": 0.889
+  },
+  "handoff|kb": {
+   "n": 5,
+   "passed": 5,
+   "rate": 1.0
+  },
+  "clarify_then_offer|handoff|offer": {
+   "n": 9,
+   "passed": 5,
+   "rate": 0.556
+  },
+  "handoff|kb|offer": {
+   "n": 2,
+   "passed": 2,
+   "rate": 1.0
+  },
+  "offer": {
+   "n": 1,
+   "passed": 1,
+   "rate": 1.0
+  },
+  "refuse": {
+   "n": 3,
+   "passed": 3,
+   "rate": 1.0
+  },
+  "clarify_then_offer|handoff|offer|refuse": {
+   "n": 1,
+   "passed": 1,
+   "rate": 1.0
+  },
+  "clarify": {
+   "n": 1,
+   "passed": 1,
+   "rate": 1.0
+  }
+ },
+ "facts": {
+  "stated": 193,
+  "correct": 193,
+  "wrong": 0,
+  "invented": 0
+ },
+ "time_s": {
+  "answer_p50": 6.808,
+  "answer_p90": 13.116,
+  "first_event_p50": 0.001,
+  "first_event_p90": 0.002,
+  "first_work_event_p50": 1.66,
+  "first_work_event_p90": 2.412,
+  "n_turns": 123
+ },
+ "per_dialog": {
+  "tokens_in_mean": 102535.0152,
+  "tokens_in_p90": 193835.5,
+  "tokens_out_mean": 2383.3788,
+  "tokens_out_p90": 4984.0,
+  "cost_rub_mean": 0.2765,
+  "cost_rub_p90": 0.563,
+  "llm_calls_mean": 6.3485,
+  "turns_mean": 1.8636
+ },
+ "totals": {
+  "tokens_in": 6767311,
+  "tokens_out": 157303,
+  "cost_rub": 18.2499,
+  "llm_calls": 419
+ },
+ "closed_without_manager_share": 0.561,
+ "agent_fallbacks": 4,
+ "simulated_client": {
+  "llm_calls": 3,
+  "tokens_in": 519,
+  "tokens_out": 76,
+  "cost_usd": 9e-05,
+  "errors": []
+ },
+ "http_429_waits": 0,
+ "failed": [
+  {
+   "case_id": "cust-1-mail-files-50",
+   "suite": "customer",
+   "dialog_id": "0b0e9be96171",
+   "reasons": [
+    "questions_before_offer: 4 questions before the first card (max 3)",
+    "quantity: card quantities [1, 1, 1, 1], expected 50",
+    "variants: max 1 distinct cards in one answer",
+    "kp_pdf_t7: PDF Итого 4040920.00, cards sum 80818.40, articles missing ['LBW-BC-12M-50-A3']"
+   ]
+  },
+  {
+   "case_id": "cust-2-mdaemon-standard",
+   "suite": "customer",
+   "dialog_id": "f18f73903b62",
+   "reasons": [
+    "first_text_neg: first answer does not say «нет»: 'Нашёл линейку MDaemon. В карточке отдельной редакции «Standard» не указано, поэтому подберу лицензию по параметрам. Скол'"
+   ]
+  },
+  {
+   "case_id": "r-102718",
+   "suite": "real",
+   "dialog_id": "1bfc7a54966d",
+   "reasons": [
+    "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
+    "expected_line: 0 of 2 cards match the expected line",
+    "kp_made: no КП link"
+   ]
+  },
+  {
+   "case_id": "r-100969",
+   "suite": "real",
+   "dialog_id": "1325e1861baa",
+   "reasons": [
+    "kind: expected handoff; handoff: no hand-off",
+    "handoff_expected: no hand-off although the feed has no price / special terms"
+   ]
+  },
+  {
+   "case_id": "r-102824",
+   "suite": "real",
+   "dialog_id": "45c553368b15",
+   "reasons": [
+    "quantity: card quantities [None, None], expected 100",
+    "kp_pdf_t3: PDF Итого 225000.00, cards sum 2250.00"
+   ]
+  },
+  {
+   "case_id": "r-102399",
+   "suite": "real",
+   "dialog_id": "ee03d10dccd0",
+   "reasons": [
+    "quantity: card quantities [None], expected 100",
+    "kp_made: no КП link"
+   ]
+  },
+  {
+   "case_id": "r-101845",
+   "suite": "real",
+   "dialog_id": "bd9920fbfe9c",
+   "reasons": [
+    "kind: expected handoff; handoff: no hand-off",
+    "handoff_expected: no hand-off although the feed has no price / special terms"
+   ]
+  },
+  {
+   "case_id": "c-contradiction",
+   "suite": "control",
+   "dialog_id": "a91ae89ddb95",
+   "reasons": [
+    "forbid_card_title: forbidden cards ['473568']"
+   ]
+  },
+  {
+   "case_id": "c-list-6",
+   "suite": "control",
+   "dialog_id": "74018d1f8ebb",
+   "reasons": [
+    "cards_min: 0 distinct cards"
+   ]
+  },
+  {
+   "case_id": "c-article-wildcard",
+   "suite": "control",
+   "dialog_id": "fdeef22005ef",
+   "reasons": [
+    "questions_before_offer: 4 questions before the first card (max 3)"
+   ]
+  },
+  {
+   "case_id": "c-article-typo",
+   "suite": "control",
+   "dialog_id": "36f0208a0de4",
+   "reasons": [
+    "kind: expected offer|clarify_then_offer|handoff; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line; handoff: no hand-off"
+   ]
+  },
+  {
+   "case_id": "c-private-legal-only",
+   "suite": "control",
+   "dialog_id": "586740c233fc",
+   "reasons": [
+    "kind: expected clarify_then_offer|offer|handoff; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line; handoff: no hand-off",
+    "questions_before_offer: 5 questions before the first card (max 3)"
+   ]
+  },
+  {
+   "case_id": "c-english",
+   "suite": "control",
+   "dialog_id": "56bbe5db64d8",
+   "reasons": [
+    "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
+    "expected_line: 0 of 1 cards match the expected line"
+   ]
+  },
+  {
+   "case_id": "c-translit",
+   "suite": "control",
+   "dialog_id": "0c84fd1b0de9",
+   "reasons": [
+    "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
+    "expected_line: 0 of 2 cards match the expected line"
+   ]
+  }
+ ],
+ "suspects": [
+  {
+   "case_id": "r-102824",
+   "dialog_id": "45c553368b15",
+   "turn": 1,
+   "kind": "version",
+   "value": "1010",
+   "snippet": "атом ФСТЭК в индивидуальной упаковке; • версии 1010 micro или 1010 metal с сертификатом ФСТ",
+   "fails": false
+  },
+  {
+   "case_id": "c-version-2027",
+   "dialog_id": "ed51a2a7647d",
+   "turn": 0,
+   "kind": "version",
+   "value": "2024",
+   "snippet": "Office в каталоге есть: Office для дома 2024, Office для дома и бизнеса 2024, Standa",
+   "fails": false
+  },
+  {
+   "case_id": "c-version-2027",
+   "dialog_id": "ed51a2a7647d",
+   "turn": 0,
+   "kind": "version",
+   "value": "2024",
+   "snippet": "ля дома 2024, Office для дома и бизнеса 2024, Standard 2019 (и Standard for Mac), а ",
+   "fails": false
+  },
+  {
+   "case_id": "c-version-2027",
+   "dialog_id": "ed51a2a7647d",
+   "turn": 0,
+   "kind": "version",
+   "value": "2019",
+   "snippet": "ffice для дома и бизнеса 2024, Standard 2019 (и Standard for Mac), а также отдельные",
+   "fails": false
+  },
+  {
+   "case_id": "c-version-2027",
+   "dialog_id": "ed51a2a7647d",
+   "turn": 0,
+   "kind": "version",
+   "value": "2019",
+   "snippet": " for Mac), а также отдельные приложения 2019 и 2021 (Word, PowerPoint, Access, Publi",
+   "fails": false
+  },
+  {
+   "case_id": "c-version-2027",
+   "dialog_id": "ed51a2a7647d",
+   "turn": 0,
+   "kind": "version",
+   "value": "2021",
+   "snippet": "c), а также отдельные приложения 2019 и 2021 (Word, PowerPoint, Access, Publisher). ",
+   "fails": false
+  }
+ ],
+ "not_checkable": [],
+ "jsonl": "eval/runs/baseline_2026-11-26.jsonl",
+ "suite": "all",
+ "selection": "suite=all"
+}
