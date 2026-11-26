@@ -135,16 +135,18 @@ async def test_promise_without_handoff_is_enforced(tmp_path):
 
 
 async def test_discount_goes_to_manager(tmp_path):
+    # wave 4 (shop owner's rule): a discount of 10 % is above the 5 % coupon, so the operator gets it; a plain
+    # «какая скидка будет?» now gets the coupon with no hand-off (tests/test_agent_wave4.py)
     script = [[tool("pick_offer", line_id="kes-std", quantity=60, slots={"license_kind": "new"})],
               {"text": "Вот позиция.", "cards": ["1002"], "quick_replies": [], "sources": [], "handoff": False},
               [tool("handoff", reason="скидка", summary="просит скидку 10% на KES 60")],
               {"text": "Скидку согласует менеджер, я передал запрос.", "cards": ["1002"], "quick_replies": [],
                "sources": [], "handoff": True}]
     agent, _ = make_agent(tmp_path, script)
-    ev = await collect(agent, None, "KES стандартный 60 узлов, какая скидка будет?")
+    ev = await collect(agent, None, "KES стандартный 60 узлов, можно скидку 10 %?")
     assert answer(ev)["handoff"] is True
     summ = agent.store.get(done(ev)["dialog_id"])["handoff_summary"]
-    assert "159000" in summ and "Причина: особые условия: скидка" in summ
+    assert "159000" in summ and "Причина: особые условия" in summ
 
 
 async def test_only_unpriced_cards_hand_off(tmp_path):
@@ -161,7 +163,8 @@ async def test_summary_after_checker_failure_keeps_need_and_candidates(tmp_path)
     agent, _ = make_agent(tmp_path, script)
     ev = await collect(agent, None, "Новая")
     summ = agent.store.get(done(ev)["dialog_id"])["handoff_summary"]
-    assert "Предложено:" in summ and "1002" in summ and "Параметры:" in summ
+    # wave 4: the client never saw 1002 as a card, so it is «Рассмотрено», not «Предложено»
+    assert "Рассмотрено (клиенту не показано)" in summ and "1002" in summ and "Параметры:" in summ
 
 
 # ---- item 8: a private person and a legal-only position
@@ -192,7 +195,7 @@ async def test_turn_deadline_gives_partial_answer(tmp_path):
                   call_timeout=0.45)
     ans = answer(await collect(agent, None, "KES 60"))
     assert "менеджер" in ans["text"] and [c["offer_id"] for c in ans["cards"]] == ["1002"]
-    assert ans["quick_replies"][0] == "Передать менеджеру"
+    assert ans["quick_replies"][0] == "Позвать оператора"  # wave 4: one button name for the operator
 
 
 async def test_abort_keeps_usage_and_steps(tmp_path):

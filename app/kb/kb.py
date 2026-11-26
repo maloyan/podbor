@@ -3,6 +3,12 @@
 FTS5 finds candidates with Russian prefix match. The final score is a coverage score:
 the IDF share of the query terms found in the question forms (weight 1.0) or only in
 the answer text (weight 0.3). The score is in 0..1, so one threshold works for all queries.
+
+Fallback: the help pages in app/kb/pages are cut into chunks and indexed in a second
+FTS5 table. A chunk gets the same kind of coverage score, times PAGE_WEIGHT. A chunk
+passes only when the query also hits its title or heading, so a product question that
+shares one common word with a page does not get a page hit. Curated entries always come
+first in the result.
 """
 from __future__ import annotations
 
@@ -16,10 +22,30 @@ from pathlib import Path
 import yaml
 
 ENTRIES_PATH = Path(__file__).with_name("entries.yaml")
+PAGES_DIR = Path(__file__).with_name("pages")
 DEFAULT_DB = "var/dialogs.sqlite"
 DEFAULT_THRESHOLD = 0.3
 ANSWER_WEIGHT = 0.3
 UNKNOWN_IDF = 1.0
+
+# Page fallback. A page chunk score is coverage * PAGE_WEIGHT, so a chunk scores below
+# an entry with the same coverage.
+PAGE_WEIGHT = 0.65
+PAGE_THRESHOLD = 0.35
+# A term found only in the chunk body counts less than a term in its title or heading.
+PAGE_BODY_WEIGHT = 0.8
+# A chunk must match at least PAGE_MIN_TERMS query terms. With no term in its title or
+# heading, it must match PAGE_MIN_TERMS_NO_HEAD terms.
+PAGE_MIN_TERMS = 2
+PAGE_MIN_TERMS_NO_HEAD = 3
+# Words of almost every purchase question. A page match ignores them: they do not add to
+# the score and do not count as a matched term. So «купить лицензию Microsoft» does not
+# open the page about subscription renewal.
+PAGE_GENERIC = ("приобр", "куп", "лиценз", "подписк", "microsoft", "срок", "верси", "продукт",
+                "программ", "организац", "интерес")
+CHUNK_MIN = 300
+CHUNK_MAX = 900
+QUOTE_MAX = 350
 
 STOPWORDS = set(
     """
@@ -34,6 +60,9 @@ STOPWORDS = set(
     сейчас ли или либо да нет все всё всех весь вся
     сколько стоит стоят стоимость цена цену почту почта почте мейл email пк компьютер компьютера
     компьютеров сотрудник сотрудника сотрудников шт штук
+    без про один одна одно одного одной одним одном одну
+    работа работы работу работе работает работаете работают работать подойдет подойдёт подходит
+    напиши напишите
     """.split()
 )
 
@@ -98,6 +127,138 @@ def _terms(text: str) -> list[str]:
     return out
 
 
+_NOISE = re.compile(r"[①②③④⑤⑥⑦⑧⑨➀➁➂➃»«*`>]|\u200b")
+
+
+def _clean_line(line: str) -> str:
+    """Strip markdown marks from one line and end it with a sentence mark."""
+    line = re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", line)
+    line = _NOISE.sub(lambda m: "" if m.group() not in "«»" else m.group(), line)
+    line = re.sub(r"\s+", " ", line).strip()
+    if line.endswith(";"):
+        line = line[:-1] + "."
+    if line and line[-1] not in ".!?:…":
+        line += "."
+    return line
+
+
+def _hit(term: str, words: list[str]) -> bool:
+    """Prefix match with a short tail, so a short stem does not match a long other word."""
+    tail = 3 if len(term) <= 4 else 6
+    return any(w.startswith(term) and len(w) - len(term) <= tail for w in words)
+
+
+def _sentences(text: str) -> list[str]:
+    # A split needs a capital letter or a digit after the mark, so «физ. лиц» stays whole.
+    return [s for s in re.split(r"(?<=[.!?…])\s+(?=[A-ZА-ЯЁ«\"(0-9])", text) if s]
+
+
+def _page_chunks(path: Path) -> list[dict]:
+    """Cut one page into chunks of about CHUNK_MIN..CHUNK_MAX chars, by headings and paragraphs."""
+    raw = path.read_text(encoding="utf-8")
+    meta = dict(re.findall(r"<!--\s*(\w+):\s*(.*?)\s*-->", raw))
+    url, title = meta.get("url", ""), meta.get("title", path.stem)
+    body = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+
+    # Sections: (heading, [paragraph lines]).
+    sections: list[tuple[str, list[str]]] = []
+    heading, lines = title, []
+    for line in body.splitlines():
+        m = re.match(r"^(#{1,6})\s*(.*)$", line)
+        if m:
+            if lines:
+                sections.append((heading, lines))
+            heading = m.group(2).strip() or heading
+            lines = []
+            continue
+        if line.strip():
+            lines.append(line)
+    if lines:
+        sections.append((heading, lines))
+
+    chunks: list[dict] = []
+
+    def emit(head: str, parts: list[str]) -> None:
+        text = " ".join(parts).strip()
+        if len(text) < 40:
+            return
+        chunks.append({"heading": head, "text": text})
+
+    for head, sec_lines in sections:
+        # A list of short link lines (a table of contents) is noise: drop the section.
+        short = [
+            l for l in sec_lines
+            if re.match(r"^\s*-\s", l) and len(l) < 90 and not l.rstrip().endswith((".", ";", ":"))
+        ]
+        if len(short) >= 5 and len(short) >= 0.7 * len(sec_lines):
+            continue
+        parts: list[str] = []
+        size = 0
+        for line in sec_lines:
+            clean = _clean_line(line)
+            if not clean or clean == ".":
+                continue
+            if size + len(clean) > CHUNK_MAX and size >= CHUNK_MIN:
+                emit(head, parts)
+                parts, size = [], 0
+            if len(clean) > CHUNK_MAX:  # one very long paragraph: split by sentences
+                for sent in _sentences(clean):
+                    if size + len(sent) > CHUNK_MAX and parts:
+                        emit(head, parts)
+                        parts, size = [], 0
+                    parts.append(sent)
+                    size += len(sent) + 1
+                continue
+            parts.append(clean)
+            size += len(clean) + 1
+        emit(head, parts)
+
+    # A short chunk joins its neighbour: a tail joins the chunk before it (same heading),
+    # a short head section (often the page intro) joins the chunk after it.
+    merged: list[dict] = []
+    for c in chunks:
+        prev = merged[-1] if merged else None
+        if prev and len(c["text"]) + len(prev["text"]) <= CHUNK_MAX + CHUNK_MIN and (
+            (prev["heading"] == c["heading"] and len(c["text"]) < CHUNK_MIN)
+            or len(prev["text"]) < CHUNK_MIN
+        ):
+            if prev["heading"] != c["heading"]:
+                prev["heading"] = f"{prev['heading']}. {c['heading']}"
+            prev["text"] += " " + c["text"]
+        else:
+            merged.append(c)
+
+    stem = re.sub(r"[^a-z0-9-]", "-", path.stem.lower())
+    for n, c in enumerate(merged):
+        c.update(id=f"page-{stem}-{n}", stem=path.stem, url=url, title=title)
+    return merged
+
+
+def _quote(text: str, terms: list[str]) -> str:
+    """A short quote of the chunk: start at the sentence with the most query terms."""
+    sents = _sentences(text)
+    if not sents:
+        return ""
+
+    def hits(sent: str) -> int:
+        ws = _words(sent)
+        return sum(1 for t in terms if any(w.startswith(t) for w in ws))
+
+    best = max(range(len(sents)), key=lambda i: (hits(sents[i]), -i))
+    # One sentence before the best one often holds the context (a step list start).
+    start = best - 1 if best > 0 and hits(sents[best - 1]) and len(sents[best - 1]) < 150 else best
+    out = ""
+    for sent in sents[start:]:
+        nxt = f"{out} {sent}".strip()
+        if len(nxt) > QUOTE_MAX:
+            break
+        out = nxt
+    if not out:  # the first sentence alone is too long: cut at a word
+        cut = sents[start][: QUOTE_MAX - 1]
+        out = cut[: cut.rfind(" ")].rstrip(",;:—- ") + "…"
+    return out
+
+
 @dataclass
 class KBHit:
     id: str
@@ -107,6 +268,7 @@ class KBHit:
     source_title: str
     handoff: bool
     score: float
+    kind: str = "entry"  # "entry" = curated answer, "page" = quote from a help page
 
 
 class KnowledgeBase:
@@ -117,6 +279,7 @@ class KnowledgeBase:
         entries_path: str | Path = ENTRIES_PATH,
         db_path: str | Path = DEFAULT_DB,
         threshold: float = DEFAULT_THRESHOLD,
+        pages_dir: str | Path | None = PAGES_DIR,
     ):
         self.entries = yaml.safe_load(Path(entries_path).read_text(encoding="utf-8"))
         self.db_path = Path(db_path)
@@ -135,6 +298,27 @@ class KnowledgeBase:
             self._forms_words[e["id"]] = _words(forms)
             self._answer_words[e["id"]] = _words(answer)
         self._by_id = {e["id"]: e for e in self.entries}
+        self._index_pages(pages_dir)
+
+    def _index_pages(self, pages_dir: str | Path | None) -> None:
+        """Cut the help pages into chunks and index them in a second FTS5 table."""
+        self.chunks: list[dict] = []
+        if pages_dir and Path(pages_dir).is_dir():
+            for path in sorted(Path(pages_dir).glob("*.md")):
+                self.chunks.extend(_page_chunks(path))
+        self._fts.execute(
+            "CREATE VIRTUAL TABLE pages USING fts5(id UNINDEXED, head, body, "
+            "tokenize='unicode61 remove_diacritics 2')"
+        )
+        self._chunk_by_id = {c["id"]: c for c in self.chunks}
+        self._head_words: dict[str, list[str]] = {}
+        self._body_words: dict[str, list[str]] = {}
+        for c in self.chunks:
+            head = f"{c['title']} {c['heading']}".replace("ё", "е")
+            body = c["text"].replace("ё", "е")
+            self._fts.execute("INSERT INTO pages VALUES (?, ?, ?)", (c["id"], head, body))
+            self._head_words[c["id"]] = _words(head)
+            self._body_words[c["id"]] = _words(body)
 
     # --- search -------------------------------------------------------------
 
@@ -145,12 +329,31 @@ class KnowledgeBase:
             if any(w.startswith(term) for w in self._forms_words[i] + self._answer_words[i])
         )
 
+    def _page_df(self, term: str) -> int:
+        return sum(
+            1
+            for i in self._chunk_by_id
+            if _hit(term, self._head_words[i] + self._body_words[i])
+        )
+
     def search(self, query: str, k: int = 3) -> list[KBHit]:
-        """Return up to k entries with score >= threshold, best first."""
+        """Return up to k hits, best first: curated entries, then page chunks."""
         terms = _terms(query or "")
         if not terms:
             return []
         match = " OR ".join(f'"{t}"*' for t in terms)
+        entries = self._search_entries(terms, match)
+        pages = self._search_pages(terms, match)
+        # Best score first; a page score already carries PAGE_WEIGHT, and an entry wins a tie.
+        hits = sorted(entries + pages, key=lambda h: (-h.score, h.kind != "entry"))
+        # When an entry passes, the top hit is always the best curated entry.
+        if entries and hits[0].kind != "entry":
+            best = max(entries, key=lambda h: h.score)
+            hits.remove(best)
+            hits.insert(0, best)
+        return hits[:k]
+
+    def _search_entries(self, terms: list[str], match: str) -> list[KBHit]:
         rows = self._fts.execute(
             "SELECT id FROM kb WHERE kb MATCH ? ORDER BY bm25(kb, 0, 10.0, 1.0) LIMIT 30",
             (match,),
@@ -188,8 +391,67 @@ class KnowledgeBase:
                         score=round(score, 4),
                     )
                 )
-        hits.sort(key=lambda h: -h.score)
-        return hits[:k]
+        return hits
+
+    def _search_pages(self, terms: list[str], match: str) -> list[KBHit]:
+        if not self.chunks:
+            return []
+        rows = self._fts.execute(
+            "SELECT id FROM pages WHERE pages MATCH ? ORDER BY bm25(pages, 0, 5.0, 1.0) LIMIT 30",
+            (match,),
+        ).fetchall()
+        if not rows:
+            return []
+        terms = [t for t in terms if not t.startswith(PAGE_GENERIC)]
+        if not terms:
+            return []
+        n = len(self.chunks)
+        idf = {}
+        for t in terms:
+            df = self._page_df(t)
+            idf[t] = math.log(1 + n / (1 + df)) if df else UNKNOWN_IDF
+        total = sum(idf.values())
+        hits: list[KBHit] = []
+        scored = []
+        for (cid,) in rows:
+            got, matched, in_head = 0.0, 0, 0
+            for t in terms:
+                if _hit(t, self._head_words[cid]):
+                    got += idf[t]
+                    matched += 1
+                    in_head += 1
+                elif _hit(t, self._body_words[cid]):
+                    got += PAGE_BODY_WEIGHT * idf[t]
+                    matched += 1
+            score = PAGE_WEIGHT * got / total
+            # The query must touch the topic of the chunk (its title or heading),
+            # or match more terms in the body.
+            need = PAGE_MIN_TERMS if in_head else PAGE_MIN_TERMS_NO_HEAD
+            if matched < need or score < PAGE_THRESHOLD:
+                continue
+            scored.append((round(score, 4), in_head, cid))
+        # Equal scores: the chunk with more terms in its title or heading goes first.
+        # The final sort in search() is stable, so this order stays.
+        scored.sort(key=lambda x: (-x[0], -x[1]))
+        for score, _, cid in scored:
+            c = self._chunk_by_id[cid]
+            head = c["heading"]
+            if head.startswith(c["title"]):
+                head = head[len(c["title"]):].lstrip(". ")
+            question = f"{c['title']}: {head}" if head else c["title"]
+            hits.append(
+                KBHit(
+                    id=cid,
+                    question=question,
+                    answer=_quote(c["text"], terms),
+                    source_url=c["url"],
+                    source_title=c["title"],
+                    handoff=False,
+                    score=score,
+                    kind="page",
+                )
+            )
+        return hits
 
     # --- unanswered log -----------------------------------------------------
 

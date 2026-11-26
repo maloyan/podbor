@@ -106,6 +106,19 @@ def _register_fonts() -> None:
         pdfmetrics.registerFont(TTFont(FONT_BOLD, str(FONT_DIR / "DejaVuSans-Bold.ttf")))
 
 
+def discount_rows(total: Decimal, discount: dict | None) -> tuple[Decimal, Decimal] | None:
+    """(discount amount, total after it) for the 5 % coupon of the dialog; None with no coupon.
+
+    Decimal, half-up to kopecks: amount = total × percent / 100, total after = total − amount."""
+    if not discount:
+        return None
+    pct = Decimal(str(discount.get("percent") or 0))
+    if pct <= 0 or pct > 5:
+        raise ValueError(f"discount {pct} %: the agent may give 5 % at most")
+    amount = money(total * pct / 100)
+    return amount, money(total - amount)
+
+
 def compute_lines(items: list[KPItem]) -> tuple[list[KPLine], Decimal, Decimal | None]:
     """Check the items and compute line sums, the total and the VAT total (None if any VAT is unknown)."""
     if not items:
@@ -159,6 +172,7 @@ def build_kp(
     out_dir: str = "var/kp",
     issue_date: date | None = None,
     price_date: date | None = None,
+    discount: dict | None = None,
 ) -> KPResult:
     """Write the draft КП PDF and return its path, id, total and computed lines.
 
@@ -166,6 +180,7 @@ def build_kp(
     in place of the tax sentence when any VAT cell is unknown.
     """
     lines, total, vat_total = compute_lines(items)
+    disc = discount_rows(total, discount)
     _register_fonts()
     issue = issue_date or date.today()
     kp_id = f"KP-{issue:%Y%m%d}-{uuid.uuid4().hex[:6]}"
@@ -227,6 +242,12 @@ def build_kp(
         _p(format_money(total), bold_r),
         _p(format_money(vat_total) if vat_total is not None else MANAGER, bold_r),
     ])
+    if disc:
+        pct = Decimal(str(discount["percent"])).normalize()
+        code = f" {discount['code']}" if discount.get("code") else ""
+        rows.append(["", _p(f"Скидка {pct} % по купону{code}", cell), "", "",
+                     _p("-" + format_money(disc[0]), cell_r), _p(MANAGER, cell_r)])
+        rows.append(["", _p("Итого со скидкой", bold_c), "", "", _p(format_money(disc[1]), bold_r), ""])
     table = Table(rows, colWidths=[art_w, name_w] + [w * mm for w in FIXED_COLS], repeatRows=1)
     table.setStyle(TableStyle([
         ("FONTNAME", (0, 1), (0, -1), FONT),
@@ -271,4 +292,5 @@ def build_kp(
                             topMargin=15 * mm, bottomMargin=18 * mm,
                             title=f"Коммерческое предложение (черновик) {kp_id}", author="ПАО «Софтлайн»")
     doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
+    total = disc[1] if disc else total
     return KPResult(path=str(path), kp_id=kp_id, total=total, lines=lines, vat_total=vat_total)

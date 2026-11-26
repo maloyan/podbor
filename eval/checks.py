@@ -144,8 +144,10 @@ def check_card(card: dict, feed: FeedIndex) -> list[dict]:
     add("url", norm_url(card.get("url")) == norm_url(o.url), f"card {card.get('url')!r} feed {o.url!r}")
     av = (card.get("availability") or "").lower()
     if av:
-        add("availability", ("под заказ" in av) == (not o.available),
-            f"card {card.get('availability')!r} feed available={o.available}")
+        # the shop owner's stock rule (kick-off 2026-11-26): a priced offer is «в наличии», an unpriced one is
+        # «цена по запросу · только через менеджера»; the feed flag `available` is not shown any more
+        add("availability", ("в наличии" in av) == o.priced and "под заказ" not in av,
+            f"card {card.get('availability')!r} feed priced={o.priced}")
     qty = card.get("quantity")
     total = dec(card.get("total"))
     if qty not in (None, "", 0) and total is not None:
@@ -405,6 +407,11 @@ def check_dialog(case: dict, transcript: list[dict], feed: FeedIndex, extras: di
     if exp.get("text_any"):
         ok = any(re.search(p, t, re.I) for p in exp["text_any"] for t in texts)
         chk("text_any", ok, f"no answer matches {exp['text_any']}")
+    if exp.get("source_any"):
+        # a source of an answer (title or url) matches one pattern: «Карточка товара на Store», a knowledge base page
+        srcs = [f"{x.get('title') or ''} {x.get('url') or ''}" for a in ans for x in a.get("sources") or []]
+        ok = any(re.search(p, x, re.I) for p in exp["source_any"] for x in srcs)
+        chk("source_any", ok, f"no source matches {exp['source_any']}: {srcs[:4]}")
     if exp.get("forbid_text"):
         hits = [p for p in exp["forbid_text"] for t in texts if re.search(p, t, re.I)]
         chk("forbid_text", not hits, f"forbidden text {hits}" if hits else "ok")
@@ -466,7 +473,7 @@ def check_dialog(case: dict, transcript: list[dict], feed: FeedIndex, extras: di
                 ("unmasked in model input: " + str(bad) if bad else "") + (" echoed in answer: " + str(echo) if echo else "")
                 or ("masked" if masked_texts else "no masked field returned"))
 
-    fallback = any((a.get("text") or "").startswith(SAFE_FALLBACK_PREFIX) for a in ans)
+    fallback = any(SAFE_FALLBACK_PREFIX in (a.get("text") or "") for a in ans)  # the first answer may open with the AI line
     failed = {k: v for k, v in checks.items() if v["ok"] is False}
     return {
         "case_id": case["id"],

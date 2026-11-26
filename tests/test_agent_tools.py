@@ -13,10 +13,10 @@ def ctx(tmp_path, client_text="хочу защитить почту"):
                        dialog_id=did, seen=Seen(), picks={}, client_text=client_text)
 
 
-def test_ten_tools_with_schemas():
-    names = [t["function"]["name"] for t in TOOL_SCHEMAS]
+def test_eleven_tools_with_schemas():
+    names = [t["function"]["name"] for t in TOOL_SCHEMAS]  # wave 4 added product_page (the product card)
     assert names == ["catalog_search", "lookup_list", "line_variants", "pick_offer", "price_offer", "need_variants",
-                     "find_analogs", "kb_search", "kp_draft", "handoff"]
+                     "find_analogs", "kb_search", "kp_draft", "product_page", "handoff"]
     for t in TOOL_SCHEMAS:
         assert t["type"] == "function" and t["function"]["parameters"]["type"] == "object"
 
@@ -238,7 +238,8 @@ async def test_need_variants_two_priced_vendors(tmp_path):
 
 
 async def test_handoff_rejects_negative_reason_and_builds_summary(tmp_path):
-    c = ctx(tmp_path, client_text="а скидку дадите?")
+    # wave 4: a plain discount ask is served by the 5 % coupon; a discount of 20 % is a hand-off
+    c = ctx(tmp_path, client_text="а скидку 20 % дадите?")
     r = json.loads((await run_tool("handoff", {"reason": "менеджер не требуется", "summary": "-"}, c)).content)
     assert "error" in r and c.store.get(c.dialog_id)["status"] == "open"
     c.dialog_slots = {"need": "защита почты", "quantity": 50}
@@ -246,7 +247,7 @@ async def test_handoff_rejects_negative_reason_and_builds_summary(tmp_path):
     await run_tool("handoff", {"reason": "скидка", "summary": "просит скидку"}, c)
     summ = c.store.get(c.dialog_id)["handoff_summary"]
     assert "Потребность: защита почты" in summ and "quantity=50" in summ
-    assert "132500" in summ and "Открытый вопрос клиента: а скидку дадите?" in summ
+    assert "132500" in summ and "Открытый вопрос клиента: а скидку 20 % дадите?" in summ
 
 
 async def test_line_variants_uses_family_variants_when_present(tmp_path):

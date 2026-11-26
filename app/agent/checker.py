@@ -76,7 +76,10 @@ STRONG_NEG_RE = re.compile(r"\bнет\b|\bне\s+(?:найд\w*|нашл\w*|пр
                            r"выпуска\w*|предлага\w*|поставля\w*|представлен\w*|входит|числится|распространя\w*)|"
                            r"отсутству\w*|\bни\s+одн|\b(?:no|not|none)\b|n't\b", re.IGNORECASE)
 NEG_RE = re.compile(r"\b(нет|не|ни|отсутству\w*|без|нельзя|только|вместо)\b", re.IGNORECASE)
-SOURCE_ID_RE = re.compile(r"\b(?:ru|kb|kbm|offer):[\w/\-+.а-яё]+", re.IGNORECASE)
+# a discount percent in the text: only 5 is allowed (the shop owner: the agent gives 5 %, the rest is the operator's)
+DISCOUNT_SENT_RE = re.compile(r"скид|купон|промокод|discount|coupon|\boff\b", re.IGNORECASE)
+PERCENT_TXT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:%|процент\w*|percent)", re.IGNORECASE)
+SOURCE_ID_RE = re.compile(r"\b(?:ru|kb|kbm|offer|card):[\w/\-+.а-яё]+", re.IGNORECASE)
 SOFT_CARD_REF = ("{where}: ссылка на карточку, но карточек в ответе нет: добавь карточку в cards "
                  "или назови цену плейсхолдером")
 SOFT_ELSEWHERE = "{where}: не отправляй клиента проверять самому («сверьте», «не вижу»): дай факт из инструментов"
@@ -136,6 +139,26 @@ class Seen:
     vocab: set[str] = field(default_factory=set)
     numbers: set[str] = field(default_factory=set)
     versions: set[str] = field(default_factory=set)
+    # text quoted from a product page (tool product_page): its words count as seen ONLY in a sentence that
+    # repeats that snippet, never elsewhere in the answer
+    quotes: list[str] = field(default_factory=list)
+
+    def add_quote(self, text: str | None) -> None:
+        t = " ".join(str(text or "").split())[:600]
+        if t and t not in self.quotes:
+            self.quotes.append(t)
+            del self.quotes[:-30]
+
+    def quote_vocab(self, sent: str) -> set[str]:
+        """Words of the snippet that this sentence repeats (70 %+ of its words are in one snippet), else empty."""
+        toks = [t for t in norm_tokens(sent) if len(t) >= 3]
+        if len(toks) < 3:
+            return set()
+        for q in self.quotes:
+            qv = {_stem(t) for t in norm_tokens(q)} | set(norm_tokens(q))
+            if sum(1 for t in toks if _stem(t) in qv or t in qv) >= 0.7 * len(toks):
+                return qv | {m.group(0).replace(",", ".") for m in re.finditer(r"\d+(?:[.,]\d+)+", q)}
+        return set()
 
     def add_words(self, text: str | None) -> None:
         for m in re.finditer(r"\d+(?:[.,]\d+)+", str(text or "")):
@@ -181,7 +204,7 @@ class Seen:
         return json.dumps({"offer_ids": sorted(self.offer_ids), "line_ids": sorted(self.line_ids),
                            "sources": self.sources, "articles": sorted(self.articles),
                            "vocab": sorted(self.vocab), "numbers": sorted(self.numbers),
-                           "versions": sorted(self.versions)}, ensure_ascii=False)
+                           "versions": sorted(self.versions), "quotes": self.quotes}, ensure_ascii=False)
 
     @classmethod
     def from_json(cls, raw: str | None) -> "Seen":
@@ -190,7 +213,7 @@ class Seen:
         d = json.loads(raw)
         return cls(set(d.get("offer_ids", [])), set(d.get("line_ids", [])), d.get("sources", {}),
                    set(d.get("articles", [])), set(d.get("vocab", [])), set(d.get("numbers", [])),
-                   set(d.get("versions", [])))
+                   set(d.get("versions", [])), list(d.get("quotes", [])))
 
 
 @dataclass
@@ -303,6 +326,12 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
         errors.append(SOFT_ELSEWHERE.format(where=where))
     elif not n_cards and CARD_REF_RE.search(text):
         errors.append(SOFT_CARD_REF.format(where=where))
+    for sent in SENT_RE.finditer(text):
+        if DISCOUNT_SENT_RE.search(sent.group(0)):
+            for m in PERCENT_TXT_RE.finditer(sent.group(0)):
+                if m.group(1).replace(",", ".") not in ("5", "5.0"):
+                    errors.append(f"{where}: скидка «{m.group(0)}»: агент может дать только 5 %, и купон добавит сервер; "
+                                  f"не называй другой процент")
     if SOURCE_ID_RE.search(text):
         errors.append(f"{where}: id источника в тексте («{SOURCE_ID_RE.search(text).group(0)}»): источники идут в "
                       f"sources, в тексте пиши словами")
@@ -310,7 +339,8 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
     client_known = tool_known | client_vocab
     sents = _sentences(text)
     for sent, soft in sents:
-        errs = _names_errors(sent, client_known if soft else tool_known, where, lang)
+        qv = seen.quote_vocab(sent) if seen.quotes else set()
+        errs = _names_errors(sent, (client_known if soft else tool_known) | qv, where, lang)
         if errs and lang == "en" and soft_fix is not None and where == "quick_replies":
             # an English button with an unknown capitalised word: the server drops the button
             soft_fix.setdefault("drop_qrs", []).append(text)
@@ -326,7 +356,7 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
         errors += errs
         for m in VERSION_RE.finditer(sent):
             ver = m.group(1) or m.group(2)
-            ok = ver in seen.versions if m.group(1) else ver in seen.numbers
+            ok = (ver in seen.versions or ver in qv) if m.group(1) else (ver in seen.numbers or ver in qv)
             if not ok and not soft:
                 if ver in (client_versions or set()) and soft_fix is not None:
                     # the client's own version (an OS release, a year): the server strips it, no retry
@@ -401,6 +431,9 @@ def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab:
     answer = {"text": text.strip(), "cards": list(dict.fromkeys(cards))[:6],
               "quick_replies": [q.strip() for q in qrs if q.strip()][:5],
               "sources": list(dict.fromkeys(sources)), "handoff": handoff, "slots": slots}
+    conf = str(d.get("confidence") or "").strip().lower()
+    if conf in ("high", "medium", "low"):
+        answer["confidence"] = conf
     errors = list(dict.fromkeys(errors))
     soft += [e for e in errors if e in (SOFT_CARD_REF.format(where="text"), SOFT_ELSEWHERE.format(where="text"))
              or "из слов клиента в утверждении" in e]

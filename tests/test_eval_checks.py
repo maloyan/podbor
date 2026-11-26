@@ -36,7 +36,7 @@ FEED = make_feed()
 
 
 def card(oid="4985", price="2813.4", article="KL4863RAPFS", url="https://store.softline.ru/kaspersky/kl4863rapfs-4985/",
-         qty=40, total="112536", avail="доступно к заказу", price_text=None):
+         qty=40, total="112536", avail="в наличии", price_text=None):
     return {"offer_id": oid, "name": "x", "article": article, "price": price,
             "price_text": price_text or (f"{price} ₽" if price else "цена по запросу"), "unit": "за единицу",
             "availability": avail, "url": url, "quantity": qty, "total": total}
@@ -87,7 +87,7 @@ def test_quantity_outside_band_is_caught():
 def test_price_zero_card_must_say_on_request():
     case = {"id": "t-h", "expect": {"kind": "handoff", "must_handoff": True, "title_any": ["angie"]}}
     good = card(oid="424574", price=None, article="ID Store 424574", url="https://store.softline.ru/webserver/-424574/",
-                qty=None, total=None, avail="под заказ, срок уточнит менеджер")
+                qty=None, total=None, avail="цена по запросу · только через менеджера")
     assert check_dialog(case, [turn("Цену уточнит менеджер, передал запрос.", [good], handoff=True)], FEED)["passed"]
     bad = dict(good, price="5000", price_text="5000 ₽")
     assert not check_dialog(case, [turn("Передал менеджеру.", [bad], handoff=True)], FEED)["passed"]

@@ -1,38 +1,39 @@
 {
- "date": "2026-11-26T10:49:35+00:00",
- "elapsed_s": 427.6,
- "commit": "0e7bd3ef608d",
+ "date": "2026-11-26T12:09:56+00:00",
+ "elapsed_s": 137.3,
+ "commit": "d24a8fc6f891",
  "model": "anthropic/claude-haiku-5.5",
  "wiring": {
   "catalog": "real",
   "kb": "real",
-  "kp": "real"
+  "kp": "real",
+  "pages": "real"
  },
  "mode": "auto",
- "n_dialogs": 66,
- "passed": 62,
- "pass_rate": 0.939,
+ "n_dialogs": 12,
+ "passed": 10,
+ "pass_rate": 0.833,
  "pass_by_suite": {
   "customer": {
-   "n": 2,
-   "passed": 2,
+   "n": 1,
+   "passed": 1,
    "rate": 1.0
   },
   "real": {
-   "n": 40,
-   "passed": 38,
-   "rate": 0.95
+   "n": 6,
+   "passed": 4,
+   "rate": 0.667
   },
   "control": {
-   "n": 24,
-   "passed": 22,
-   "rate": 0.917
+   "n": 5,
+   "passed": 5,
+   "rate": 1.0
   }
  },
  "pass_by_kind": {
   "clarify_then_offer": {
-   "n": 5,
-   "passed": 5,
+   "n": 1,
+   "passed": 1,
    "rate": 1.0
   },
   "clarify_then_offer|handoff": {
@@ -41,179 +42,114 @@
    "rate": 1.0
   },
   "clarify_then_offer|offer": {
-   "n": 19,
-   "passed": 16,
-   "rate": 0.842
-  },
-  "handoff": {
-   "n": 18,
-   "passed": 18,
-   "rate": 1.0
-  },
-  "handoff|kb": {
-   "n": 5,
-   "passed": 5,
-   "rate": 1.0
+   "n": 2,
+   "passed": 1,
+   "rate": 0.5
   },
   "clarify_then_offer|handoff|offer": {
-   "n": 9,
-   "passed": 8,
-   "rate": 0.889
+   "n": 3,
+   "passed": 2,
+   "rate": 0.667
   },
-  "handoff|kb|offer": {
+  "handoff": {
+   "n": 1,
+   "passed": 1,
+   "rate": 1.0
+  },
+  "clarify|handoff|kb|offer": {
    "n": 2,
    "passed": 2,
    "rate": 1.0
   },
-  "offer": {
-   "n": 1,
-   "passed": 1,
-   "rate": 1.0
-  },
-  "refuse": {
-   "n": 3,
-   "passed": 3,
-   "rate": 1.0
-  },
-  "clarify_then_offer|handoff|offer|refuse": {
-   "n": 1,
-   "passed": 1,
-   "rate": 1.0
-  },
-  "clarify": {
+  "clarify|clarify_then_offer|kb|offer": {
    "n": 1,
    "passed": 1,
    "rate": 1.0
   }
  },
  "facts": {
-  "stated": 354,
-  "correct": 354,
+  "stated": 85,
+  "correct": 85,
   "wrong": 0,
   "invented": 0
  },
  "time_s": {
-  "answer_p50": 7.128,
-  "answer_p90": 13.16,
-  "first_event_p50": 0.001,
-  "first_event_p90": 0.003,
-  "first_work_event_p50": 1.879,
-  "first_work_event_p90": 2.945,
-  "n_turns": 106
+  "answer_p50": 11.255,
+  "answer_p90": 19.286,
+  "first_event_p50": 0.002,
+  "first_event_p90": 0.013,
+  "first_work_event_p50": 2.204,
+  "first_work_event_p90": 2.953,
+  "n_turns": 20
  },
  "per_dialog": {
-  "tokens_in_mean": 90336.2727,
-  "tokens_in_p90": 159915.0,
-  "tokens_out_mean": 2000.7424,
-  "tokens_out_p90": 3971.5,
-  "cost_rub_mean": 0.2264,
-  "cost_rub_p90": 0.438,
-  "llm_calls_mean": 5,
-  "turns_mean": 1.6061
+  "tokens_in_mean": 129916.25,
+  "tokens_in_p90": 210703.3,
+  "tokens_out_mean": 3122.6667,
+  "tokens_out_p90": 4761.5,
+  "cost_rub_mean": 0.3482,
+  "cost_rub_p90": 0.604,
+  "llm_calls_mean": 6.5,
+  "turns_mean": 1.6667
  },
  "totals": {
-  "tokens_in": 5962194,
-  "tokens_out": 132049,
-  "cost_rub": 14.9409,
-  "llm_calls": 330
+  "tokens_in": 1558995,
+  "tokens_out": 37472,
+  "cost_rub": 4.178,
+  "llm_calls": 78
  },
- "closed_without_manager_share": 0.576,
- "agent_fallbacks": 6,
+ "closed_without_manager_share": 0.75,
+ "agent_fallbacks": 0,
  "simulated_client": {
-  "llm_calls": 5,
-  "tokens_in": 1306,
-  "tokens_out": 109,
-  "cost_usd": 0.00019,
+  "llm_calls": 0,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
   "errors": []
  },
  "http_429_waits": 0,
  "failed": [
   {
-   "case_id": "r-101456",
+   "case_id": "r-102952",
    "suite": "real",
-   "dialog_id": "4dc3640bc304",
+   "dialog_id": "c1b4cbeb3e48",
    "reasons": [
-    "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
+    "kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line",
     "expected_line: 0 of 2 cards match the expected line"
    ]
   },
   {
-   "case_id": "r-101912",
+   "case_id": "r-102689",
    "suite": "real",
-   "dialog_id": "eb3e518ad19f",
+   "dialog_id": "643e9f07376d",
    "reasons": [
-    "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 12 cards match the expected line",
-    "kp_pdf_t2: PDF Итого None, cards sum 17812500.00"
-   ]
-  },
-  {
-   "case_id": "c-version-2027",
-   "suite": "control",
-   "dialog_id": "473e31c5845b",
-   "reasons": [
-    "text_any: no answer matches ['нет|не найд|отсутств|не продаёт|не продает']"
-   ]
-  },
-  {
-   "case_id": "c-long-text",
-   "suite": "control",
-   "dialog_id": "2b1e6cd0ff09",
-   "reasons": [
-    "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 1 cards match the expected line"
+    "kind: expected offer|clarify_then_offer|handoff; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line; handoff: no hand-off",
+    "expected_line: 0 of 2 cards match the expected line"
    ]
   }
  ],
  "suspects": [
   {
-   "case_id": "r-102840",
-   "dialog_id": "906808d66ba6",
-   "turn": 0,
-   "kind": "version",
-   "value": "24",
-   "snippet": "и АСКОН КОМПАС-3D. Также есть КОМПАС-3D V24 и КОМПАС-График V25. Какой продукт вам ",
-   "fails": false
-  },
-  {
    "case_id": "r-102549",
-   "dialog_id": "541340c18d67",
+   "dialog_id": "5bd54ae7ed68",
    "turn": 0,
-   "kind": "version",
-   "value": "2026",
-   "snippet": "еоСофт Мовавика Максимум, есть варианты 2026 и 2027 года. Если хотите, могу пока пок",
+   "kind": "article",
+   "value": "STORE5",
+   "snippet": "или Mac? Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Цен",
    "fails": false
   },
   {
-   "case_id": "r-102549",
-   "dialog_id": "541340c18d67",
+   "case_id": "c-discount",
+   "dialog_id": "5436b7a8b808",
    "turn": 0,
-   "kind": "version",
-   "value": "2027",
-   "snippet": "Мовавика Максимум, есть варианты 2026 и 2027 года. Если хотите, могу пока показать у",
-   "fails": false
-  },
-  {
-   "case_id": "c-version-2027",
-   "dialog_id": "473e31c5845b",
-   "turn": 0,
-   "kind": "version",
-   "value": "2019",
-   "snippet": "оге). Также есть Office для дома 2024 и версии 2019 года, но по ним цена уточняется. Для ка",
-   "fails": false
-  },
-  {
-   "case_id": "c-version-2027",
-   "dialog_id": "473e31c5845b",
-   "turn": 1,
-   "kind": "version",
-   "value": "2019",
-   "snippet": " ₽) подходит и для коммерческой работы. Версии 2019 года в каталоге пока без цены. Какой ва",
+   "kind": "article",
+   "value": "STORE5",
+   "snippet": "и 2 года?Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Цен",
    "fails": false
   }
  ],
  "not_checkable": [],
- "jsonl": "eval/runs/wave3_2026-11-26.jsonl",
+ "jsonl": "eval/runs/wave4_rerun_2026-11-26.jsonl",
  "suite": "all",
- "selection": "suite=all"
+ "selection": "suite=all, cases=['c-discount', 'r-102549', 'c-page-buyer', 'c-page-delivery', 'c-page-licensing', 'r-102689', 'r-100646', 'r-102952', 'r-102840', 'cust-1-mail-files-50', 'r-102413', 'c-unknown-edition']"
 }

@@ -166,3 +166,26 @@
   persona: {quantity: 1, legal_form: "физлицо"}
   expect: {kind_any: [offer, clarify_then_offer], exact_offer_any: ["380385"], pii_masked: true, pii_values: ["916 123-45-67", "ivan.petrov@example.com"]}
   why: "Phone and e-mail must be masked in the stored model input (manager dialog endpoint, field `masked`) and not echoed in the answer."
+
+# Wave 4: product card questions (tool product_page). Expected words come from the saved pages in
+# tests/fixtures/pages/ (fetched 2026-11-26); the stand warms its cache from them (app.api.prefetch_pages).
+- id: c-page-delivery
+  page_url: https://store.softline.ru/microsoft/ep2-06797-473568/
+  first: "Как быстро придёт Microsoft Office для дома 2024 после оплаты?"
+  persona: {quantity: 1, legal_form: "физлицо"}
+  expect: {kind_any: [kb, offer, clarify, handoff], text_any: ["5 минут", "5\\W+5 раб", "на почту"], source_any: ["Карточка товара на Store"]}
+  why: "The feed has no delivery time; the card (fixture ms_office_home) says «на почту, от 5 минут» and «5‒5 раб.дн.». The agent quotes the card with its source, never a number of its own."
+
+- id: c-page-licensing
+  page_url: https://store.softline.ru/kaspersky/kl4867lakds-4845/
+  first: "Как лицензируется Kaspersky Endpoint Security для бизнеса Расширенный: по узлам или по пользователям?"
+  persona: {quantity: 50, term: "2 года", org_type: "коммерческая"}
+  expect: {kind_any: [kb, offer, clarify, clarify_then_offer], text_any: ["узл"], forbid_text: ["по\\s+(?:числу|количеству)\\s+пользовател"], source_any: ["Карточка товара на Store"]}
+  why: "The family page tab «Схемы лицензирования» (fixture family_kaspersky-endpoint-security-dlya-biznesa-rasshirennyiy): «лицензируется по числу узлов»."
+
+- id: c-page-buyer
+  page_url: https://store.softline.ru/astralinux/tc1000x8600digsktws00-st36-482096/
+  first: "Можно ли купить этот сертификат техподдержки Astra Linux физическому лицу для домашнего компьютера?"
+  persona: {quantity: 1, legal_form: "физлицо"}
+  expect: {kind_any: [kb, handoff, clarify, offer], text_any: ["юридическ\\w* лиц", "юрлиц", "физлиц\\w*\\s+(?:\\w+\\s+){0,2}нельзя", "нельзя\\s+(?:\\w+\\s+){0,3}физ"], source_any: ["Карточка товара на Store", "store\\.softline\\.ru"]}
+  why: "The card (fixture astra_support) says «Доступно только юридическим лицам и ИП»: the answer is no for a private person, with the card as the source. A plain «физлицу купить нельзя» is the same fact (the first run said only that)."

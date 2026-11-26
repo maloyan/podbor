@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from app.agent.checker import Seen
+from app.agent.policy import COUPON_PERCENT, HANDOFF_CODES, KB_MISS_RE, reason_code
 from app.agent.ports import as_dict
 
 MAX_LINES = 8
@@ -127,11 +128,24 @@ TOOL_SCHEMAS: list[dict] = [
             "items": {"type": "array", "items": {"type": "string"}, "description": "offer_id позиций"},
             "client": _str_schema("название организации клиента, если он его дал")}, "required": ["items"]}}},
     {"type": "function", "function": {
+        "name": "product_page",
+        "description": "Карточка товара на Store: срок и способ доставки этой позиции, как она лицензируется "
+                       "(вкладка «Правила лицензирования»), системные требования, кто может купить (юрлица / "
+                       "физлица). Для вопросов, на которые каталог не отвечает. НИКОГДА не для цен: цены — только "
+                       "из каталога. Цитируй текст карточки как есть, с источником.",
+        "parameters": {"type": "object", "properties": {
+            "offer_id": _str_schema("offer_id позиции из результатов инструментов"),
+            "url": _str_schema("или ссылка store.softline.ru на товар (страница клиента)"),
+            "question": _str_schema("вопрос клиента о товаре")}, "required": ["question"]}}},
+    {"type": "function", "function": {
         "name": "handoff",
-        "description": "Передать диалог менеджеру: особые условия, скидки, отсрочка, госзакупки, нет цены, нет в "
-                       "каталоге, вопрос вне базы знаний.",
+        "description": "Передать диалог менеджеру ТОЛЬКО по правилам магазина: нет цены, нет в каталоге, тендер или "
+                       "госзакупка, дополнительные документы, скидка больше 5 % или цена за объём, клиент просит "
+                       "человека. Пробел в базе знаний — не причина (поставь confidence=low).",
         "parameters": {"type": "object", "properties": {
             "reason": _str_schema("короткая причина"),
+            "code": {"type": "string", "enum": ["no_price", "not_in_catalog", "special_terms", "tender", "documents",
+                                                "client_request"], "description": "код причины"},
             "summary": _str_schema("сводка для менеджера: что хочет клиент, что уже подобрано, открытый вопрос")},
             "required": ["reason", "summary"]}}},
 ]
@@ -171,6 +185,12 @@ class ToolContext:
     qty_args: set = field(default_factory=set)        # every quantity the model passed to a tool in this turn  # default picks of priced analog lines (find_analogs)  # vendors of those families
     over_band: dict | None = None                     # {quantity, max}: the quantity is above the largest band
     tools_used: list = field(default_factory=list)
+    # confidence signals of this turn
+    search_empty: int = 0                             # catalog_search calls that returned no line
+    kb_miss: bool = False                             # kb_search found nothing
+    kb_found: bool = False                            # kb_search found an entry or a page quote
+    pages: Any = None                                 # app.agent.pagetool.PageReader, or None
+    page_miss: bool = False                           # product_page: the card did not open in time
 
 
 @dataclass
@@ -346,7 +366,12 @@ def _catalog_search(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     if matched:
         data["hint"] = (f"Слова запроса совпали с названиями предложений {', '.join(matched[:4])}: проверь их первыми "
                         f"(price_offer с количеством клиента).")
+    if not lines and query:
+        sim = similar_lines(ctx, query)
+        if sim:
+            data["similar"] = sim
     if not lines:
+        ctx.search_empty += 1
         data["hint"] = "Ничего не найдено. Расширь запрос (категория, вендор) или задай клиенту уточняющий вопрос."
     return data, f"{len(lines)} линеек" + (f", потребность: {data['need_hits'][0]['need']}" if data.get("need_hits") else "")
 
@@ -483,6 +508,12 @@ def _priced_view(pr: dict, ctx: ToolContext, slots: dict | None = None) -> dict:
         elif not slots:
             ctx.absent.append("value")
         top = _above_bands((data["nearest"] or {}).get("band"), g(pr, "quantity"))
+        mx = (data["nearest"] or {}).get("max_quantity")  # catalog wave 4: the largest band of the line
+        if not top and mx not in (None, "") and g(pr, "quantity") and status == "quantity_out_of_band":
+            try:
+                top = int(mx) if int(g(pr, "quantity")) > int(mx) else None
+            except (TypeError, ValueError):
+                top = None
         if top:
             ctx.over_band = {"quantity": int(g(pr, "quantity")), "max": top}
             data.pop("candidates", None)  # other products at this quantity are not an answer
@@ -546,7 +577,10 @@ def _lookup_list(a: dict, ctx: ToolContext) -> tuple[dict, str]:
             if off is not None:
                 offers = [off]
         offers = [as_dict(o) for o in offers]
-        fuzzy = bool(g(d, "fuzzy")) or any(o.get("fuzzy") for o in offers)
+        # catalog wave 4: LookupHit.method == "fuzzy" = a guess; confirm with the client before pricing
+        fuzzy = bool(g(d, "fuzzy")) or g(d, "method") == "fuzzy" or any(o.get("fuzzy") for o in offers)
+        if g(d, "method"):
+            item["method"] = g(d, "method")
         if not fuzzy:
             ctx.list_lines.update(str(g(o, "line_id")) for o in offers if g(o, "line_id"))
         if offers:
@@ -823,6 +857,24 @@ def pick_with_defaults(ctx: ToolContext, lid: str, qty: int | None, slots: dict)
     return pr, slots, note
 
 
+def similar_lines(ctx: ToolContext, line_or_text: str, limit: int = 3) -> list[dict]:
+    """Catalog.similar (wave 4): close lines for a product that does not exist as named, each with why."""
+    fn = getattr(ctx.catalog, "similar", None)
+    if not callable(fn) or not line_or_text:
+        return []
+    try:
+        hits = fn(line_or_text, limit=limit) or []
+    except Exception:  # optional method
+        return []
+    out = []
+    for h in hits[:limit]:
+        v = _line(h, ctx)
+        d = as_dict(h)
+        out.append({"line_id": v["line_id"], "title": v.get("title"), "why": g(d, "why"),
+                    "in_stock": g(d, "in_stock")})
+    return out
+
+
 def _pick_offer(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     lid = _resolve_line(a.get("line_id"), ctx)
     qty = _qty_arg(a)
@@ -843,6 +895,12 @@ def _pick_offer(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         ctx.n_bad += 1
     if status == "no_match" and slots:
         _mark_absent(ctx, str(lid))
+    if status == "no_match":
+        sim = similar_lines(ctx, str(lid))
+        if sim:
+            data["similar"] = sim
+            data["hint"] = (data.get("hint", "") + " Близкие продукты из каталога — similar (с причиной why): "
+                            "предложи первый как «близкий продукт из каталога» и назови причину.").strip()
     if status == "exact":
         ctx.exact_lines.add(str(lid))
         if data.get("line_id"):
@@ -1019,25 +1077,37 @@ def _kb_search(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         d = as_dict(raw)
         eid = str(g(d, "id", "entry_id", "slug"))
         sid = f"kb:{eid}"
+        page = g(d, "kind") == "page"
         title = g(d, "title", "question", default=eid)
         ctx.seen.add_source(sid, g(d, "source_title", default=title), g(d, "source_url", "url"))
         ctx.seen.add_words(g(d, "text", "answer"))
         ctx.seen.add_words(title)
         e = {"source_id": sid, "title": title, "text": (g(d, "text", "answer", default="") or "")[:700]}
+        if page:
+            e["kind"] = "цитата страницы"
         if g(d, "handoff"):
             e["handoff"] = True
         entries.append(e)
-    if any(e.get("handoff") for e in entries):
-        return {"entries": entries, "hint": "По этой теме решает менеджер: ответь по записи и передай (handoff)."}, \
-            f"{len(entries)} записей, нужен менеджер"
+    if entries:
+        ctx.kb_found = True
+    if entries and entries[0].get("handoff"):
+        # only the best entry decides: a weaker «manager» entry next to a real answer does not hand the dialog over
+        return {"entries": entries, "hint": "Лучшая запись говорит, что тему решает менеджер: ответь по ней; "
+                                            "handoff — только если это тендер, документы, особые условия, нет цены "
+                                            "или нет в каталоге."}, f"{len(entries)} записей, нужен менеджер"
     if not entries:
+        ctx.kb_miss = True
         kb_log = getattr(ctx.kb, "log_unanswered", None)
         if callable(kb_log):
             kb_log(ctx.dialog_id, q)
         else:
             ctx.store.log_unanswered(ctx.dialog_id, q)
-        return {"entries": [], "hint": "В базе знаний ответа нет. Не отвечай от себя: передай менеджеру (handoff)."}, \
-            "0 записей"
+        return {"entries": [], "hint": "В базе знаний ответа нет. Не выдумывай: скажи, что точного ответа нет, задай "
+                                       "один уточняющий вопрос, если он поможет, и поставь confidence=low — сервер "
+                                       "предложит клиенту оператора. handoff из-за этого не вызывай."}, "0 записей"
+    if any(e.get("kind") for e in entries) and not any(not e.get("kind") for e in entries):
+        return {"entries": entries, "hint": "Это цитаты страниц справки: ответь коротко по цитате и дай источник в "
+                                            "sources."}, f"{len(entries)} цитат страниц"
     return {"entries": entries}, f"{len(entries)} записей"
 
 
@@ -1126,11 +1196,14 @@ def _kp_draft(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         raise ToolArgError("items: нужен список offer_id")
     rows = kp_rows(ctx, items)
     valid = dt.date.today() + dt.timedelta(days=5)
-    path = ctx.kp_builder(rows, a.get("client") or None, "100% предоплата", "уточнит менеджер", valid)
+    coupon = (ctx.dialog_slots.get("coupon") or ctx.slot_updates.get("coupon")) or None
+    args = (rows, a.get("client") or None, "100% предоплата", "уточнит менеджер", valid)
+    # the 5 % coupon of the dialog (once, never two): the builder adds the row «Скидка 5 % по купону» in Decimal
+    path = ctx.kp_builder(*args, discount={"percent": COUPON_PERCENT, "code": coupon}) if coupon else ctx.kp_builder(*args)
     kp_id = ctx.store.add_kp(ctx.dialog_id, str(path), rows)
     ctx.kp_url = f"/kp/{kp_id}.pdf"
     ctx.kp_offer_ids = [r["offer_id"] for r in rows]
-    return {"status": "draft", "positions": len(rows),
+    return {"status": "draft", "positions": len(rows), "coupon_5": bool(coupon),
             "note": "Черновик КП передан менеджеру на проверку. Ссылку покажет виджет."}, f"КП {kp_id}, {len(rows)} поз."
 
 
@@ -1138,8 +1211,17 @@ NEG_REASON_RE = re.compile(r"\b(не\s+(требуется|нужн\w*|надо|
                            re.IGNORECASE)
 
 
+def shown_offer_ids(store: Any, dialog_id: str) -> set[str]:
+    """Offer ids that an answer of this dialog showed to the client as cards."""
+    try:
+        return {str(c) for m in store.messages(dialog_id) if m["role"] == "assistant"
+                for c in (m.get("meta") or {}).get("cards") or []}
+    except Exception:  # a store with no messages method
+        return set()
+
+
 def handoff_summary(slots: dict, picks: dict, reason: str, model_summary: str = "",
-                    last_client: str = "", seen: Seen | None = None) -> str:
+                    last_client: str = "", seen: Seen | None = None, shown: set | None = None) -> str:
     """Summary for the manager: need, slots, offered positions with totals, open question."""
     skip = {"proposed", "questions_asked", "chosen_offers", "need_categories", "outcome", "lang", "page_info",
             "page_checked", "need_id"}
@@ -1148,15 +1230,20 @@ def handoff_summary(slots: dict, picks: dict, reason: str, model_summary: str = 
     lines.append(f"Потребность: {need or 'не названа'}")
     params = ", ".join(f"{k}={v}" for k, v in slots.items() if k not in skip and k != "need" and v not in (None, ""))
     lines.append(f"Параметры: {params or 'нет'}")
-    if picks:
-        pos = []
-        for oid, p in list(picks.items())[-6:]:
-            cov = f", покрывает {p['covers']}" if p.get("covers") else ""
-            pos.append(f"{p.get('name') or oid} (id {oid}): {p.get('quantity')} × {p.get('unit_price')} = "
-                       f"{p.get('total')} руб.{cov}")
-        lines.append("Предложено: " + "; ".join(pos))
-    elif seen is not None and seen.offer_ids:
+    def row(oid: str, p: dict) -> str:
+        cov = f", покрывает {p['covers']}" if p.get("covers") else ""
+        return (f"{p.get('name') or oid} (id {oid}): {p.get('quantity')} × {p.get('unit_price')} = "
+                f"{p.get('total')} руб.{cov}")
+    # «Предложено» = only the positions the client saw as cards; the other priced picks are «Рассмотрено»
+    offered = {k: v for k, v in picks.items() if shown is None or str(k) in shown}
+    considered = {k: v for k, v in picks.items() if k not in offered}
+    if offered:
+        lines.append("Предложено: " + "; ".join(row(o, p) for o, p in list(offered.items())[-6:]))
+    elif seen is not None and seen.offer_ids and not considered:
         lines.append("Кандидаты: " + ", ".join(sorted(seen.offer_ids)[:8]))
+    if considered:
+        lines.append("Рассмотрено (клиенту не показано): " + "; ".join(
+            row(o, p) for o, p in list(considered.items())[-4:]))
     if last_client:
         lines.append(f"Открытый вопрос клиента: {last_client[:300]}")
     if model_summary:
@@ -1168,16 +1255,81 @@ def _handoff(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     reason = (a.get("reason") or "").strip() or "нужен менеджер"
     if NEG_REASON_RE.search(reason):
         raise ToolArgError("причина говорит, что менеджер не нужен: не передавай диалог, ответь клиенту сам")
+    code = a.get("code") if a.get("code") in HANDOFF_CODES else reason_code(reason, ctx.client_text)
+    if code == "low_confidence" and KB_MISS_RE.search(reason):
+        # the shop owner: close what can be closed; a knowledge-base gap is an operator OFFER, not a hand-off
+        raise ToolArgError("пробел в базе знаний — не причина передачи: ответь клиенту, что точного ответа нет, "
+                           "задай уточняющий вопрос, если он поможет, и поставь confidence=low (сервер предложит "
+                           "оператора кнопкой)")
+    if code == "special_terms":
+        from app.agent.policy import DOCS_RE, TENDER_RE, discount_ask  # noqa: PLC0415
+        ask = discount_ask(ctx.client_text)
+        if ask and not ask["big"] and not TENDER_RE.search(ctx.client_text) and not DOCS_RE.search(ctx.client_text):
+            # the shop owner: a plain discount or deferral ask is served here (the server adds the 5 % coupon)
+            raise ToolArgError("простую просьбу о скидке или отсрочке не передавай: сервер сам предложит купон 5 % "
+                               "и кнопку оператора; ответь по товару")
     summary = handoff_summary({**ctx.dialog_slots, **{k: v for k, v in ctx.slot_updates.items() if v is not None}},
-                              ctx.picks, reason, (a.get("summary") or "").strip(), ctx.client_text, ctx.seen)
-    ctx.store.set_status(ctx.dialog_id, "handoff", reason=reason, summary=summary)
-    ctx.handoff = {"reason": reason, "summary": summary}
+                              ctx.picks, reason, (a.get("summary") or "").strip(), ctx.client_text, ctx.seen,
+                              shown_offer_ids(ctx.store, ctx.dialog_id))
+    ctx.store.set_status(ctx.dialog_id, "handoff", reason=reason, summary=summary, code=code)
+    ctx.handoff = {"reason": reason, "summary": summary, "code": code,
+                   "model_summary": (a.get("summary") or "").strip()}
     return {"status": "queued", "note": "Диалог в очереди менеджера. Скажи клиенту, что менеджер ответит здесь."}, reason
+
+
+PAGE_FACT_KINDS = ("delivery", "buyer", "licensing", "requirements")
+PAGE_SOURCE_TITLE = "Карточка товара на Store"
+
+
+async def _product_page(a: dict, ctx: ToolContext) -> tuple[dict, str]:
+    """Snippets and facts of the product page; each with a source id that renders as «Карточка товара на Store»."""
+    if ctx.pages is None:
+        raise ToolArgError("карточки товаров не подключены: ответь по каталогу и базе знаний")
+    question = (a.get("question") or ctx.client_text or "").strip()
+    url = (a.get("url") or "").strip()
+    oid = str(a.get("offer_id") or "").strip()
+    if oid:
+        off = ctx.catalog.get_offer(oid)
+        if off is None:
+            raise ToolArgError(f"offer_id {oid} нет в каталоге")
+        url = g(as_dict(off), "url", "shop_url") or url
+    from app.pages import is_allowed_url  # noqa: PLC0415
+    if not url or not is_allowed_url(url):
+        raise ToolArgError("нужен offer_id из каталога или ссылка на товар store.softline.ru")
+    key = oid or re.sub(r"[^\w-]", "", url.rstrip("/").rsplit("/", 1)[-1])[:40]
+    page, late = await ctx.pages.get(url)
+    if page is None:
+        ctx.page_miss = True
+        sid = f"card:{key}"
+        ctx.seen.add_source(sid, PAGE_SOURCE_TITLE, url)
+        return {"status": "not_opened", "source_id": sid,
+                "hint": "Карточка сейчас не открылась. Дай клиенту ссылку на карточку (source_id в sources), "
+                        "предложи оператора; не называй сроки и условия от себя."}, \
+            "карточка не открылась" + (" (ждал 5 с)" if late else "")
+    snippets, facts = [], []
+    for i, sn in enumerate(page.answer_snippets(question, k=3) or []):
+        sid = f"card:{key}-s{i}"
+        ctx.seen.add_source(sid, PAGE_SOURCE_TITLE, sn.url)
+        ctx.seen.add_quote(sn.text)
+        snippets.append({"source_id": sid, "section": sn.section, "text": sn.text[:500]})
+    for i, f in enumerate(f for f in page.facts() if f.kind in PAGE_FACT_KINDS):
+        sid = f"card:{key}-f{i}"
+        ctx.seen.add_source(sid, PAGE_SOURCE_TITLE, f.url)
+        ctx.seen.add_quote(f.text)
+        facts.append({"source_id": sid, "kind": f.kind, "text": f.text})
+    data = {"status": "ok", "title": page.title, "snippets": snippets, "facts": facts[:8],
+            "rules": "Цитируй текст карточки как есть и дай source_id в sources. Если на карточке два разных срока "
+                     "доставки — назови оба, как на карточке. Цену и артикул бери только из каталога."}
+    if getattr(page, "stale", False):
+        data["note"] = "копия карточки из кэша, сайт сейчас не ответил"
+    return data, f"карточка: {len(snippets)} фрагментов, {len(facts)} фактов"
 
 
 HANDLERS = {"catalog_search": _catalog_search, "lookup_list": _lookup_list, "line_variants": _line_variants,
             "pick_offer": _pick_offer, "price_offer": _price_offer, "need_variants": _need_variants,
-            "find_analogs": _find_analogs, "kb_search": _kb_search, "kp_draft": _kp_draft, "handoff": _handoff}
+            "find_analogs": _find_analogs, "kb_search": _kb_search, "kp_draft": _kp_draft, "handoff": _handoff,
+            "product_page": _product_page}
+_ASYNC = {"product_page"}
 
 # tools whose handler may block on SQLite or files; the catalog calls run in a thread.
 _THREADED = {"catalog_search", "lookup_list", "line_variants", "pick_offer", "price_offer", "need_variants",
@@ -1198,7 +1350,9 @@ async def run_tool(name: str, args: dict, ctx: ToolContext) -> ToolResult:
     try:
         if handler is None:
             raise ToolArgError(f"нет инструмента {name}; есть: {', '.join(TOOL_NAMES)}")
-        if name in _THREADED:
+        if name in _ASYNC:
+            data, summary = await handler(args or {}, ctx)
+        elif name in _THREADED:
             # Catalog I/O in a thread; the Seen updates inside the handler touch only this
             # dialog's objects, and a dialog runs one turn at a time.
             data, summary = await asyncio.to_thread(handler, args or {}, ctx)

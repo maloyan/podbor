@@ -119,6 +119,17 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
+    @app.post("/api/dialogs/{dialog_id}/operator")
+    async def operator(dialog_id: str, request: Request):
+        """The widget button «Позвать оператора»: the dialog goes to the manager queue at once with the server
+        summary (need, slots, offered positions with totals, last question). No model call."""
+        if not limiter.allow(client_ip(request)):
+            raise HTTPException(429, "слишком много сообщений, попробуйте через минуту")
+        out = await get_agent().call_operator(dialog_id, via="button")
+        if out is None:
+            raise HTTPException(404, "нет диалога")
+        return {"ok": True, "dialog_id": dialog_id, "status": "handoff", **out}
+
     @app.get("/api/dialogs/{dialog_id}")
     def get_dialog(dialog_id: str, request: Request):
         """Public view: client messages and tool arguments are masked. Raw text only with the manager token."""
@@ -134,7 +145,7 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         if not raw:
             for s_ in steps:
                 s_["args"] = _mask_args(s_["args"])
-        public = {k: d[k] for k in ("id", "status", "created", "updated")}
+        public = {k: d.get(k) for k in ("id", "status", "created", "updated", "handoff_code", "confidence")}
         return {"dialog": public, "status": public_status(d), "messages": msgs, "slots": d["slots"], "steps": steps,
                 "masked": not raw}
 

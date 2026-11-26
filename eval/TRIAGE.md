@@ -44,3 +44,19 @@ Offer ids are from `data/feed.xml`. Fixes are named by their test in `tests/test
 | c-version-2027 | (b) | «…в каталоге по вашему запросу не нашлось» is a plain «нет»; the case regex lacked «не нашл». Fixed in the case with `test_version_case_accepts_any_plain_absence_phrase`. |
 
 Rerun of these four after the last fixes: 3 of 4 pass (r-101456 waits for the catalog).
+
+## Wave 4 result (2026-11-26, port 8084, after the catalog re-ingest, `eval/report.md`)
+
+69 cases (66 + 3 product card cases). Last full run: 63 of 69, card facts 418 of 418, 0 invented, 0 safe fallbacks.
+The failing set differed in each of the 3 full runs (model variance). A rerun of the 12 touched or failed cases
+after the four defect fixes (`eval/report_w4_rerun.md`): 10 of 12, facts 85 of 85.
+
+| Case | Class | Cause |
+|---|---|---|
+| r-102952 | (a) open | AnyDesk price question; after «3 лицензии» the agent gave two antivirus variants (need mode on a named product). Passed in waves 2-3. |
+| r-102689 | (b) | The product card says «Доступно только юридическим лицам и ИП»; the agent declines a private person. Expectation changed (see `why`). |
+| r-102549 | (b) | Shop owner's rule: a plain discount ask gets the 5 % coupon, no hand-off. Expectation changed. |
+| r-102413 | (b) | Shop owner's rule: offer a close catalog product of the same vendor. Expectation changed. |
+| c-page-buyer | (b) | «физлицу купить нельзя» is the same fact as «только юрлицам»; the regex was too narrow. |
+| c-unknown-edition | (a) fixed | A guard cut the card but the price placeholders stayed: `test_price_placeholder_of_a_cut_card_is_not_rendered`. |
+| r-100969 | (a) fixed | «Cursor на сайте нет» with other vendors' similar lines and no hand-off: `test_unknown_product_said_absent_in_other_words_hands_off`. |

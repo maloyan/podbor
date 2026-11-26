@@ -90,7 +90,8 @@ def _page_urls():
 def test_every_entry_has_fetched_source():
     entries = yaml.safe_load(ENTRIES.read_text(encoding="utf-8"))
     urls = _page_urls()
-    assert 20 <= len(entries) <= 35
+    # 45: room for the post-purchase entries added after the kick-off (2026-11-26).
+    assert 20 <= len(entries) <= 45
     ids = [e["id"] for e in entries]
     assert len(ids) == len(set(ids))
     for e in entries:

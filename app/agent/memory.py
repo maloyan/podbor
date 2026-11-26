@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from app.agent.checker import Seen, norm_tokens
+from app.agent.policy import CONFIDENCE_LEVELS, HANDOFF_CODES
 
 # Columns added after the first release: (table, column, type). Added with ALTER TABLE when missing.
 MIGRATIONS = [
@@ -26,6 +27,9 @@ MIGRATIONS = [
     ("unanswered", "question", "TEXT"),
     ("unanswered", "created_at", "TEXT"),
     ("unanswered", "ts", "REAL"),
+    ("dialogs", "handoff_code", "TEXT"),   # one of policy.HANDOFF_CODES
+    ("dialogs", "confidence", "TEXT"),     # confidence of the last answer: high | medium | low
+    ("dialogs", "telegram_notified", "INTEGER DEFAULT 0"),  # the manager got the Telegram notice
 ]
 OUTCOMES = ("offer", "kb", "clarify", "handoff", "refuse")
 
@@ -124,7 +128,8 @@ class DialogStore:
                    "turns=turns+? WHERE id=?", (time.time(), page_url, add_ms, 1 if turn else 0, dialog_id))
 
     def list_dialogs(self, status: str | None = None, limit: int = 200) -> list[dict]:
-        sql = "SELECT id, created, updated, status, page_url, handoff_reason, turns, usage, draft IS NOT NULL AS has_draft FROM dialogs"
+        sql = ("SELECT id, created, updated, status, page_url, handoff_reason, handoff_code, confidence, telegram_notified, "
+               "turns, usage, draft IS NOT NULL AS has_draft FROM dialogs")
         params: tuple = ()
         if status:
             sql += " WHERE status=?"
@@ -133,6 +138,7 @@ class DialogStore:
         for r in rows:
             r["usage"] = json.loads(r["usage"] or "{}")
             r["has_draft"] = bool(r["has_draft"])
+            r["telegram_notified"] = bool(r.get("telegram_notified"))
         return rows
 
     def update_slots(self, dialog_id: str, slots: dict) -> dict:
@@ -153,10 +159,24 @@ class DialogStore:
     def save_picks(self, dialog_id: str, picks: dict) -> None:
         self._exec("UPDATE dialogs SET picks=? WHERE id=?", (_j(picks), dialog_id))
 
-    def set_status(self, dialog_id: str, status: str, reason: str | None = None, summary: str | None = None) -> None:
+    def set_status(self, dialog_id: str, status: str, reason: str | None = None, summary: str | None = None,
+                   code: str | None = None) -> None:
+        """A hand-off always carries a reason code (policy.HANDOFF_CODES); an unknown code becomes low_confidence."""
+        if status == "handoff":
+            code = code if code in HANDOFF_CODES else None
+            if code is None:
+                cur = self._rows("SELECT handoff_code FROM dialogs WHERE id=?", (dialog_id,))
+                code = (cur[0]["handoff_code"] if cur else None) or "low_confidence"
         self._exec("UPDATE dialogs SET status=?, handoff_reason=COALESCE(?, handoff_reason), "
-                   "handoff_summary=COALESCE(?, handoff_summary), updated=? WHERE id=?",
-                   (status, reason, summary, time.time(), dialog_id))
+                   "handoff_summary=COALESCE(?, handoff_summary), handoff_code=COALESCE(?, handoff_code), "
+                   "updated=? WHERE id=?",
+                   (status, reason, summary, code, time.time(), dialog_id))
+
+    def set_telegram_notified(self, dialog_id: str) -> None:
+        self._exec("UPDATE dialogs SET telegram_notified=1 WHERE id=?", (dialog_id,))
+
+    def set_confidence(self, dialog_id: str, level: str) -> None:
+        self._exec("UPDATE dialogs SET confidence=? WHERE id=?", (level, dialog_id))
 
     def set_draft(self, dialog_id: str, draft: dict | None) -> None:
         self._exec("UPDATE dialogs SET draft=? WHERE id=?", (_j(draft) if draft else None, dialog_id))
@@ -324,7 +344,7 @@ class DialogStore:
                           (limit,))
 
     def stats(self) -> dict:
-        rows = self._rows("SELECT status, usage, turns, busy_ms, manager_replied, outcome FROM dialogs")
+        rows = self._rows("SELECT status, usage, turns, busy_ms, manager_replied, outcome, handoff_code FROM dialogs")
         n = len(rows)
         handoff = sum(1 for r in rows if r["status"] == "handoff" or r["manager_replied"] or r["outcome"] == "handoff")
         usage = [json.loads(r["usage"] or "{}") for r in rows]
@@ -351,4 +371,21 @@ class DialogStore:
             "cost_rub": sum(u.get("cost_rub", 0.0) for u in usage),
             "avg_cost_rub_per_dialog": (sum(u.get("cost_rub", 0.0) for u in usage) / len(active)) if active else 0.0,
             "kb_added": len(self.kb_added()),
+            # every hand-off by its reason code (policy.HANDOFF_CODES); old rows with no code count as low_confidence
+            "handoff_codes": {c: sum(1 for r in rows if (r["status"] == "handoff" or r["outcome"] == "handoff")
+                                     and (r["handoff_code"] or "low_confidence") == c) for c in HANDOFF_CODES},
+            "confidence": self.confidence_counts(),
         }
+
+    def confidence_counts(self) -> dict:
+        """Answers by confidence level (from the meta of each agent answer)."""
+        out = {lv: 0 for lv in CONFIDENCE_LEVELS}
+        for (meta,) in self._rows_raw("SELECT meta FROM messages WHERE role='assistant'"):
+            lv = (json.loads(meta or "{}") or {}).get("confidence")
+            if lv in out:
+                out[lv] += 1
+        return out
+
+    def _rows_raw(self, sql: str, params: tuple = ()) -> list[tuple]:
+        with self.lock:
+            return [tuple(r) for r in self.db.execute(sql, params).fetchall()]

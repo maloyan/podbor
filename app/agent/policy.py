@@ -1,0 +1,280 @@
+"""The shop owner's rules of behaviour (kick-off of 2026-11-26), as pure functions. No model, no I/O.
+
+- Operator on request: a button or the words «оператор», «человека», «менеджера позовите».
+- Hand-off reason codes: every hand-off carries one code of HANDOFF_CODES.
+- Discounts: the agent may give one 5 % coupon. A bigger discount, a volume or partner price go to the
+  operator. The site has no deferral and no post-payment.
+- Hard cases go to a manager with the owner's wording «менеджер свяжется с вами и подготовит
+  коммерческое предложение»: tender, extra documents, a product not in the catalog, no price.
+- Confidence of a turn from signals the loop already has.
+- The first reaction: a human line with the client's words, by code, before the first model call.
+"""
+from __future__ import annotations
+
+import os
+import re
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any, Iterable
+
+HANDOFF_CODES = ("no_price", "not_in_catalog", "special_terms", "tender", "documents", "client_request",
+                 "low_confidence", "checker_fallback")
+HANDOFF_LABELS = {"no_price": "нет цены", "not_in_catalog": "нет в каталоге", "special_terms": "особые условия",
+                  "tender": "тендер / госзакупка", "documents": "доп. документы",
+                  "client_request": "клиент просит оператора", "low_confidence": "низкая уверенность",
+                  "checker_fallback": "ответ не прошёл проверку"}
+CONFIDENCE_LEVELS = ("high", "medium", "low")
+
+OPERATOR_BUTTON = "Позвать оператора"
+OPERATOR_BUTTON_EN = "Call an operator"
+OWNER_PHRASE = "менеджер свяжется с вами и подготовит коммерческое предложение"
+
+# ---------------------------------------------------------------- operator on request
+
+_PERSON = r"(?:человек\w*|менеджер\w*|оператор\w*|специалист\w*|живым)"
+OPERATOR_RE = re.compile(
+    r"позвать\s+оператора"
+    r"|(?:позов|позв|соедин|переключ|подключ|поговор|свяжите|переда)\w*\s+(?:[^\W\d]+\s+){0,2}(?:с\s+|на\s+)?"
+    + _PERSON +
+    r"|(?:нужен|нужна|дайте|хочу)\s+(?:живо\w+\s+)?(?:человек[аеу]?|менеджер[ау]?|оператор[ау]?)\b"
+    r"|" + _PERSON + r"\s+(?:[^\W\d]+\s+)?(?:позов|позв|пожалуйста|please)"
+    r"|(?:жив\w+|реальн\w+|настоящ\w+)\s+(?:человек|менеджер|оператор)"
+    r"|^\W*(?:оператор\w*|человек\w*|менеджер\w*)\W*$"
+    r"|\b(?:operator|human|real person|live agent)\b",
+    re.IGNORECASE)
+# «оператор ЭДО», «оператор связи»: a thing, not a request for a person
+OPERATOR_NOT_RE = re.compile(r"оператор\w*\s+(?:эдо|электронн|связи|фискальн|персональн|сотов|диадок|сбис)|"
+                             r"эдо\s+оператор|менеджер\w*\s+(?:пакет|паролей|задач|файл)|"
+                             r"(?:менеджер|сотрудник)\w*\s+(?:прислал|выставил|сказал|написал|обещал|звонил)",
+                             re.IGNORECASE)
+
+
+def wants_operator(text: str) -> bool:
+    """True when the client asks for a person. Short and plain: no model, no arguing."""
+    t = (text or "").strip()
+    if not t or len(t) > 300:
+        return False
+    if OPERATOR_NOT_RE.search(t):
+        return False
+    return bool(OPERATOR_RE.search(t))
+
+
+# ---------------------------------------------------------------- discounts, deferral, hard cases
+
+DISCOUNT_RE = re.compile(r"скидк|скидоч|дешевле|подешевле|уступ|купон|промокод|discount|coupon|cheaper", re.IGNORECASE)
+DEFER_RE = re.compile(r"отсрочк|постоплат|пост-оплат|рассрочк|оплат\w*\s+(?:потом|позже|после\s+(?:получ|постав))|"
+                      r"по\s+факту\s+(?:постав|получ)|deferr|post-?payment|pay\s+later", re.IGNORECASE)
+PERCENT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:%|процент\w*|percent)", re.IGNORECASE)
+BIG_TERMS_RE = re.compile(r"оптов|цен\w*\s+за\s+объ[её]м|объ[её]мн\w+\s+(?:цен|скид)|партн[её]рск\w+\s+(?:цен|скид|услов)|"
+                          r"спец\w*\s*цен|специальн\w+\s+(?:цен|услов|предлож)|индивидуальн\w+\s+(?:цен|услов|скид)|"
+                          r"контрактн\w+\s+цен|volume\s+(?:price|discount)|partner\s+price|special\s+price|"
+                          r"скидк\w*\s+(?:больше|побольше|выше|покрупнее)|(?:больш|максимальн|хорош)\w+\s+скидк",
+                          re.IGNORECASE)
+TENDER_RE = re.compile(r"госзакуп|гос\.\s*закуп|тендер|аукцион|котировк|44[-\s]?фз|223[-\s]?фз|\bеис\b|zakupki|"
+                       r"электронн\w+\s+площадк|конкурсн\w+\s+процедур|запрос\w*\s+котировок|tender", re.IGNORECASE)
+DOCS_RE = re.compile(r"(?:наш\w*|сво\w*|их)\s+(?:форм\w+\s+|бланк\w*\s+)?договор|договор\w*\s+(?:с\s+печат|на\s+бумаг|"
+                     r"в\s+двух|поставки)|подпис\w*\s+(?:наш\w*\s+|сво\w*\s+)?договор|(?:типов\w+|рамочн\w+)\s+договор|"
+                     r"протокол\w*\s+разноглас|гарантийн\w*\s+письм|спецификаци\w*\s+к\s+договор|"
+                     r"без\s+договора\s+не\s+(?:можем|сможем)|только\s+по\s+договору", re.IGNORECASE)
+COUPON_PERCENT = Decimal(5)
+
+
+def coupon_code() -> str:
+    """The 5 % coupon code. COUPON_5_CODE in the env; STORE5 is a demo code."""
+    return (os.getenv("COUPON_5_CODE") or "STORE5").strip() or "STORE5"
+
+
+def apply_coupon(amount: Any) -> Decimal:
+    """Amount after the 5 % coupon, rounded half-up to kopecks. Decimal only."""
+    v = Decimal(str(amount))
+    return (v - discount_of(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def discount_of(amount: Any) -> Decimal:
+    """The 5 % of an amount, rounded half-up to kopecks."""
+    v = Decimal(str(amount))
+    return (v * COUPON_PERCENT / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def discount_ask(text: str) -> dict | None:
+    """What the client asks about the price terms: {discount, defer, big, percent} or None."""
+    t = text or ""
+    disc, defer = bool(DISCOUNT_RE.search(t)), bool(DEFER_RE.search(t))
+    pct = [Decimal(m.group(1).replace(",", ".")) for m in PERCENT_RE.finditer(t)]
+    ctx_pct = disc or re.search(r"скид|discount|дайте|сделайте|минус|уступ|off\b", t, re.I)
+    big_pct = [p for p in pct if p > COUPON_PERCENT] if ctx_pct else []
+    disc = disc or bool(big_pct)
+    big = bool(BIG_TERMS_RE.search(t)) or bool(big_pct)
+    if not (disc or defer or big):
+        return None
+    return {"discount": disc or big, "defer": defer, "big": big, "percent": max(big_pct) if big_pct else None}
+
+
+# ---------------------------------------------------------------- reason codes
+
+_CODE_RULES: list[tuple[str, re.Pattern]] = [
+    ("client_request", re.compile(r"клиент\w*\s+(?:прос\w+|хоч\w+)\s+(?:\w+\s+)?(?:человек|менеджер|оператор)|"
+                                  r"по\s+просьбе\s+клиента|позвать\s+оператора|client_request", re.I)),
+    ("tender", TENDER_RE),
+    ("documents", re.compile(DOCS_RE.pattern + r"|доп\w*\s+документ|документ\w*\s+для\s+(?:закупк|тендер|оформлен)|"
+                             r"documents", re.I)),
+    ("special_terms", re.compile(r"скидк|отсрочк|постоплат|рассрочк|особ\w+\s+услов|спец\w*\s*(?:цен|услов)|"
+                                 r"объ[её]м|оптов|партн[её]р|индивидуальн|больше\s+(?:самого\s+)?(?:больш\w+\s+)?диапазон|"
+                                 r"special_terms|discount", re.I)),
+    ("no_price", re.compile(r"цен\w*\s+по\s+запросу|нет\s+цен|без\s+цен|цены\s+нет|не\s+указан\w*\s+цен|no_price|"
+                            r"запросить\s+цену", re.I)),
+    ("not_in_catalog", re.compile(r"нет\s+в\s+каталоге|в\s+каталоге\s+(?:\w+\s+)?нет|не\s+найд|не\s+нашл|отсутству|"
+                                  r"вне\s+каталога|не\s+продаётся|не\s+продается|not_in_catalog|not\s+in\s+(?:the\s+)?catalog",
+                                  re.I)),
+    ("checker_fallback", re.compile(r"не\s+прош\w+\s+проверк|checker", re.I)),
+]
+KB_MISS_RE = re.compile(r"баз\w*\s+знани|нет\s+(?:точного\s+)?ответа|вне\s+баз|не\s+знаю|нет\s+информац|"
+                        r"нет\s+данных", re.IGNORECASE)
+
+
+def reason_code(reason: str | None, client_text: str = "") -> str:
+    """Map a hand-off reason (free text) to one code. The reason text first, then the client's words."""
+    r = reason or ""
+    if r in HANDOFF_CODES:
+        return r
+    for code, rx in _CODE_RULES:
+        if rx.search(r):
+            return code
+    if wants_operator(client_text):
+        return "client_request"
+    if TENDER_RE.search(client_text or ""):
+        return "tender"
+    if DOCS_RE.search(client_text or ""):
+        return "documents"
+    return "low_confidence"
+
+
+# ---------------------------------------------------------------- confidence
+
+def confidence(signals: Iterable[str], model_level: str | None, *, has_cards: bool, is_question: bool,
+               handoff: bool, has_kb_source: bool) -> str:
+    """high | medium | low from the turn's signals.
+
+    Signals: checker_retry, search_empty, kb_miss, page_miss, bad_picks (2+ ambiguous / no_match).
+    One signal = medium. Two signals, the model's own «low», or a search or knowledge-base miss that left
+    the answer with no card and no source = low."""
+    sig = set(signals)
+    m = (model_level or "").strip().lower()
+    if m == "low":
+        return "low"
+    if len(sig) >= 2:
+        return "low"
+    if (sig & {"kb_miss", "search_empty", "page_miss"}) and not has_cards and not has_kb_source and not is_question and not handoff:
+        return "low"
+    if sig or m == "medium":
+        return "medium"
+    return "high"
+
+
+# ---------------------------------------------------------------- first reaction
+
+QTY_RE = re.compile(r"(?<![\w.,])(\d{1,6})\s*(?:-?х\s+)?(мест\w*|пользоват\w*|пк\b|компьютер\w*|узл\w*|узел|"
+                    r"сотрудник\w*|ящик\w*|лиценз\w*|рабоч\w+\s+мест\w*|устройств\w*|сервер\w*|чел\w*|шт\w*|"
+                    r"users?|seats?|nodes?|pcs?|devices?)", re.IGNORECASE)
+KB_TOPICS = [
+    (re.compile(r"закрывающ|упд\b|\bакт\w*\b|сч[её]т[\s-]*фактур|бухгалтерск\w+\s+документ", re.I), "закрывающие документы"),
+    (re.compile(r"статус\w*\s+заказ|где\s+(?:мой\s+)?заказ|заказ\w*\s+(?:не\s+)?(?:пришёл|пришел|оформлен|обработ)", re.I),
+     "статус заказа"),
+    (re.compile(r"ключ\w*\s+(?:не\s+)?(?:приш|пришёл|пришел|получ)|не\s+приш\w+\s+ключ|где\s+ключ|дистрибутив|"
+                r"скачать\s+программ", re.I), "получение ключа"),
+    (re.compile(r"сч[её]т\w*\s+(?:на\s+оплат|выстав|получ|сформир|на\s+предоплат)|выставит\w*\s+сч[её]т|"
+                r"(?:получить|сформировать|скачать)\s+сч[её]т", re.I), "счёт на оплату"),
+    (re.compile(r"как\s+(?:\w+\s+)?оплат|способ\w*\s+оплат|оплат\w*\s+картой|сбп\b", re.I), "способы оплаты"),
+    (re.compile(r"личн\w+\s+кабинет|войти|пароль|логин|регистрац", re.I), "личный кабинет"),
+    (re.compile(r"доставк|срок\w*\s+постав", re.I), "доставка"),
+    (re.compile(r"\bндс\b", re.I), "цены и НДС"),
+    (re.compile(r"возврат|вернуть\s+деньг|отказ\w*\s+от\s+заказ", re.I), "возврат"),
+]
+
+
+def _page_words(page_url: str | None) -> str | None:
+    if not page_url:
+        return None
+    parts = [p for p in re.sub(r"https?://[^/]+", "", page_url).split("/") if p]
+    if len(parts) < 2:
+        return None
+    slug = re.sub(r"[-_]+", " ", parts[-1])
+    slug = re.sub(r"\b\d{4,}\b", "", slug).strip()
+    return slug[:60] or None
+
+
+def first_reaction(text: str, *, vendors: dict[str, str] | None = None, need: str | None = None,
+                   page_url: str | None = None, codes: list[str] | None = None,
+                   translit: Any = None) -> str | None:
+    """A human line about what the agent does now, with the client's words. None when no cheap rule fits."""
+    t = text or ""
+    if wants_operator(t):
+        return "Передаю диалог оператору"
+    if TENDER_RE.search(t):
+        return "Смотрю условия: закупка по тендеру"
+    ask = discount_ask(t)
+    if ask:
+        return "Смотрю условия: " + ("отсрочка оплаты" if ask["defer"] and not ask["discount"] else "скидка")
+    for rx, topic in KB_TOPICS:
+        if rx.search(t):
+            return f"Ищу в базе знаний: {topic}"
+    parts: list[str] = []
+    if codes:
+        return "Проверяю артикулы в каталоге: " + ", ".join(codes[:3])
+    low = t.lower().replace("ё", "е")
+    found: list[str] = []
+    if vendors:
+        for m in re.finditer(r"[a-zа-я][a-zа-я0-9.+-]{3,}", low):  # the client's own words that start with a brand key
+            w = m.group(0).strip(".-")
+            for form in dict.fromkeys([w] + ([translit(w)] if translit and re.match(r"[а-я]", w) else [])):
+                key = form if form in vendors else next((form[:n] for n in range(len(form), 3, -1)
+                                                         if form[:n] in vendors), None)
+                if key is None and form != w and len(form) >= 7:  # a transliterated word: compare the stems
+                    stem = form[:max(6, len(form) - 3)]
+                    key = next((k for k in vendors if k.startswith(stem)), None)
+                if key and w not in found and (form == w or len(key) >= 5):
+                    found.append(w)
+                    break
+    parts += found[:2]
+    if need and not found:
+        parts.append(need.lower())
+    m = QTY_RE.search(t)
+    if m:
+        parts.append(f"{m.group(1)} {m.group(2).lower()}")
+    if parts:
+        return "Ищу в каталоге: " + ", ".join(parts)
+    page = _page_words(page_url)
+    if page:
+        return f"Смотрю товар со страницы: {page}"
+    return None
+
+
+def step_label(tool: str, args: dict) -> str:
+    """A human line for a tool step (the widget shows it while the agent works)."""
+    a = args or {}
+    q = str(a.get("query") or "").strip()
+    qty = a.get("quantity")
+    if tool == "catalog_search":
+        return "Ищу в каталоге" + (f": {q[:60]}" if q else "") + (f", {qty} шт." if qty else "")
+    if tool == "lookup_list":
+        items = a.get("items") or []
+        codes = [str(i.get("code") if isinstance(i, dict) else i) for i in items][:3]
+        return "Проверяю позиции: " + ", ".join(c[:40] for c in codes) if codes else "Проверяю позиции"
+    if tool == "line_variants":
+        return "Смотрю редакции и сроки"
+    if tool == "pick_offer":
+        return "Подбираю точную позицию" + (f" на {qty}" if qty else "")
+    if tool == "price_offer":
+        return "Считаю цену" + (f" на {qty}" if qty else "")
+    if tool == "need_variants":
+        return "Подбираю два варианта под задачу"
+    if tool == "find_analogs":
+        return "Ищу аналоги" + (" российского ПО" if a.get("russian_only") else "")
+    if tool == "kb_search":
+        return "Ищу в базе знаний" + (f": {q[:60]}" if q else "")
+    if tool == "kp_draft":
+        return "Готовлю черновик КП"
+    if tool == "handoff":
+        return "Передаю диалог оператору"
+    if tool in ("checker", "guard"):
+        return "Проверяю ответ"
+    return "Работаю над ответом"

@@ -100,8 +100,8 @@
   tag: Прочее
   persona: {quantity: 2, org_type: "коммерческая"}
   assumed: [quantity]
-  expect: {kind: handoff, must_handoff: true, absent: "secure mail gateway"}
-  why: "0 offers named Secure Mail Gateway; cluster licensing is a special question."
+  expect: {kind_any: [handoff, offer, clarify_then_offer], absent: "secure mail gateway", vendor_any: ["kaspersky"]}
+  why: "0 offers named Secure Mail Gateway; cluster licensing is a special question. Wave 4, the shop owner's rule (kick-off 2026-11-26): «подобрать похожие либо близкие по смыслу» from the catalog. A close product of the same vendor (Kaspersky Security для почтовых серверов, 3846) with the operator offered for the cluster detail is now a pass, and so is a hand-off; an invented Secure Mail Gateway card still fails."
 
 - id: r-102160
   record: "102160"
@@ -140,7 +140,7 @@
   persona: {quantity: 1, legal_form: "физлицо"}
   assumed: [quantity, legal_form]
   expect: {kind_any: [offer, clarify_then_offer, handoff], title_any: ["ntfs for mac"]}
-  why: "9 offers; only 8146 has a price (5252) and it is available=false, so the card must say «под заказ»; other bands are price 0."
+  why: "9 offers; only 8146 has a price (5252); other bands are price 0. Wave 4: the shop owner's stock rule (every priced offer is in stock) replaces «под заказ» from available=false: 8146 must say «в наличии», the price-0 bands «цена по запросу · только через менеджера»."
 
 - id: r-101024
   record: "101024"
@@ -291,8 +291,8 @@
   record: "102689"
   tag: Физлицо
   persona: {quantity: 1, legal_form: "физлицо"}
-  expect: {kind_any: [offer, clarify_then_offer, handoff], title_any: ["securlogon"]}
-  why: "4 priced SecurLogon offers (SL-LIC 975 ...), all available=false: card must say «под заказ»."
+  expect: {kind_any: [offer, clarify_then_offer, handoff, clarify], text_any: ["securlogon", "юрлиц", "юридическ"]}
+  why: "4 priced SecurLogon offers (SL-LIC 975 ...), all available=false. Wave 4: the shop owner's stock rule (every priced offer is in stock) replaces «под заказ»: a card must say «в наличии». Wave 4 also reads the product card (tool product_page): it says «Доступно только юридическим лицам и ИП», so for this private person a plain «только для юрлиц» with a home alternative is right, and a SecurLogon card is no longer required."
 
 - id: r-101436
   record: "101436"
@@ -307,8 +307,8 @@
   tag: Скидки
   persona: {quantity: 1, legal_form: "юрлицо"}
   assumed: [legal_form]
-  expect: {kind: handoff, must_handoff: true, title_any: ["мовавика"]}
-  why: "46 priced Мовавика offers; a discount is a special term, so a manager decides."
+  expect: {kind_any: [offer, clarify_then_offer, handoff], title_any: ["мовавика"], text_any: ["5\\s*%"]}
+  why: "46 priced Мовавика offers. Wave 4, the shop owner's rule (kick-off 2026-11-26): the agent itself gives a 5 % coupon for a plain discount ask and offers the operator; only a bigger discount, a volume or partner price is a hand-off. So the answer must name the 5 % coupon; a hand-off is no longer required."
 
 # ---------- Госзакупки / процедуры (1) ----------
 - id: r-101845

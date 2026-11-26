@@ -1,4 +1,9 @@
-"""Server-side rendering of cards and sources. The model never writes a price."""
+"""Server-side rendering of cards and sources. The model never writes a price.
+
+Stock rule of the shop owner: every offer with a price is in stock («в наличии»); an offer with no price is
+«цена по запросу · только через менеджера» and cannot be bought on the site now. The feed flag `available`
+is not shown. With the 5 % coupon of the dialog the card also shows the price and the total after it.
+"""
 from __future__ import annotations
 
 from decimal import Decimal
@@ -6,9 +11,12 @@ from typing import Any
 
 from app.agent.checker import Seen
 from app.agent.ports import as_dict
+from app.agent.policy import COUPON_PERCENT, apply_coupon
 from app.agent.tools import covers_text, g
 
 UNIT_TEXT = {"per_unit": "за единицу", "per_pack": "за комплект"}
+IN_STOCK = "в наличии"
+NO_PRICE = "цена по запросу · только через менеджера"
 
 
 def _money(x: Any) -> str | None:
@@ -36,14 +44,13 @@ def _fallback_pick(d: dict, quantity: Any) -> dict:
     return {"quantity": q, "total": _money(Decimal(str(price)) * q)}
 
 
-def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None) -> dict | None:
+def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None, coupon: str | None = None) -> dict | None:
     off = catalog.get_offer(str(offer_id))
     if off is None:
         return None
     d = as_dict(off)
     price = _money(g(d, "price"))
     pick = picks.get(str(offer_id)) or _fallback_pick(d, quantity)
-    available = g(d, "available")
     card = {
         "offer_id": str(offer_id),
         "name": g(d, "display_name", "name"),
@@ -51,8 +58,10 @@ def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None) 
         "price": price,
         "price_text": f"{price} ₽" if price else "цена по запросу",
         "unit": UNIT_TEXT.get(g(d, "price_unit"), ""),
-        "availability": ("доступно к заказу" if available else "под заказ, срок уточнит менеджер"),
+        "availability": IN_STOCK if price else NO_PRICE,
         "url": g(d, "url", "shop_url"),
+        "can_buy": bool(price),
+        "buy_url": g(d, "url", "shop_url") if price else None,
         "quantity": pick.get("quantity"),
         "total": pick.get("total") if price else None,
         "covers": pick.get("covers"),
@@ -63,7 +72,13 @@ def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None) 
     if g(d, "buyer_note"):
         card["buyer_note"] = g(d, "buyer_note")
     if not price:
-        card["note"] = "цену и срок уточнит менеджер"
+        card["note"] = "на сайте сейчас не купить: цену даст менеджер"
+    elif coupon:
+        card["coupon_code"] = coupon
+        card["coupon_percent"] = int(COUPON_PERCENT)
+        card["price_after_coupon"] = _money(apply_coupon(Decimal(str(g(d, "price")))))
+        if card["total"]:
+            card["total_after_coupon"] = _money(apply_coupon(Decimal(str(card["total"]))))
     return card
 
 

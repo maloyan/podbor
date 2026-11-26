@@ -90,7 +90,9 @@ def test_manager_auth_queue_reply_stats(setup):
     llm.script += [[tool("handoff", reason="скидка", summary="хочет скидку 20%")],
                    {"text": "Передал менеджеру, он ответит здесь.", "cards": [], "quick_replies": [], "sources": [],
                     "handoff": True}]
-    did = dict(chat(client, message="дайте скидку"))["done"]["dialog_id"]
+    # «дайте скидку 20 %»: above the 5 % coupon, so a hand-off (shop owner's rule, wave 4); a plain «дайте скидку»
+    # now gets the coupon with no hand-off
+    did = dict(chat(client, message="дайте скидку 20 %"))["done"]["dialog_id"]
     assert client.get("/api/manager/queue").status_code == 401
     h = {"X-Manager-Token": TOKEN}
     q = client.get("/api/manager/queue", headers=h).json()
@@ -103,6 +105,7 @@ def test_manager_auth_queue_reply_stats(setup):
     assert msgs[-1]["role"] == "manager"
     stats = client.get("/api/manager/stats", headers=h).json()
     assert stats["dialogs"] == 1 and stats["handoff_share"] == 1.0
+    assert stats["handoff_codes"]["special_terms"] == 1
     assert client.get("/api/manager/dialogs", headers=h).json()["dialogs"][0]["id"] == did
     assert "items" in client.get("/api/manager/unanswered", headers=h).json()
 

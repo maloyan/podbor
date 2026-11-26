@@ -77,12 +77,12 @@ def _kp_adapter(build_kp: Any) -> Any:
     """Turn the agent's rows into KPItem and call build_kp of module D; return the PDF path."""
     from app.kp.kp import KPItem  # noqa: PLC0415
 
-    def call(items, client_name, payment_terms, delivery_term, valid_until):
+    def call(items, client_name, payment_terms, delivery_term, valid_until, discount=None):
         kp_items = [KPItem(article=i["article"], name=i["name"], quantity=int(i["quantity"]),
                            unit_price=i["price"], note=i.get("note")) for i in items]
         res = build_kp(kp_items, client_name=client_name, payment_terms=payment_terms,
                        delivery_term=delivery_term, valid_until=valid_until, out_dir=KP_DIR,
-                       price_date=catalog_price_date(CATALOG_PATH))
+                       price_date=catalog_price_date(CATALOG_PATH), discount=discount)
         return getattr(res, "path", res)
     return call
 
@@ -128,7 +128,23 @@ def _attach_needs(catalog: Any) -> None:
         log.warning("no need map: %s", e)
 
 
+def build_pages() -> Any:
+    """Product page reader (tool product_page): PAGES_PATH cache, PAGES_ENABLED=0 turns it off."""
+    if os.getenv("PAGES_ENABLED", "1") == "0":
+        return None
+    try:
+        from app.agent.pagetool import PageReader  # noqa: PLC0415
+        from app.pages import ProductPages  # noqa: PLC0415
+        WIRING["pages"] = "real"
+        return PageReader(ProductPages(os.getenv("PAGES_PATH", "var/pages.sqlite")))
+    except Exception as e:  # the agent works with no product pages
+        log.warning("no product pages: %s", e)
+        WIRING["pages"] = "off"
+        return None
+
+
 def build_agent() -> Agent:
     catalog, kb, kp = build_ports()
     from app.agent.llm_gigachat import make_llm  # noqa: PLC0415  (LLM_PROVIDER=gigachat -> GigaChatClient)
-    return Agent(llm=make_llm(), catalog=catalog, kb=kb, kp_builder=kp, store=DialogStore(DIALOGS_PATH))
+    return Agent(llm=make_llm(), catalog=catalog, kb=kb, kp_builder=kp, store=DialogStore(DIALOGS_PATH),
+                 pages=build_pages())
