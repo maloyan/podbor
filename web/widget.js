@@ -19,6 +19,8 @@
   var MOCK = /[?&]mock=1\b/.test(location.search);
   var KEY = MOCK ? "podbor.mock.dialog_id" : "podbor.dialog_id";
   var IDLE_TIMEOUT_MS = 60000;
+  var POLL_MS = 5000; // hand-off: how often the widget asks for a manager reply
+  var PENDING_KEY = KEY + ".pending";
 
   // ---------- small helpers ----------
   function el(tag, cls, text) {
@@ -51,7 +53,8 @@
     send: "M5 12h14|M13 6l6 6-6 6",
     link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
     person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21a8 8 0 0 1 16 0",
-    bot: "M5 9h14v10H5z|M12 5v4|M9 14h.01|M15 14h.01"
+    bot: "M5 9h14v10H5z|M12 5v4|M9 14h.01|M15 14h.01",
+    note: "M5 4h10l4 4v12H5z|M9 12h6|M9 16h4"
   };
   function store(op, k, v) {
     try {
@@ -87,6 +90,52 @@
     return ms < 1000 ? Math.round(ms) + " мс" : (ms / 1000).toFixed(1).replace(".", ",") + " с";
   }
 
+  function dateRu(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+    return m ? m[3] + "." + m[2] + "." + m[1] : String(iso || "");
+  }
+
+  // What the quantity buys, in a few words: «пакет на 50 ПК», «покрывает 30 пользователей».
+  var SEAT_WORDS = [
+    [/(^|[^А-Яа-яЁё])ПК([^А-Яа-яЁё]|$)/, ["ПК", "ПК", "ПК"]],
+    [/пользовател/i, ["пользователя", "пользователей", "пользователей"], ["пользователь", "пользователя", "пользователей"]],
+    [/почтов\S* (адрес|ящ)/i, null, ["почтовый адрес", "почтовых адреса", "почтовых адресов"]],
+    [/узл|узел/i, null, ["узел", "узла", "узлов"]],
+    [/устройств/i, null, ["устройство", "устройства", "устройств"]],
+    [/сотрудник/i, null, ["сотрудник", "сотрудника", "сотрудников"]],
+    [/ядр|ядер/i, null, ["ядро", "ядра", "ядер"]]
+  ];
+  function seatWord(name, n) {
+    for (var i = 0; i < SEAT_WORDS.length; i++) {
+      if (SEAT_WORDS[i][0].test(name)) {
+        var f = SEAT_WORDS[i][2] || SEAT_WORDS[i][1];
+        // «пакет на 30 пользователей»: genitive after «на N»; «покрывает 1 пользователя» is rare, keep plural forms
+        return plural(n, f[0], f[1], f[2]);
+      }
+    }
+    return plural(n, "место", "места", "мест");
+  }
+  function coversText(c) {
+    var n = parseInt(c.covers, 10);
+    if (!isFinite(n) || n <= 0) return "";
+    var name = String(c.name || "");
+    var pack = /^за (пакет|комплект)/.test(String(c.unit || "")) || c.price_unit === "per_pack";
+    if (pack) {
+      var w = seatWord(name, n);
+      // genitive plural after «на N» for every N but 1: «на 21 пользователя» reads odd, keep the name's form
+      return "пакет на " + n + " " + w;
+    }
+    if (n === 1) return "";
+    return "покрывает " + n + " " + seatWord(name, n);
+  }
+  function buyerShort(note) {
+    var t = String(note || "");
+    if (!t) return "";
+    if (/юридическ|юрлиц/i.test(t) && !/^Позиция для физических/i.test(t)) return "только для юрлиц";
+    if (/физическ|физлиц|домашн/i.test(t)) return "для физлиц, домашнее использование";
+    return short(t, 60);
+  }
+
   // ---------- safe minimal formatting (no HTML parsing) ----------
   function inline(parent, text) {
     // **bold** only; everything else is plain text nodes.
@@ -99,7 +148,8 @@
   }
   function renderText(text) {
     var root = el("div", "pw-text");
-    var lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+    // The model sometimes glues «•» bullets into one line: put each on its own line.
+    var lines = String(text || "").replace(/\r\n/g, "\n").replace(/[ \t]*•[ \t]*/g, "\n- ").split("\n");
     var para = [], list = null, listType = null;
     function flushPara() {
       if (!para.length) return;
@@ -248,6 +298,9 @@
   var lastMessage = null;
   var restored = false;
   var mockReady = null;
+  var serverCount = 0;      // messages of this dialog on the server that the log already shows
+  var waitState = null;     // "handoff" | "pending" (assist mode) while a manager reply is due
+  var pollTimer = null;
 
   function scrollDown() { log.scrollTop = log.scrollHeight; }
   function setBusy(b) {
@@ -277,9 +330,13 @@
   function addManager(text) {
     clearEmpty();
     var m = el("div", "pw-msg pw-msg-manager");
-    m.appendChild(el("div", "pw-role", "Менеджер"));
+    var role = el("div", "pw-role");
+    role.appendChild(svg(ICON.person));
+    role.appendChild(el("span", null, "Менеджер"));
+    m.appendChild(role);
     m.appendChild(el("div", "pw-bubble", text));
     log.appendChild(m);
+    return m;
   }
 
   function buildStepsToggle(steps) {
@@ -328,14 +385,27 @@
       priceBox.appendChild(el("div", "pw-card-unit", c.note ? cap(c.note) : "Уточнит менеджер"));
     } else if (qty && c.total != null) {
       priceBox.appendChild(el("div", "pw-card-total", money(c.total)));
-      priceBox.appendChild(el("div", "pw-card-unit", hasZa
-        ? money(unitPrice) + " " + unit + " × " + qty
-        : money(unitPrice) + " × " + qty + " " + unit));
+      if (+qty > 1) {
+        // «2 715,30 ₽ × 50 = 135 765,00 ₽»: the sum is computed by the server, the line only shows it
+        var calc = el("div", "pw-card-calc", money(unitPrice) + " × " + qty + " = " + money(c.total));
+        priceBox.appendChild(calc);
+      } else if (!/^пакет/.test(coversText(c))) {
+        // one шт.: the covers chip below already says «пакет на N …», so the unit line is only for the rest
+        priceBox.appendChild(el("div", "pw-card-unit", hasZa ? money(unitPrice) + " " + unit : money(unitPrice) + " за " + unit));
+      }
     } else {
       priceBox.appendChild(el("div", "pw-card-total", money(unitPrice)));
       priceBox.appendChild(el("div", "pw-card-unit", hasZa ? unit : "за " + unit));
     }
     card.appendChild(priceBox);
+    var cov = coversText(c);
+    if (cov) card.appendChild(el("div", "pw-card-covers", cov));
+    var bn = buyerShort(c.buyer_note);
+    if (bn) {
+      var bnEl = el("div", "pw-card-buyer", bn);
+      bnEl.title = String(c.buyer_note);
+      card.appendChild(bnEl);
+    }
     var avail = c.availability || c.availability_text;
     var ok = c.available !== false;
     if (!avail) avail = ok ? "Доступно к заказу" : "Под заказ, срок уточнит менеджер";
@@ -368,6 +438,8 @@
       sources.forEach(function (s) {
         if (typeof s === "string") s = { title: s, url: /^https?:/.test(s) ? s : "" };
         var title = s.title || s.name || s.id || "Источник";
+        var isManager = /^kbm:/.test(String(s.id || "")) || s.kind === "manager";
+        if (isManager) title = "ответ менеджера" + (/\d{4}-\d{2}-\d{2}/.test(title) ? " от " + dateRu(/\d{4}-\d{2}-\d{2}/.exec(title)[0]) : "");
         var chip;
         if (s.url && /^https?:\/\//i.test(s.url)) {
           chip = el("a", "pw-chip"); chip.href = s.url; chip.target = "_blank"; chip.rel = "noopener noreferrer";
@@ -375,7 +447,8 @@
         } else {
           chip = el("span", "pw-chip");
         }
-        chip.appendChild(svg(ICON.link));
+        if (isManager) chip.className += " pw-chip-mgr";
+        chip.appendChild(svg(isManager ? ICON.note : ICON.link));
         chip.appendChild(el("span", null, title));
         sb.appendChild(chip);
       });
@@ -396,7 +469,7 @@
     if (ans.handoff) {
       var n = el("div", "pw-notice");
       n.appendChild(svg(ICON.person));
-      n.appendChild(el("div", null, "Передал диалог менеджеру. Он увидит всю переписку и подбор."));
+      n.appendChild(el("div", null, "Передал диалог менеджеру. Он увидит всю переписку и подбор. Ответ появится здесь."));
       m.appendChild(n);
     }
     var qr = ans.quick_replies || [];
@@ -481,6 +554,7 @@
     text = String(text || "").trim();
     if (!text || busy) return;
     lastMessage = text;
+    serverCount++; // the server stores the client message at the start of the turn
     retireQuickReplies();
     var oldErr = log.querySelector(".pw-error");
     if (oldErr) oldErr.remove();
@@ -516,6 +590,8 @@
       if (finished) return;
       arm();
       if (ev === "step") {
+        // The first step carries the dialog id: keep it now, so a reload during turn 1 restores the dialog.
+        if (d && d.dialog_id && d.dialog_id !== dialogId) { dialogId = d.dialog_id; store("set", KEY, dialogId); }
         if (!d || d.tool === "start") return;
         steps.push(d);
         if (thinking.parentNode) thinking.remove();
@@ -553,7 +629,10 @@
       if (streamNode) streamNode.remove();
       if (answer.dialog_id && !dialogId) { dialogId = answer.dialog_id; store("set", KEY, dialogId); }
       renderAnswer(m, answer, steps);
+      if (!answer.pending) serverCount++;
       setBusy(false);
+      if (answer.handoff) { waitState = "handoff"; startPoll(); }
+      else if (answer.pending) { waitState = "pending"; store("set", PENDING_KEY, "1"); startPoll(); }
       // Keep the start of the new answer in view when it is long.
       var top = m.offsetTop - log.offsetTop - 8;
       log.scrollTop = m.offsetHeight > log.clientHeight ? top : log.scrollHeight;
@@ -634,14 +713,89 @@
       var qrs = log.querySelectorAll(".pw-qr");
       for (var i = 0; i < qrs.length - 1; i++) qrs[i].remove();
       if (!msgs.length) showEmpty();
+      serverCount = msgs.length;
+      var status = (d.dialog && d.dialog.status) || d.status;
+      var last = msgs[msgs.length - 1];
+      if (status === "handoff") waitState = "handoff";
+      else if (store("get", PENDING_KEY)) waitState = "pending";
+      else if (last && (last.role === "user" || last.role === "client")) {
+        // the page was reloaded during a turn: the answer is still on its way
+        waitState = "turn";
+        var w = el("div", "pw-step-line pw-run pw-waiting");
+        w.appendChild(el("span", "pw-dot"));
+        w.appendChild(el("span", null, "Ответ готовится"));
+        log.appendChild(w);
+      }
       scrollDown();
+      startPoll();
     }).catch(function () {
       showEmpty();
     });
   }
 
+  // ---------- manager reply after a hand-off ----------
+  // Polls GET /api/dialogs/{id} every 5 s, only while the panel is open and a manager reply is due.
+  function fetchDialog(id) {
+    if (MOCK) return loadMock().then(function () { return window.PodborMock.getDialog(id); });
+    return fetch(API + "/api/dialogs/" + encodeURIComponent(id)).then(function (r) {
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+  }
+  function stopPoll() { clearTimeout(pollTimer); pollTimer = null; }
+  function startPoll() {
+    stopPoll();
+    if (!waitState || !dialogId || !root.classList.contains("pw-open")) return;
+    pollTimer = setTimeout(pollOnce, POLL_MS);
+  }
+  function pollOnce() {
+    pollTimer = null;
+    if (!waitState || !dialogId || !root.classList.contains("pw-open")) return;
+    if (busy || document.hidden) { startPoll(); return; }
+    var id = dialogId;
+    fetchDialog(id).then(function (d) {
+      if (!d || id !== dialogId || busy) return;
+      var msgs = d.messages || [];
+      var fresh = msgs.slice(serverCount);
+      var got = false;
+      fresh.forEach(function (msg) {
+        var txt = msg.text || msg.content || "";
+        if (msg.role === "manager") { addManager(txt); got = true; }
+        else if (msg.role === "assistant" || msg.role === "agent") {
+          // assist mode: the manager approved the agent draft and sent it; "turn": the answer of a reloaded turn
+          var m = el("div", "pw-msg pw-msg-agent");
+          if (waitState !== "turn") {
+            var role = el("div", "pw-role");
+            role.appendChild(svg(ICON.person));
+            role.appendChild(el("span", null, "Менеджер"));
+            m.appendChild(role);
+          }
+          var ans = msg.rendered || msg;
+          if (!ans.text) ans = Object.assign({}, ans, { text: txt });
+          renderAnswer(m, ans, []);
+          log.appendChild(m);
+          got = true;
+        }
+      });
+      if (msgs.length > serverCount) serverCount = msgs.length;
+      if (got) {
+        scrollDown();
+        if (waitState === "pending") { store("del", PENDING_KEY); }
+      }
+      var status = (d.dialog && d.dialog.status) || d.status;
+      if (waitState === "handoff" && status && status !== "handoff") waitState = null;
+      if ((waitState === "pending" || waitState === "turn") && got) waitState = null;
+      if (!waitState) Array.prototype.forEach.call(log.querySelectorAll(".pw-waiting"), function (x) { x.remove(); });
+    }).catch(function () { /* network blip: try again on the next tick */ }).then(startPoll);
+  }
+
   function reset() {
     if (busy) return;
+    stopPoll();
+    waitState = null;
+    serverCount = 0;
+    store("del", PENDING_KEY);
     dialogId = null;
     restored = true;
     store("del", KEY);
@@ -656,11 +810,13 @@
   function open() {
     root.classList.add("pw-open");
     var p = restore();
+    if (restored) startPoll();
     setTimeout(function () { if (!busy) input.focus(); }, 0);
     return p;
   }
   function close() {
     root.classList.remove("pw-open");
+    stopPoll();
     launcher.focus();
   }
 
@@ -688,7 +844,16 @@
     }
   });
   panel.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") close();
+    if (e.key === "Escape") { close(); return; }
+    // On a phone the panel covers the page: keep Tab inside it.
+    if (e.key !== "Tab" || window.innerWidth > 600) return;
+    var f = Array.prototype.filter.call(panel.querySelectorAll("button, a[href], textarea, input"), function (x) {
+      return !x.disabled && x.offsetParent !== null;
+    });
+    if (!f.length) return;
+    var first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
 
   window.PodborWidget = {

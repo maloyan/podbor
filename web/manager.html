@@ -19,7 +19,7 @@
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   a { color: var(--accent); }
   button, input, textarea { font: inherit; color: inherit; }
@@ -33,13 +33,19 @@
   .tok { margin-left: auto; display: flex; gap: 8px; align-items: center; }
   .tok input { width: 200px; max-width: 46vw; border: 1px solid var(--border); background: var(--surface-2); border-radius: 8px; padding: 6px 10px; }
   .status { font-size: 12px; color: var(--muted); }
-  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--border); border-bottom: 1px solid var(--border); }
+  .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; background: var(--border); border-bottom: 1px solid var(--border); }
   .stat { background: var(--surface); padding: 10px 20px; min-width: 0; }
   .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
   .stat span { font-size: 12px; color: var(--muted); }
-  .layout { display: grid; grid-template-columns: 360px minmax(0, 1fr); height: calc(100vh - 128px); min-height: 480px; }
+  .stat small { display: block; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .outcomes { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .outcomes .oc { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 9px; border-radius: 9px; background: var(--surface-2); white-space: nowrap; }
+  .outcomes .oc b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .outcomes .oc.handoff { background: var(--warn-soft); }
+  .outcomes .oc.offer { background: var(--ok-soft); }
+  .layout { display: grid; grid-template-columns: 360px minmax(0, 1fr); flex: 1 1 0; min-height: 480px; max-height: 100vh; }
   .queue { min-width: 0; border-right: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
-  .tabs { display: flex; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--border); }
   .tab { border: 0; background: transparent; padding: 8px 10px; border-bottom: 2px solid transparent; cursor: pointer; color: var(--muted); white-space: nowrap; font-weight: 600; font-size: 13px; }
   .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
   .tab .n { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--surface-2); font-size: 11px; text-align: center; }
@@ -74,7 +80,7 @@
   .offer .ar { font-size: 12px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .offer .pr { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .offer .pu { text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
-  .kp { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--accent-soft); border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
+  div.kp { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--accent-soft); border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
   .kp-ico { width: 34px; height: 38px; border-radius: 6px; background: var(--err-soft); color: var(--err); display: grid; place-items: center; font-size: 10px; font-weight: 800; flex: none; }
   .kp-text { flex: 1; min-width: 160px; }
   .kp-text b { display: block; }
@@ -92,18 +98,38 @@
   details.steps ol { margin: 6px 0 0; padding-left: 18px; }
   details.steps li { margin: 2px 0; overflow-wrap: anywhere; }
   details.steps code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
-  .reply { margin-top: 16px; display: flex; gap: 8px; align-items: flex-end; }
-  .reply textarea { flex: 1; min-height: 60px; resize: vertical; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 8px 10px; }
+  .reply textarea { flex: 1; min-height: 84px; resize: vertical; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 8px 10px; }
   .unans { padding: 12px 14px; border-bottom: 1px solid var(--border); }
   .unans q { display: block; quotes: none; font-size: 13px; }
+  .kbe { padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .kbe .q { font-weight: 600; margin: 4px 0 2px; overflow-wrap: anywhere; }
+  .kbe .a { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .hs { background: var(--warn-soft); border: 1px solid transparent; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
+  .hs h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--warn); margin: 0 0 8px; }
+  .hs dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0; font-size: 13px; }
+  .hs dt { color: var(--muted); }
+  .hs dd { margin: 0; overflow-wrap: anywhere; }
+  .hs dd.ask { font-weight: 600; }
+  .hs ul { margin: 0; padding-left: 18px; }
+  .hs li { margin: 1px 0; }
+  .hs .sum { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+  .reply { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .reply-row { display: flex; gap: 8px; align-items: flex-end; }
+  .reply input[type=text] { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 6px 10px; min-width: 0; }
+  .kbsave { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; font-size: 13px; }
+  .kbsave label.chk { display: inline-flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; }
+  .kbsave .fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 10px; align-items: center; }
+  .kbsave .fields[hidden] { display: none; }
+  .kbsave .fields label { color: var(--muted); }
+  .note-ok { font-size: 12px; color: var(--ok); }
   .alert { margin: 10px 20px 0; padding: 8px 12px; border-radius: 8px; background: var(--err-soft); color: var(--text); font-size: 13px; }
   .placeholder { color: var(--muted); padding: 40px 0; text-align: center; }
   .back { display: none; }
   @media (max-width: 900px) {
-    .stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    .stat { grid-column: span 2; }
-    .stat:nth-child(n+4) { grid-column: span 3; }
-    .layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+    .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .outcomes { padding: 8px 16px; }
+    .layout { grid-template-columns: minmax(0, 1fr); flex: none; max-height: none; }
+    .kbsave .fields { grid-template-columns: minmax(0, 1fr); }
     .queue { min-width: 0; border-right: 0; }
     .list { max-height: none; }
     .layout.has-detail .queue { display: none; }
@@ -137,6 +163,16 @@
     <div class="stat"><b id="s-handoff">-</b><span>передано менеджеру</span></div>
     <div class="stat"><b id="s-time">-</b><span>среднее время ответа</span></div>
     <div class="stat"><b id="s-cost">-</b><span>стоимость диалога</span></div>
+    <div class="stat"><b id="s-cache">-</b><span>токенов из кэша</span></div>
+  </div>
+  <div class="outcomes" id="outcomes" aria-label="Чем закончились диалоги">
+    <span>Итоги:</span>
+    <span class="oc offer"><b id="o-offer">-</b>подбор</span>
+    <span class="oc"><b id="o-kb">-</b>ответ из базы знаний</span>
+    <span class="oc"><b id="o-clarify">-</b>уточнение</span>
+    <span class="oc handoff"><b id="o-handoff">-</b>передано менеджеру</span>
+    <span class="oc"><b id="o-refuse">-</b>отказ</span>
+    <span class="oc"><b id="o-kbadded">-</b>ответов менеджеров в базе</span>
   </div>
 </header>
 <div id="alert" class="alert" hidden></div>
@@ -147,6 +183,7 @@
       <button class="tab" role="tab" data-tab="kp" aria-selected="false">Черновики КП<span class="n" id="n-kp">0</span></button>
       <button class="tab" role="tab" data-tab="all" aria-selected="false">Все диалоги<span class="n" id="n-all">0</span></button>
       <button class="tab" role="tab" data-tab="unanswered" aria-selected="false">Вопросы без ответа<span class="n" id="n-unanswered">0</span></button>
+      <button class="tab" role="tab" data-tab="kb" aria-selected="false">База знаний: ответы менеджеров<span class="n" id="n-kb">0</span></button>
     </div>
     <div class="list" id="list" role="tabpanel"></div>
   </aside>

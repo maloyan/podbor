@@ -37,7 +37,17 @@ ADDRESS_LINES = [
 ]
 OFFER_SENTENCE = "ПАО «Софтлайн» предлагает Вашему вниманию коммерческое предложение на следующих условиях:"
 TAX_SENTENCE = "Цена указана с учетом всех налогов, сборов, и других обязательных платежей."
+# The draft does not know the VAT of a feed price: say where the price comes from instead.
+PRICE_SOURCE_SENTENCE = "Цены из каталога Store на {date}. НДС уточнит менеджер."
 SIGNER = ["Бондаренко Александр", "Директор департамента"]
+# Table geometry (mm). The article column fits the longest article of the document on one line;
+# «Наименование» takes the rest. Fixed columns: Кол-во, Цена, Сумма, НДС.
+TABLE_W = 180.0
+FIXED_COLS = [16.0, 25.0, 26.0, 26.0]
+ART_MIN_MM, ART_MAX_MM = 20.0, 46.0
+ART_FONT, ART_FONT_MIN = 8.5, 6.0
+CELL_PAD = 3  # points, left and right
+
 HEADERS = ["Артикул", "Наименование", "Кол-во", "Цена, руб.", "Сумма, руб.", "В т.ч. НДС, руб."]
 
 
@@ -50,6 +60,7 @@ class KPItem:
     quantity: int
     unit_price: Decimal
     vat_amount: Decimal | None = None
+    note: str | None = None  # what one шт. means, for example «пакет на 50 ПК»
 
 
 @dataclass
@@ -60,6 +71,7 @@ class KPLine:
     unit_price: Decimal
     sum: Decimal
     vat_amount: Decimal | None
+    note: str | None = None
 
 
 @dataclass
@@ -107,7 +119,8 @@ def compute_lines(items: list[KPItem]) -> tuple[list[KPLine], Decimal, Decimal |
             raise ValueError(f"negative price for {it.article!r}")
         unit = money(price)
         vat = None if it.vat_amount is None else money(Decimal(it.vat_amount))
-        lines.append(KPLine(it.article, it.name, it.quantity, unit, money(unit * it.quantity), vat))
+        note = (getattr(it, "note", None) or "").strip() or None
+        lines.append(KPLine(it.article, it.name, it.quantity, unit, money(unit * it.quantity), vat, note))
     total = sum((ln.sum for ln in lines), Decimal("0.00"))
     vat_total = None
     if all(ln.vat_amount is not None for ln in lines):
@@ -119,6 +132,23 @@ def _p(text: str, style: ParagraphStyle) -> Paragraph:
     return Paragraph(escape(text), style)
 
 
+def article_column(articles: list[str]) -> tuple[float, float]:
+    """Width (points) and font size for the article column so that no article wraps.
+
+    The width fits the longest article at ART_FONT, within ART_MIN_MM..ART_MAX_MM. When the longest
+    article is wider than the maximum, the font shrinks (down to ART_FONT_MIN) to keep it on one line.
+    """
+    _register_fonts()
+    widest = max((pdfmetrics.stringWidth(a, FONT, ART_FONT) for a in articles), default=0.0)
+    head = pdfmetrics.stringWidth(HEADERS[0], FONT_BOLD, ART_FONT)
+    need = max(widest, head) + 2 * CELL_PAD + 1
+    width = min(max(need, ART_MIN_MM * mm), ART_MAX_MM * mm)
+    size = ART_FONT
+    if need > width:
+        size = max(ART_FONT_MIN, ART_FONT * (width - 2 * CELL_PAD - 1) / widest)
+    return width, size
+
+
 def build_kp(
     items: list[KPItem],
     *,
@@ -128,8 +158,13 @@ def build_kp(
     valid_until: date | None,
     out_dir: str = "var/kp",
     issue_date: date | None = None,
+    price_date: date | None = None,
 ) -> KPResult:
-    """Write the draft КП PDF and return its path, id, total and computed lines."""
+    """Write the draft КП PDF and return its path, id, total and computed lines.
+
+    price_date = date of the feed the prices come from (default: the document date). It is printed
+    in place of the tax sentence when any VAT cell is unknown.
+    """
     lines, total, vat_total = compute_lines(items)
     _register_fonts()
     issue = issue_date or date.today()
@@ -143,6 +178,7 @@ def build_kp(
     right = ParagraphStyle("right", parent=base, alignment=TA_RIGHT)
     center = ParagraphStyle("center", parent=base, alignment=TA_CENTER)
     cell = ParagraphStyle("cell", parent=base, fontSize=8.5, leading=10.5)
+    note_style = ParagraphStyle("note", parent=cell, fontSize=7.5, leading=9.5, textColor=colors.HexColor("#555555"))
     cell_c = ParagraphStyle("cellc", parent=cell, alignment=TA_CENTER)
     cell_r = ParagraphStyle("cellr", parent=cell, alignment=TA_RIGHT)
     head = ParagraphStyle("head", parent=cell, fontName=FONT_BOLD, alignment=TA_CENTER)
@@ -170,11 +206,17 @@ def build_kp(
               _p("Уважаемый заказчик!", center), Spacer(1, 3 * mm),
               _p(OFFER_SENTENCE, center), Spacer(1, 4 * mm)]
 
+    art_w, art_size = article_column([ln.article for ln in lines])
+    name_w = TABLE_W * mm - art_w - sum(FIXED_COLS) * mm
     rows = [[_p(h, head) for h in HEADERS]]
     for ln in lines:
+        # A plain string cell never wraps, so the article stays one token for a reader and for text extraction.
+        name_cell = [_p(ln.name, cell)]
+        if ln.note:
+            name_cell.append(_p(f"{ln.quantity} шт. ({ln.note})", note_style))
         rows.append([
-            _p(ln.article, cell),
-            _p(ln.name, cell),
+            ln.article,
+            name_cell,
             _p(str(ln.quantity), cell_c),
             _p(format_money(ln.unit_price), cell_r),
             _p(format_money(ln.sum), cell_r),
@@ -185,8 +227,10 @@ def build_kp(
         _p(format_money(total), bold_r),
         _p(format_money(vat_total) if vat_total is not None else MANAGER, bold_r),
     ])
-    table = Table(rows, colWidths=[30 * mm, 57 * mm, 16 * mm, 25 * mm, 26 * mm, 26 * mm], repeatRows=1)
+    table = Table(rows, colWidths=[art_w, name_w] + [w * mm for w in FIXED_COLS], repeatRows=1)
     table.setStyle(TableStyle([
+        ("FONTNAME", (0, 1), (0, -1), FONT),
+        ("FONTSIZE", (0, 1), (0, -1), art_size),
         ("GRID", (0, 0), (-1, -1), 0.6, colors.black),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
@@ -196,8 +240,10 @@ def build_kp(
     ]))
     story += [table, Spacer(1, 5 * mm)]
 
+    tax_line = TAX_SENTENCE if vat_total is not None else \
+        PRICE_SOURCE_SENTENCE.format(date=f"{(price_date or issue):%d.%m.%Y}")
     terms = [
-        TAX_SENTENCE,
+        tax_line,
         f"Условия оплаты: {payment_terms or MANAGER}.",
         f"Срок поставки: {delivery_term or MANAGER}.",
         f"Срок действия коммерческого предложения - до "

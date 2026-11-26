@@ -57,8 +57,12 @@
   .prompts { display: flex; flex-direction: column; gap: 8px; }
   .prompt { text-align: left; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 10px; padding: 10px 14px; font: inherit; font-size: 14px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; align-items: center; }
   .prompt:hover { border-color: var(--accent); }
+  .prompt span:first-child { min-width: 0; overflow-wrap: anywhere; }
   .prompt span:last-child { color: var(--accent); flex: none; font-weight: 600; }
   footer { color: var(--muted); font-size: 13px; padding: 0 0 100px; }
+  footer p { margin: 0 0 6px; }
+  footer .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  footer [hidden] { display: none; }
   @media (max-width: 760px) {
     nav.main { display: none; }
     .product { grid-template-columns: 1fr; padding: 16px; gap: 16px; }
@@ -119,11 +123,15 @@
     <p>Агент уточнит задачу, сверит редакции с каталогом и посчитает сумму. Нажмите пример:</p>
     <div class="prompts">
       <button class="prompt" type="button"><span>не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников</span><span>Спросить</span></button>
-      <button class="prompt" type="button"><span>нужен MDaemon на 25 пользователей</span><span>Спросить</span></button>
+      <button class="prompt" type="button"><span>нужен MDaemon Standard на 25 пользователей на год</span><span>Спросить</span></button>
       <button class="prompt" type="button"><span>есть ли российский аналог Microsoft Office?</span><span>Спросить</span></button>
+      <button class="prompt" type="button"><span>посчитайте: KL4863RAQFS 50 шт., KL4313RAQFS 50 шт., LBW-BC-12M-50-A3 1 шт.</span><span>Спросить</span></button>
     </div>
   </section>
-  <footer>Страница-макет для показа виджета. Цены и параметры взяты из фида Store. Это не магазин.</footer>
+  <footer>
+    <p>Страница-макет для показа виджета. Цены и параметры взяты из фида Store. Это не магазин.</p>
+    <p class="links"><a id="repo-link" href="{{REPO_URL}}" target="_blank" rel="noopener noreferrer">Исходный код</a><span id="eval-line">{{EVAL_LINE}}</span></p>
+  </footer>
 </main>
 
 <script src="widget.js" data-api="" data-title="Помощник по подбору"></script>
@@ -134,6 +142,11 @@
       document.getElementById("mgr-link").href = "manager.html?mock=1";
       document.getElementById("mode-note").textContent = "Мок-режим: ответы записаны заранее";
     }
+    // Footer placeholders are filled at deploy time; an unfilled one stays hidden.
+    var repo = document.getElementById("repo-link");
+    if (/\{\{/.test(repo.getAttribute("href") || "")) repo.hidden = true;
+    var ev = document.getElementById("eval-line");
+    if (/\{\{/.test(ev.textContent) || !ev.textContent.trim()) ev.hidden = true;
     Array.prototype.forEach.call(document.querySelectorAll(".prompt"), function (b) {
       b.addEventListener("click", function () {
         var w = window.PodborWidget;

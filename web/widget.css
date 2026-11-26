@@ -125,7 +125,10 @@
 .pw-msg-agent .pw-text ul, .pw-msg-agent .pw-text ol { margin: 0 0 8px; padding-left: 20px; }
 .pw-msg-agent .pw-text li { margin: 2px 0; }
 .pw-msg-manager .pw-bubble { background: var(--pw-surface-2); border-bottom-left-radius: 4px; white-space: pre-wrap; }
-.pw-role { font-size: 12px; color: var(--pw-muted); font-weight: 600; }
+.pw-role { font-size: 12px; color: var(--pw-muted); font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+.pw-role svg { width: 13px; height: 13px; flex: none; }
+.pw-msg-manager { align-items: flex-start; }
+.pw-msg-manager .pw-bubble { border: 1px solid var(--pw-border); }
 
 /* Steps */
 .pw-steps-live { display: flex; flex-direction: column; gap: 4px; }
@@ -172,10 +175,16 @@
 }
 .pw-card-tag { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--pw-accent); }
 .pw-card-name { font-weight: 600; overflow-wrap: anywhere; }
-.pw-card-art { font-size: 12px; color: var(--pw-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.pw-card-art { font-size: 12px; color: var(--pw-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 .pw-card-price { display: flex; flex-direction: column; gap: 1px; margin-top: 2px; }
 .pw-card-total { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pw-card-unit { font-size: 12px; color: var(--pw-muted); font-variant-numeric: tabular-nums; }
+.pw-card-calc { font-size: 12px; color: var(--pw-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pw-card-covers {
+  align-self: flex-start; font-size: 12px; font-weight: 600; color: var(--pw-accent);
+  background: var(--pw-accent-soft); border-radius: 6px; padding: 1px 7px;
+}
+.pw-card-buyer { font-size: 12px; color: var(--pw-warn); }
 .pw-card-onreq { font-weight: 600; color: var(--pw-warn); }
 .pw-card-avail { font-size: 12px; display: flex; align-items: center; gap: 6px; }
 .pw-card-avail::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--pw-ok); flex: none; }
@@ -203,6 +212,8 @@
 }
 .pw-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pw-chip:hover { border-color: var(--pw-accent); }
+.pw-chip-mgr { background: var(--pw-warn-soft); }
+.pw-chip-mgr svg { color: var(--pw-warn); }
 .pw-chip svg { width: 13px; height: 13px; flex: none; color: var(--pw-muted); }
 .pw-file {
   display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--pw-text);
