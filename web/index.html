@@ -3,63 +3,66 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>var WEB_VERSION = "w7-20261126b"; /* bump on every change of web/: widget.js, widget.css, mock.js load with ?v= */</script>
-<title>Демо-магазин ПО</title>
+<script>var WEB_VERSION = "w8-20261127a"; /* bump on every change of web/: brand.css, widget.js, widget.css, mock.js load with ?v= */
+  document.write('<link rel="stylesheet" href="brand.css?v=' + WEB_VERSION + '">');</script>
+<noscript><link rel="stylesheet" href="brand.css"></noscript>
+<link rel="preload" href="fonts/montserrat-cyrillic-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/montserrat-cyrillic-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<title>Демо-стенд «Подбор» · Софтлайн</title>
 <style>
+  /* colors, fonts, radius and spacing come from brand.css (Softline brand book) */
   :root {
-    --bg: #f4f5f7; --surface: #ffffff; --border: #e1e4e9; --text: #1a2230; --muted: #5d6878;
-    --accent: #1f5fbf; --accent-soft: #e8f0fb; --ok: #1d7a46; --chip: #eef1f5;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0f1318; --surface: #171c23; --border: #2a333f; --text: #e6ebf1; --muted: #9aa6b5;
-      --accent: #5b9cf5; --accent-soft: #1c2b40; --ok: #5cc98a; --chip: #212a35;
-    }
+    --bg: var(--sl-bg); --surface: var(--sl-surface); --border: var(--sl-divider); --text: var(--sl-black); --muted: var(--sl-graphite);
+    --accent: var(--sl-crimson); --accent-hover: var(--sl-crimson-hover); --accent-soft: var(--sl-crimson-soft); --ok: var(--sl-ok); --chip: var(--sl-surface-2);
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
   body {
     margin: 0; background: var(--bg); color: var(--text);
-    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font: 15px/1.55 var(--sl-font);
   }
   a { color: var(--accent); }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  a:hover { color: var(--accent-hover); }
+  :focus-visible { outline: 2px solid var(--sl-focus); outline-offset: 2px; }
   .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+  .demo-bar { background: var(--sl-black); color: #fff; font-size: 12.5px; }
+  .demo-bar .wrap { padding-top: 7px; padding-bottom: 7px; display: flex; flex-wrap: wrap; gap: 2px 16px; justify-content: space-between; }
+  .demo-bar b { font-weight: 600; }
+  #mode-note:empty { display: none; }
   header.top { background: var(--surface); border-bottom: 1px solid var(--border); }
-  header.top .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
-  .logo { font-weight: 750; font-size: 17px; letter-spacing: -0.01em; color: var(--text); text-decoration: none; display: flex; align-items: center; gap: 8px; }
-  .logo-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--text); color: var(--surface); display: grid; place-items: center; font-size: 13px; font-weight: 800; }
-  nav.main { display: flex; gap: 18px; font-size: 14px; color: var(--muted); }
+  header.top .wrap { display: flex; align-items: center; gap: 28px; min-height: 64px; --sl-logo-h: 34px; }
+  header.top .sl-logo { padding-right: 0; margin-right: 6px; }
+  nav.main { display: flex; gap: 22px; font-size: 14px; font-weight: 500; color: var(--sl-black-mid); }
   nav.main span { white-space: nowrap; }
-  .top-right { margin-left: auto; font-size: 14px; }
-  .demo-bar { background: var(--accent-soft); font-size: 13px; color: var(--text); }
-  .demo-bar .wrap { padding-top: 8px; padding-bottom: 8px; display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; }
+  .top-right { margin-left: auto; font-size: 14px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  .top-right:hover { text-decoration: underline; }
   .crumbs { font-size: 13px; color: var(--muted); margin: 18px 0 12px; }
-  .product { display: grid; grid-template-columns: 300px 1fr; gap: 28px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 24px; }
-  .pic { aspect-ratio: 1; border-radius: 12px; background: var(--chip); display: grid; place-items: center; color: var(--muted); }
+  .product { display: grid; grid-template-columns: 300px 1fr; gap: 28px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--sl-radius); padding: 24px; }
+  .pic { aspect-ratio: 1; border-radius: var(--sl-radius); background: var(--bg); display: grid; place-items: center; color: var(--sl-gray); }
   .pic svg { width: 46%; height: 46%; }
-  h1 { font-size: 22px; line-height: 1.3; margin: 0 0 6px; }
+  h1 { font-size: 22px; line-height: 1.3; font-weight: 700; margin: 0 0 6px; }
   .vendor { color: var(--muted); font-size: 14px; }
-  .art { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; color: var(--muted); }
+  .art { font-family: var(--sl-mono); font-size: 13px; color: var(--muted); }
   .buy { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin: 18px 0; padding: 16px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-  .price { font-size: 26px; font-weight: 750; font-variant-numeric: tabular-nums; }
+  .price { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .price small { font-size: 14px; font-weight: 500; color: var(--muted); }
-  .stock { color: var(--ok); font-size: 14px; display: flex; align-items: center; gap: 6px; }
+  .stock { color: var(--ok); font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 6px; }
   .stock::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-  .btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 10px; padding: 10px 18px; font: inherit; font-weight: 600; cursor: pointer; }
+  .btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: var(--sl-radius-s); padding: 11px 20px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; }
+  .btn:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
   .btn.ghost { background: transparent; color: var(--accent); }
-  @media (prefers-color-scheme: dark) { .btn { color: #0b1220; } .btn.ghost { color: var(--accent); } }
+  .btn.ghost:hover { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
   .params { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; font-size: 14px; }
   .params dt { color: var(--muted); }
   .params dd { margin: 0; }
-  .ask { margin: 22px 0 40px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; }
-  .ask h2 { font-size: 17px; margin: 0 0 4px; }
+  .ask { margin: 22px 0 40px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--sl-radius); padding: 20px 24px; }
+  .ask h2 { font-size: 17px; font-weight: 700; margin: 0 0 4px; }
   .ask p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
   .prompts { display: flex; flex-direction: column; gap: 8px; }
-  .prompt { text-align: left; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 10px; padding: 10px 14px; font: inherit; font-size: 14px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+  .prompt { text-align: left; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: var(--sl-radius); padding: 10px 14px; font: inherit; font-size: 14px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; align-items: center; }
   .prompt:hover { border-color: var(--accent); }
   .prompt span:first-child { min-width: 0; overflow-wrap: anywhere; }
-  .prompt span:last-child { color: var(--accent); flex: none; font-weight: 600; font-size: 12px; background: var(--accent-soft); border-radius: 8px; padding: 2px 8px; white-space: nowrap; }
+  .prompt span:last-child { color: var(--accent); flex: none; font-weight: 600; font-size: 12px; background: var(--accent-soft); border-radius: var(--sl-radius-s); padding: 2px 8px; white-space: nowrap; }
   footer { color: var(--muted); font-size: 13px; padding: 0 0 100px; }
   footer p { margin: 0 0 6px; }
   footer .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
@@ -71,20 +74,30 @@
   .proof[hidden], .proof span[hidden] { display: none; }
   @media (max-width: 760px) {
     nav.main { display: none; }
+    header.top .wrap { min-height: 56px; gap: 12px; --sl-logo-h: 28px; }
     .product { grid-template-columns: 1fr; padding: 16px; gap: 16px; }
     .pic { aspect-ratio: auto; height: 140px; }
     .pic svg { width: 72px; height: 72px; }
     .wrap { padding: 0 16px; }
     h1 { font-size: 19px; }
+    .price { font-size: 24px; }
+    .price small { display: block; margin-top: 2px; }
     .ask { padding: 16px; }
     .prompt span:last-child { display: none; }
   }
 </style>
 </head>
 <body>
+<!-- honesty line: this page is a hackathon demo, not the shop -->
+<div class="demo-bar" role="note">
+  <div class="wrap">
+    <span><b>Демо-стенд хакатона ИИкузница.</b> Не является сайтом store.softline.ru. Каталог: фид Store от 25.11.2026, 136&nbsp;040 позиций</span>
+    <span id="mode-note"></span>
+  </div>
+</div>
 <header class="top">
   <div class="wrap">
-    <a class="logo" href="./"><span class="logo-mark" aria-hidden="true">ПО</span>Демо-магазин ПО</a>
+    <a class="sl-logo" href="./" aria-label="Софтлайн Решения, демо-стенд"><img src="img/softline-logo-400.png" width="400" height="88" alt="Софтлайн Решения"></a>
     <nav class="main" aria-label="Разделы"><span>Каталог</span><span>Антивирусы</span><span>Офис</span><span>Оплата и доставка</span></nav>
     <a class="top-right" id="mgr-link" href="manager.html">Экран менеджера</a>
   </div>
@@ -95,12 +108,6 @@
     <span id="eval-line">{{EVAL_LINE}}</span>
     <span id="speed-line">{{SPEED_LINE}}</span>
     <span id="model-line">{{MODEL_LINE}}</span>
-  </div>
-</div>
-<div class="demo-bar">
-  <div class="wrap">
-    <span>Демо-стенд хакатона ИИкузница. Каталог: фид Store от 25.11.2026, 136&nbsp;040 позиций</span>
-    <span id="mode-note"></span>
   </div>
 </div>
 
