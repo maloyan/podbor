@@ -71,7 +71,7 @@
     if (window.PodborMock) return Promise.resolve();
     if (!mockReady) mockReady = new Promise(function (res, rej) {
       var s = document.createElement("script");
-      s.src = "mock.js"; s.onload = res; s.onerror = function () { rej(new Error("mock.js")); };
+      s.src = "mock.js" + (window.WEB_VERSION ? "?v=" + encodeURIComponent(window.WEB_VERSION) : ""); s.onload = res; s.onerror = function () { rej(new Error("mock.js")); };
       document.head.appendChild(s);
     });
     return mockReady;
@@ -82,7 +82,7 @@
     if (body) h["Content-Type"] = "application/json";
     return fetch(API + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
       if (r.status === 401 || r.status === 403) { var e = new Error("auth"); e.auth = true; throw e; }
-      if (!r.ok) throw new Error("HTTP " + r.status);
+      if (!r.ok) { var er = new Error("HTTP " + r.status); er.status = r.status; throw er; }
       return r.status === 204 ? null : r.json();
     });
   }
@@ -119,6 +119,32 @@
 
   // ---------- stats ----------
   function share(v) { return v == null || !isFinite(+v) ? "-" : (100 * +v).toFixed(0) + " %"; }
+  function secs(ms) { return ms == null || !isFinite(+ms) ? "-" : (+ms < 1000 ? Math.round(+ms) + " мс" : (+ms / 1000).toFixed(1).replace(".", ",") + " с"); }
+  // answer paths (app/agent/loop.py): fast_* = by a rule, no model call; one_call; multi = model with steps
+  var PATH_GROUPS = [["fast", "быстрый путь, без модели"], ["one_call", "один вызов модели"], ["multi", "несколько шагов"]];
+  function pathGroup(p) { return /^fast_|^no_model$/.test(p || "") ? "fast" : p; }
+  function pathLabel(p) {
+    var g = pathGroup(p);
+    for (var i = 0; i < PATH_GROUPS.length; i++) if (PATH_GROUPS[i][0] === g) return PATH_GROUPS[i][1];
+    return p || "";
+  }
+  function renderPaths(paths) {
+    var box = $("paths");
+    box.textContent = "";
+    var sum = {}, total = 0;
+    Object.keys(paths || {}).forEach(function (k) { var g = pathGroup(k); sum[g] = (sum[g] || 0) + (+paths[k] || 0); total += +paths[k] || 0; });
+    box.hidden = !total;
+    if (!total) return;
+    box.appendChild(el("span", null, "Пути ответа:"));
+    PATH_GROUPS.forEach(function (g) {
+      if (!sum[g[0]]) return;
+      var c = el("span", "oc path-" + g[0]);
+      c.appendChild(el("b", null, share(sum[g[0]] / total)));
+      c.appendChild(document.createTextNode(g[1]));
+      c.title = sum[g[0]] + " из " + total + " ответов";
+      box.appendChild(c);
+    });
+  }
   function renderStats(s) {
     if (!s) return;
     var n = s.dialogs != null ? s.dialogs : s.n_dialogs;
@@ -136,6 +162,11 @@
     var c = s.cost_per_dialog_rub != null ? s.cost_per_dialog_rub : s.avg_cost_rub_per_dialog;
     $("s-cost").textContent = c == null || !n ? "-" : money(c);
     $("s-time").title = "в среднем на один ответ агента";
+    // average time to the first streamed words: shown only when the stats endpoint gives it
+    var ft = s.avg_first_text_ms != null ? s.avg_first_text_ms : (s.avg_first_ms != null ? s.avg_first_ms : s.first_text_ms_avg);
+    $("s-first").hidden = ft == null;
+    if (ft != null) $("s-first-v").textContent = secs(ft);
+    renderPaths(s.paths);
     // hand-offs by reason code (stats.handoff_codes)
     var box = $("reasons");
     box.textContent = "";
@@ -413,17 +444,18 @@
     var mb = el("div", "box");
     mb.appendChild(el("h3", null, "Переписка"));
     var msgs = el("div", "msgs");
-    var groups = [], byTurn = {};
+    // steps carry the dialog turn number = the count of client messages so far; the first agent message after a
+    // client message gets that turn's steps (an operator confirmation by the button has none)
+    var byTurn = {};
     (d.steps || []).forEach(function (s) {
       if (s.tool === "start") return;
       var t = s.turn != null ? s.turn : 0;
-      if (!byTurn[t]) { byTurn[t] = []; groups.push(t); }
-      byTurn[t].push(s);
+      (byTurn[t] = byTurn[t] || []).push(s);
     });
-    groups.sort(function (a, b) { return a - b; });
-    var turn = 0;
+    var turn = 0, taken = {};
     (d.messages || []).forEach(function (m) {
       var role = m.role === "client" ? "user" : m.role;
+      if (role === "user") turn++;
       var w = el("div", "msg " + (role === "user" ? "user" : role === "manager" ? "manager" : "agent"));
       w.appendChild(el("div", "who", role === "user" ? "Клиент" : role === "manager" ? "Менеджер" : "Агент"));
       w.appendChild(richText(m.text || m.content || ""));
@@ -434,26 +466,9 @@
         if (m.kp_url) extra.push("приложен черновик КП");
         if (m.handoff) extra.push("передан менеджеру");
         if (extra.length) w.appendChild(el("div", "extra", extra.join(" · ")));
-        var st = m.steps || byTurn[groups[turn]] || [];
-        turn++;
-        if (st.length) {
-          var det = el("details", "steps");
-          var total = st.reduce(function (a2, s) { return a2 + (+s.ms || 0); }, 0);
-          det.appendChild(el("summary", null, "Шаги агента (" + st.length + ")" + (total ? ", " + (total / 1000).toFixed(1).replace(".", ",") + " с" : "")));
-          var o2 = el("ol");
-          st.forEach(function (s) {
-            var li = el("li");
-            li.appendChild(el("b", null, (STEP_RU[s.tool] || s.tool) + " "));
-            var args;
-            try { args = typeof s.args === "string" ? s.args : JSON.stringify(s.args || {}); } catch (e) { args = ""; }
-            li.appendChild(el("code", null, s.tool + " " + (args.length > 140 ? args.slice(0, 139) + "…" : args)));
-            if (s.result_summary) li.appendChild(document.createTextNode(" → " + s.result_summary));
-            if (s.ms != null) li.appendChild(el("span", "status", " (" + s.ms + " мс)"));
-            o2.appendChild(li);
-          });
-          det.appendChild(o2);
-          w.appendChild(det);
-        }
+        var st = m.steps || (!taken[turn] ? byTurn[turn] : null) || [];
+        taken[turn] = true;
+        if (st.length || m.path) w.appendChild(stepsBlock(st, m));
       }
       msgs.appendChild(w);
     });
@@ -464,7 +479,7 @@
     var row = el("div", "reply-row");
     var ta = el("textarea");
     ta.id = "reply-text";
-    ta.placeholder = "Ответ клиенту от менеджера";
+    ta.placeholder = "Ответ появится у клиента в чате с подписью «Менеджер»";
     ta.setAttribute("aria-label", "Ответ клиенту");
     ta.value = keep ? keep.text : "";
     var send = el("button", "btn", "Отправить");
@@ -525,9 +540,83 @@
         alertMsg("Ответ не отправлен: " + er.message);
       });
     });
-    mb.appendChild(form);
     box.appendChild(mb);
+    // a clear answer area: the manager writes here, the client sees it in the widget with the label «Менеджер»
+    var rb = el("section", "box reply-box");
+    rb.setAttribute("aria-label", "Ответить клиенту");
+    rb.appendChild(el("h3", null, "Ответить клиенту"));
+    rb.appendChild(form);
+    var hsNode = box.querySelector(".hs");
+    if (hsNode && isHandoff(d)) box.insertBefore(rb, hsNode.nextSibling);
+    else box.appendChild(rb);
+    if (state.expandLast) {
+      // scene 9: the steps of the last agent turn are open
+      state.expandLast = false;
+      var all = box.querySelectorAll("details.steps");
+      for (var i = all.length - 1; i >= 0; i--) { if (all[i].querySelector("li")) { all[i].open = true; break; } }
+    }
   }
+
+  // who made a stored step: args._by = "code" (prefetch, fast path); checker and guard are code too; the rest
+  // are tool calls the model chose
+  function stepBy(s) {
+    if (s.by) return s.by;
+    if (s.args && typeof s.args === "object" && s.args._by) return s.args._by === "code" ? "code" : "model";
+    return /^(start|checker|guard|operator|aborted)$/.test(s.tool || "") || /^fast_/.test(s.tool || "") ? "code" : "model";
+  }
+  // One turn: path (fast path / one call / multi-step), model calls, tokens, cost in rubles, then the steps.
+  // The stored steps carry the tokens of the model calls that chose a tool; the final answer call is counted
+  // from meta.usage when the server stores it there.
+  function stepsBlock(st, m) {
+    var det = el("details", "steps");
+    var u = m.usage || null;
+    var calls = 0, tin = 0, tout = 0, cost = 0;
+    st.forEach(function (s) {
+      if (+s.tokens_in > 0) { calls++; tin += +s.tokens_in; tout += +s.tokens_out || 0; cost += +s.cost_rub || 0; }
+    });
+    var fast = /^fast_|^no_model$/.test(m.path || "");
+    if (u) { calls = u.calls != null ? +u.calls : calls; tin = u.tokens_in != null ? +u.tokens_in : tin; tout = u.tokens_out != null ? +u.tokens_out : tout; cost = u.cost_rub != null ? +u.cost_rub : cost; }
+    else if (!fast && m.path) calls += 1; // the final call of the answer has no step row
+    var sum = el("summary");
+    sum.appendChild(document.createTextNode("Шаги агента (" + st.length + ")"));
+    var facts = el("span", "turn-facts");
+    if (m.path) facts.appendChild(el("span", "path-chip path-" + (fast ? "fast" : m.path), pathLabel(m.path)));
+    var parts = [];
+    parts.push(calls ? "модель: " + calls + " " + plural(calls, "вызов", "вызова", "вызовов") : "без вызова модели");
+    if (tin) parts.push((u ? "" : "≥ ") + fmtInt(tin + tout) + " токенов");
+    if (cost) parts.push((u ? "" : "≥ ") + money(cost));
+    facts.appendChild(document.createTextNode(parts.join(" · ")));
+    if (!u && tin) facts.title = "токены и стоимость по шагам с вызовом модели; финальный вызов ответа сервер в шагах не хранит";
+    sum.appendChild(facts);
+    det.appendChild(sum);
+    var o2 = el("ol");
+    st.forEach(function (s) {
+      var li = el("li");
+      var by = stepBy(s);
+      li.appendChild(el("span", "by by-" + by, by === "code" ? "код" : "модель"));
+      li.appendChild(el("b", null, (STEP_RU[s.tool] || s.tool) + " "));
+      var a = s.args;
+      if (a && typeof a === "object" && a._by) { a = Object.assign({}, a); delete a._by; }
+      var args;
+      try { args = typeof a === "string" ? a : JSON.stringify(a || {}); } catch (e) { args = ""; }
+      li.appendChild(el("code", null, s.tool + " " + (args.length > 140 ? args.slice(0, 139) + "…" : args)));
+      if (s.result_summary) li.appendChild(document.createTextNode(" → " + s.result_summary));
+      var tail = [];
+      if (s.ms != null) tail.push(s.ms + " мс");
+      if (+s.tokens_in > 0) tail.push(fmtInt(+s.tokens_in + (+s.tokens_out || 0)) + " ток., " + money(+s.cost_rub || 0));
+      if (tail.length) li.appendChild(el("span", "status", " (" + tail.join(", ") + ")"));
+      o2.appendChild(li);
+    });
+    det.appendChild(o2);
+    return det;
+  }
+  function plural(n, one, few, many) {
+    var m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
+    return many;
+  }
+  function fmtInt(n) { try { return new Intl.NumberFormat("ru-RU").format(n); } catch (e) { return String(n); } }
 
   function lastClientQuestion(msgs) {
     for (var i = msgs.length - 1; i >= 0; i--) {
@@ -550,13 +639,30 @@
     });
     return out;
   }
+  // The server summary in plain sentences (wave 6): one short paragraph per line, a blank line = a section gap.
+  // Text nodes only.
+  function summaryParas(text) {
+    var d = el("div", "paras");
+    var gap = false;
+    String(text || "").replace(/\r\n/g, "\n").split("\n").forEach(function (line) {
+      var s = line.trim();
+      if (!s) { gap = true; return; }
+      var p = el("p", gap ? "gap" : null);
+      var m = /^([А-ЯЁA-Z][^:]{2,40}):\s+(.+)$/.exec(s);
+      if (m && !/[.!?]/.test(m[1])) { p.appendChild(el("b", null, m[1] + ": ")); p.appendChild(document.createTextNode(m[2])); }
+      else p.textContent = s;
+      d.appendChild(p);
+      gap = false;
+    });
+    return d;
+  }
   function handoffBlock(text) {
     var parts = parseHandoff(text);
     var b = el("section", "hs");
     b.setAttribute("aria-label", "Сводка для менеджера");
     b.appendChild(el("h3", null, "Сводка для менеджера"));
     var keys = HS_ORDER.filter(function (k) { return parts[k] && parts[k] !== "нет"; });
-    if (!keys.length) { b.appendChild(el("p", "summary", text)); return b; }
+    if (!keys.length) { b.appendChild(summaryParas(text)); return b; }
     var dl = el("dl");
     keys.forEach(function (k) {
       dl.appendChild(el("dt", null, HS_KEYS[k]));
@@ -625,7 +731,7 @@
           var rd = meta.rendered || {};
           return Object.assign({}, rd, { role: m.role, text: m.content, masked: m.masked, created_at: iso(m.ts),
             kp_url: rd.kp_url || meta.kp_url, handoff: rd.handoff != null ? rd.handoff : meta.handoff,
-            approved_by_manager: meta.approved_by_manager });
+            approved_by_manager: meta.approved_by_manager, path: meta.path || null, usage: meta.usage || null });
         });
         var kpMsg = d.messages.filter(function (m) { return m.kp_url; }).pop();
         if (kpMsg) {
@@ -678,6 +784,13 @@
       state.kb = items(r[4]);
       renderList();
       $("status").textContent = (MOCK ? "мок-режим · " : "") + "обновлено " + new Date().toLocaleTimeString("ru-RU");
+      if (openId) {
+        var id = decodeURIComponent(openId);
+        openId = null;
+        state.expandLast = true;
+        select(id);
+        return;
+      }
       if (state.current && state.current.dialog_id) return loadDialog(state.current.dialog_id);
     }).catch(function (e) {
       if (e.auth) alertMsg("Неверный токен. Введите X-Manager-Token и нажмите «Войти».");
@@ -706,6 +819,38 @@
     startPoll();
   });
   if (MOCK) { $("tok").value = "demo"; $("tok").disabled = true; }
+
+  // «Тест уведомления»: POST /api/manager/notify-test, only when the server has that endpoint
+  // (checked in /openapi.json; a 404 on the click hides the button too)
+  var nt = $("notify-test");
+  function probeNotify() {
+    if (MOCK) { nt.hidden = false; return; }
+    fetch(API + "/openapi.json").then(function (r) { return r.ok ? r.json() : null; }).then(function (o) {
+      nt.hidden = !(o && o.paths && o.paths["/api/manager/notify-test"]);
+    }, function () { nt.hidden = true; });
+  }
+  nt.addEventListener("click", function () {
+    nt.disabled = true;
+    api("POST", "/api/manager/notify-test").then(function (res) {
+      if (res === null && MOCK) { nt.hidden = true; return; }
+      var ok = !res || res.ok !== false;
+      $("status").textContent = ok ? "тестовое уведомление отправлено" + (res && res.channel ? " (" + res.channel + ")" : "")
+        : "уведомление не отправлено" + (res && (res.error || res.detail) ? ": " + (res.error || res.detail) : "");
+    }, function (e) {
+      if (e.status === 404 || e.status === 405) nt.hidden = true;
+      else alertMsg(e.auth ? "Неверный токен." : "Уведомление не отправлено: " + e.message);
+    }).then(function () { nt.disabled = false; });
+  });
+  probeNotify();
+
+  // ?open=<dialog id>: open that dialog at once (storyboard scene 9: the steps of one turn)
+  var openId = (/[?&]open=([^&#]+)/.exec(location.search) || [])[1];
+  if (openId) {
+    state.tab = "all";
+    Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (x) {
+      x.setAttribute("aria-selected", x.getAttribute("data-tab") === "all" ? "true" : "false");
+    });
+  }
   if (MOCK || store("get", TOKEN_KEY)) startPoll();
   else alertMsg("Введите токен менеджера, чтобы открыть очередь.");
 })();

@@ -14,7 +14,8 @@ def _t(name: str) -> str:
 
 def test_operator_button_calls_the_real_endpoint():
     w = _t("widget.js")
-    assert '"/api/dialogs/" + encodeURIComponent(id) + "/operator", { method: "POST" }' in w
+    # wave 6: the per-dialog key goes as the header X-Dialog-Key
+    assert '"/api/dialogs/" + encodeURIComponent(id) + "/operator", { method: "POST", headers: keyHeaders() }' in w
     assert "pw-opbar" in w and "Позвать оператора" in w
     # the quick reply with the operator label runs the same call, not a chat turn
     assert policy.OPERATOR_BUTTON in w and policy.OPERATOR_BUTTON_EN in w
@@ -24,7 +25,7 @@ def test_operator_button_calls_the_real_endpoint():
     # the confirmation is an agent message on the server: the log count moves, the 5 s poll starts
     i = w.index("function callOperator()")
     block = w[i:i + 2600]
-    assert "serverCount++" in block and "enterHandoff()" in block
+    assert "serverCount++" in block and "enterHandoff(" in block
     assert "POLL_MS = 5000" in w
 
 

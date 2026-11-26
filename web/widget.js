@@ -15,13 +15,30 @@
   })();
   var API = (script.getAttribute("data-api") || "").replace(/\/$/, "");
   var TITLE = script.getAttribute("data-title") || "Помощник по подбору";
-  var BASE = script.src ? script.src.replace(/[^/]*$/, "") : "";
+  var BASE = script.src ? script.src.replace(/[?#].*$/, "").replace(/[^/]*$/, "") : "";
+  // cache busting: the page loads widget.js?v=<WEB_VERSION>; the CSS and mock.js get the same version
+  var VER = ((script.src || "").match(/[?&]v=([^&#]+)/) || [])[1] || "";
+  function withV(u) { return VER ? u + (u.indexOf("?") < 0 ? "?" : "&") + "v=" + VER : u; }
   var MOCK = /[?&]mock=1\b/.test(location.search);
+  // ?mock=1&scene=<n>: jump to scene n of the video storyboard (rehearsal with no model)
+  var SCENE = MOCK ? +((/[?&]scene=(\d+)/.exec(location.search) || [])[1] || 0) : 0;
   var KEY = MOCK ? "podbor.mock.dialog_id" : "podbor.dialog_id";
   var IDLE_TIMEOUT_MS = 60000;
   var POLL_MS = 5000; // hand-off: how often the widget asks for a manager reply
   var PENDING_KEY = KEY + ".pending";
+  var DKEY = KEY + ".key";    // per-dialog secret of the public dialog view (dialog_key)
+  var CODE_KEY = KEY + ".code"; // hand-off reason code, for the status strip after a reload
   var OP_LABELS = ["Позвать оператора", "Call an operator"]; // app/agent/policy.py OPERATOR_BUTTON(_EN)
+  // hand-off reason codes (app/agent/policy.py HANDOFF_CODES), worded for the client
+  var REASON_RU = {
+    no_price: "цены нет на сайте", not_in_catalog: "продукта нет в каталоге", special_terms: "особые условия",
+    tender: "закупка по тендеру", documents: "нужны документы", client_request: "вы позвали оператора",
+    low_confidence: "нужна проверка человеком", checker_fallback: "нужна проверка человеком"
+  };
+  var PATH_RU = {
+    fast_exact: "быстрый путь, без модели", fast_kb: "быстрый путь, без модели", fast_operator: "быстрый путь, без модели",
+    fast_refuse: "быстрый путь, без модели", one_call: "один вызов модели", multi: "несколько шагов модели", no_model: "без модели"
+  };
 
   // ---------- small helpers ----------
   function el(tag, cls, text) {
@@ -232,9 +249,24 @@
         return "Шаг агента: " + (s.tool || "обработка");
     }
   }
+  // who made the step: «код» (prefetch, fast path, check) or «модель» (a tool call the model chose)
+  function stepBy(s) {
+    if (s.by === "code" || s.by === "model") return s.by;
+    var a = s.args;
+    if (a && typeof a === "object" && a._by) return a._by === "code" ? "code" : "model";
+    var t = String(s.tool || "");
+    return /^(start|checker|guard|operator|aborted)$/.test(t) || /^fast_/.test(t) ? "code" : "model";
+  }
+  function byTag(s) {
+    var b = stepBy(s);
+    var t = el("span", "pw-by pw-by-" + b, b === "code" ? "код" : "модель");
+    t.title = b === "code" ? "шаг сделал код, без модели" : "шаг выбрала модель";
+    return t;
+  }
   function stepTech(s) {
     var a = s.args;
     var txt;
+    if (a && typeof a === "object" && a._by) { a = Object.assign({}, a); delete a._by; }
     try { txt = typeof a === "string" ? a : JSON.stringify(a || {}); } catch (e) { txt = ""; }
     var out = (s.tool || "") + "(" + short(txt, 110) + ")";
     if (s.result_summary) out += " → " + short(s.result_summary, 90);
@@ -290,7 +322,19 @@
   var opState = el("span", "pw-op-state");
   opState.setAttribute("aria-live", "polite");
   opBar.appendChild(opBtn); opBar.appendChild(opState);
+  // after a hand-off: a compact status strip in place of the button; the client can keep writing
+  var hoBar = el("div", "pw-ho");
+  hoBar.hidden = true;
+  hoBar.setAttribute("role", "status");
+  hoBar.appendChild(svg(ICON.headset));
+  var hoText = el("div", "pw-ho-text");
+  var hoMain = el("div", "pw-ho-main");
+  hoText.appendChild(hoMain);
+  hoText.appendChild(el("div", "pw-ho-sub", "Можно писать дальше: агент ответит сразу, оператор видит весь диалог."));
+  hoBar.appendChild(hoText);
+  hoBar.appendChild(el("span", "pw-ho-pulse"));
   composer.appendChild(opBar);
+  composer.appendChild(hoBar);
   composer.appendChild(form);
   composer.appendChild(el("div", "pw-foot", "Цены и наличие по фиду Store. КП проверяет менеджер."));
 
@@ -300,7 +344,7 @@
   function mount() {
     if (!document.querySelector('link[data-podbor-css]')) {
       var css = document.createElement("link");
-      css.rel = "stylesheet"; css.href = BASE + "widget.css"; css.setAttribute("data-podbor-css", "");
+      css.rel = "stylesheet"; css.href = withV(BASE + "widget.css"); css.setAttribute("data-podbor-css", "");
       document.head.appendChild(css);
     }
     document.body.appendChild(root);
@@ -315,6 +359,19 @@
   var serverCount = 0;      // messages of this dialog on the server that the log already shows
   var waitState = null;     // "handoff" | "pending" (assist mode) while a manager reply is due
   var pollTimer = null;
+  var dialogKey = store("get", DKEY);
+  var handoffCode = store("get", CODE_KEY);
+
+  // The server returns `dialog_key` in the first step and in `done`; the public dialog view and the operator
+  // call send it back as the header X-Dialog-Key. With no key (older server) the calls go without it.
+  function keepKey(d) {
+    if (d && d.dialog_key && d.dialog_key !== dialogKey) { dialogKey = String(d.dialog_key); store("set", DKEY, dialogKey); }
+  }
+  function keyHeaders(h) {
+    h = h || {};
+    if (dialogKey) h["X-Dialog-Key"] = dialogKey;
+    return h;
+  }
 
   function scrollDown() { log.scrollTop = log.scrollHeight; }
   function setBusy(b) {
@@ -325,10 +382,26 @@
     updateOp();
     if (!b) input.focus();
   }
+  // First screen: the whole scope in one line + 4 starters (selection, price by article, after purchase, operator)
+  var STARTERS = [
+    ["Подобрать продукт", "не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников"],
+    ["Цена по артикулу", "сколько стоит KL4863RAQFS на 50 узлов?"],
+    ["Где мой ключ?", "оплатили счёт вчера, когда придёт ключ?"],
+    ["Позвать оператора", null]
+  ];
   function showEmpty() {
     var e = el("div", "pw-empty");
     e.appendChild(el("b", null, "Здравствуйте!"));
-    e.appendChild(document.createTextNode("Подберу лицензии из каталога Store: уточню задачу, сверю редакции и посчитаю сумму. Можно назвать продукт или описать задачу своими словами."));
+    e.appendChild(el("p", null, "Помогу подобрать продукт, назову цену и наличие, подскажу про оплату, ключи и документы. Оператор — в один клик."));
+    var q = el("div", "pw-starters");
+    STARTERS.forEach(function (s) {
+      var b = el("button", s[1] ? null : "pw-qr-op", s[0]);
+      b.type = "button";
+      if (s[1]) b.title = s[1];
+      b.addEventListener("click", function () { if (busy) return; if (s[1]) send(s[1]); else callOperator(); });
+      q.appendChild(b);
+    });
+    e.appendChild(q);
     log.appendChild(e);
   }
   function clearEmpty() {
@@ -342,9 +415,9 @@
     log.appendChild(m);
     scrollDown();
   }
-  function addManager(text) {
+  function addManager(text, fresh) {
     clearEmpty();
-    var m = el("div", "pw-msg pw-msg-manager");
+    var m = el("div", "pw-msg pw-msg-manager" + (fresh ? " pw-fresh" : ""));
     var role = el("div", "pw-role");
     role.appendChild(svg(ICON.person));
     role.appendChild(el("span", null, "Менеджер"));
@@ -369,7 +442,8 @@
     steps.forEach(function (s) {
       var li = el("li");
       li.appendChild(el("span", "pw-st-phrase", s.label || stepPhrase(s)));
-      li.appendChild(el("span", "pw-st-ms", fmtMs(s.ms)));
+      li.appendChild(byTag(s));
+      li.appendChild(el("span", "pw-st-ms", s.ms != null ? fmtMs(+s.ms) : ""));
       li.appendChild(el("span", "pw-st-tech", stepTech(s)));
       list.appendChild(li);
     });
@@ -406,13 +480,60 @@
     b.appendChild(row);
     return b;
   }
+  // Fit of the card to the client's need, sent by the server (platform, needs it covers / misses, offer kind).
+  // Field names are read tolerantly: the server may send a string or a list.
+  var KIND_RU = { renewal: "Продление", support: "Поддержка", upgrade: "Обновление", crossgrade: "Переход" };
+  function listText(v) {
+    if (Array.isArray(v)) return v.filter(function (x) { return x != null && x !== ""; }).join(", ");
+    return v == null ? "" : String(v).trim();
+  }
+  function fitParts(c) {
+    var out = [];
+    var kind = c.offer_kind || c.kind || c.license_kind;
+    var kindTxt = c.kind_text || KIND_RU[kind];
+    if (kindTxt) out.push(["pw-card-kind", kindTxt]);
+    var plat = listText(c.platform_text || c.platform || c.platforms);
+    if (plat) out.push([null, plat]);
+    var fit = c.fit_text || c.covers_needs || c.needs_covered || c.fit;
+    if (fit) {
+      var ft = listText(fit);
+      out.push([null, Array.isArray(fit) ? "закрывает: " + ft : ft]);
+    }
+    var miss = c.missing_text || c.missing_needs || c.needs_missing;
+    if (miss) {
+      var mt = listText(miss);
+      out.push(["pw-card-miss", Array.isArray(miss) ? "не закрывает: " + mt : mt]);
+    }
+    var cov = covers(c);
+    if (cov) out.push(["pw-card-covers", cov]);
+    var bn = buyerShort(c.buyer_note);
+    if (bn) out.push(["pw-card-buyer", bn, String(c.buyer_note)]);
+    return out;
+  }
   function buildCard(c, idx, count) {
     var card = el("article", "pw-card");
-    if (count === 2) card.appendChild(el("div", "pw-card-tag", "Вариант " + (idx + 1)));
-    card.appendChild(el("div", "pw-card-name", cardField(c, ["name", "display_name", "title"]) || "Позиция каталога"));
+    var nm = cardField(c, ["name", "display_name", "title"]) || "Позиция каталога";
+    var nameEl = el("div", "pw-card-name", nm);
+    nameEl.title = nm;
+    card.appendChild(nameEl);
+    // one quiet line: «Продление · Windows · закрывает почту и файлы · для 50 узлов · только для юрлиц»
+    var parts = fitParts(c);
+    if (parts.length) {
+      var fit = el("div", "pw-card-fit");
+      parts.forEach(function (p, i) {
+        if (i) fit.appendChild(document.createTextNode(" · "));
+        var s = el("span", p[0], p[1]);
+        fit.appendChild(s);
+      });
+      fit.title = parts.map(function (p) { return p[2] || p[1]; }).join(" · ");
+      card.appendChild(fit);
+    }
+    var metaRow = el("div", "pw-card-meta");
+    if (count === 2) metaRow.appendChild(el("span", "pw-card-tag", "Вариант " + (idx + 1)));
     var art = cardField(c, ["article", "vendor_code", "vendorCode"]);
     if (!art && c.offer_id) art = "ID Store " + c.offer_id;
-    if (art) card.appendChild(el("div", "pw-card-art", "Артикул " + art));
+    if (art) metaRow.appendChild(el("span", "pw-card-art", art));
+    card.appendChild(metaRow);
     var priceBox = el("div", "pw-card-price");
     var unitPrice = c.unit_price != null ? c.unit_price : c.price;
     var qty = c.quantity;
@@ -434,27 +555,22 @@
       priceBox.appendChild(el("div", "pw-card-total", money(unitPrice)));
       priceBox.appendChild(el("div", "pw-card-unit", hasZa ? unit : "за " + unit));
     }
-    card.appendChild(priceBox);
-    var cb = couponBlock(c);
-    if (cb) card.appendChild(cb);
-    var cov = covers(c);
-    if (cov) card.appendChild(el("div", "pw-card-covers", cov));
-    var bn = buyerShort(c.buyer_note);
-    if (bn) {
-      var bnEl = el("div", "pw-card-buyer", bn);
-      bnEl.title = String(c.buyer_note);
-      card.appendChild(bnEl);
-    }
     // Stock rule of the shop owner, applied by the server: priced = «в наличии», no price = only via a manager.
     var canBuy = c.can_buy != null ? !!c.can_buy : priced;
     var avail = c.availability || (canBuy ? "в наличии" : "цена по запросу · только через менеджера");
-    card.appendChild(el("div", "pw-card-avail" + (canBuy ? "" : " pw-na"), cap(avail)));
+    if (!priced && /^цена по запросу/i.test(avail)) avail = avail.replace(/^цена по запросу\s*·\s*/i, "");
+    metaRow.appendChild(el("span", "pw-card-avail" + (canBuy ? "" : " pw-na"), cap(avail)));
+    var row = el("div", "pw-card-row");
+    row.appendChild(priceBox);
     var url = canBuy ? (c.buy_url || cardField(c, ["url", "shop_url", "store_url"])) : cardField(c, ["url", "shop_url", "store_url"]);
     if (url && /^https?:\/\//i.test(url)) {
       var a = el("a", "pw-card-link" + (canBuy ? " pw-buy" : ""), canBuy ? "Купить на Store ↗" : "Открыть на Store ↗");
       a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
-      card.appendChild(a);
+      row.appendChild(a);
     }
+    card.appendChild(row);
+    var cb = couponBlock(c);
+    if (cb) card.appendChild(cb);
     return card;
   }
   function covers(c) { return c.covers_text ? String(c.covers_text) : coversText(c); }
@@ -473,24 +589,52 @@
   }
 
   function isOpLabel(t) { return OP_LABELS.indexOf(String(t)) >= 0; }
-  function renderAnswer(m, ans, steps, ms) {
+  function textKey(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
+  function cardsKey(cards) { try { return JSON.stringify(cards || []); } catch (e) { return ""; } }
+  function cardsBox(cards) {
+    var box = el("div", "pw-cards" + (cards.length === 2 ? " pw-two" : ""));
+    cards.forEach(function (c, i) { box.appendChild(buildCard(c, i, cards.length)); });
+    if (cards.length === 2 && window.innerWidth > 600) root.classList.add("pw-wide");
+    return box;
+  }
+  // opts: { firstMs, done (the `done` event), reuse: { text, textNode, cards, cardsNode } }.
+  // reuse = what the stream already shows: equal text or cards stay the same DOM nodes (moved, not rebuilt),
+  // so the final answer replaces the stream with no flicker; different ones are replaced.
+  function renderAnswer(m, ans, steps, ms, opts) {
+    opts = opts || {};
+    var reuse = opts.reuse || {};
     var meta = el("div", "pw-meta");
     if (steps && steps.length) meta.appendChild(buildStepsToggle(steps, ms != null));
     if (ms != null && isFinite(ms)) {
-      // speed is the shop owner's main pain (a manager answers in about 2 minutes): the answer time from `done`
+      // speed is the shop owner's main pain (a manager answers in about 2 minutes): the answer time from `done`,
+      // and the time to the first streamed words when the text came in sentences
       var t = el("span", "pw-time");
       t.appendChild(svg(ICON.bolt));
-      t.appendChild(el("span", null, "ответ за " + fmtMs(ms)));
+      var first = opts.firstMs != null && opts.firstMs < ms - 200 ? "первые слова через " + fmtMs(opts.firstMs) + " · " : "";
+      t.appendChild(el("span", null, first + "ответ за " + fmtMs(ms)));
+      var dn = opts.done || {};
+      var tip = [];
+      if (dn.path) tip.push("путь: " + (PATH_RU[dn.path] || dn.path));
+      if (dn.usage && dn.usage.calls != null) tip.push("вызовов модели: " + dn.usage.calls);
+      if (dn.prefetch && dn.prefetch.length) tip.push("код заранее: " + dn.prefetch.join(", "));
+      if (tip.length) t.title = tip.join(" · ");
       meta.appendChild(t);
     }
     if (meta.firstChild) m.appendChild(meta);
-    if (ans.text) m.appendChild(renderText(ans.text));
+    if (ans.notice) {
+      var ai = el("div", "pw-ai-note");
+      ai.appendChild(svg(ICON.bot));
+      ai.appendChild(el("span", null, String(ans.notice)));
+      m.appendChild(ai);
+    }
+    if (ans.text) {
+      if (reuse.textNode && reuse.text === textKey(ans.text)) { m.appendChild(reuse.textNode); reuse.usedText = true; }
+      else m.appendChild(renderText(ans.text));
+    }
     var cards = (ans.cards || []).filter(function (c) { return c && typeof c === "object"; });
     if (cards.length) {
-      var box = el("div", "pw-cards" + (cards.length === 2 ? " pw-two" : ""));
-      cards.forEach(function (c, i) { box.appendChild(buildCard(c, i, cards.length)); });
-      m.appendChild(box);
-      if (cards.length === 2 && window.innerWidth > 600) root.classList.add("pw-wide");
+      if (reuse.cardsNode && reuse.cards === cardsKey(cards)) { m.appendChild(reuse.cardsNode); reuse.usedCards = true; }
+      else m.appendChild(cardsBox(cards));
     }
     // coupon given in the answer with no priced card to show it on
     if (ans.coupon && ans.coupon.code && !ans.kp_url && !cards.some(function (c) { return c.coupon_code; })) {
@@ -585,7 +729,7 @@
   function streamChat(body, onEvent, signal, onActivity) {
     return fetch(API + "/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+      headers: keyHeaders({ "Content-Type": "application/json", "Accept": "text/event-stream" }),
       body: JSON.stringify(body),
       signal: signal
     }).then(function (res) {
@@ -620,7 +764,7 @@
     if (mockReady) return mockReady;
     mockReady = new Promise(function (resolve, reject) {
       var s = document.createElement("script");
-      s.src = BASE + "mock.js";
+      s.src = withV(BASE + "mock.js");
       s.onload = function () { resolve(); };
       s.onerror = function () { reject(new Error("mock.js not loaded")); };
       document.head.appendChild(s);
@@ -638,10 +782,13 @@
     var oldErr = log.querySelector(".pw-error");
     if (oldErr) oldErr.remove();
     addUser(text);
-    runTurn(text);
+    return runTurn(text);
   }
 
+  // Returns a promise that settles when the turn ends (answer, error or timeout).
   function runTurn(text) {
+    var settle;
+    var settled = new Promise(function (r) { settle = r; });
     setBusy(true);
     var m = el("div", "pw-msg pw-msg-agent");
     var live = el("div", "pw-steps-live");
@@ -657,6 +804,10 @@
     var answer = null;
     var streamText = "";
     var streamNode = null;
+    var earlyCards = null;  // cards found by code before the text (event `cards`, final: false)
+    var earlyNode = null;
+    var firstMs = null;     // time to the first streamed sentence, measured here
+    var doneEv = null;
     var finished = false;
     var doneMs = null;
     var t0 = Date.now();
@@ -673,6 +824,7 @@
       if (ev === "step") {
         // The first step carries the dialog id: keep it now, so a reload during turn 1 restores the dialog.
         if (d && d.dialog_id && d.dialog_id !== dialogId) { dialogId = d.dialog_id; store("set", KEY, dialogId); }
+        keepKey(d);
         if (d && d.tool === "start") {
           // the first reaction comes from the server at once, before any model call: show its human line
           if (d.label && thinking.lastChild) thinking.lastChild.textContent = d.label;
@@ -686,22 +838,49 @@
         });
         var line = el("div", "pw-step-line pw-done");
         line.appendChild(el("span", "pw-dot"));
-        line.appendChild(el("span", null, d.label || stepPhrase(d)));
+        line.appendChild(el("span", "pw-step-txt", d.label || stepPhrase(d)));
+        line.appendChild(byTag(d));
+        if (d.ms != null && +d.ms > 0) line.appendChild(el("span", "pw-step-ms", fmtMs(+d.ms)));
         live.appendChild(line);
-        var next = el("div", "pw-step-line pw-run");
-        next.appendChild(el("span", "pw-dot"));
-        next.appendChild(el("span", null, "Думаю над следующим шагом"));
-        live.appendChild(next);
+        if (!streamNode) {
+          var next = el("div", "pw-step-line pw-run");
+          next.appendChild(el("span", "pw-dot"));
+          next.appendChild(el("span", null, "Думаю над следующим шагом"));
+          live.appendChild(next);
+        }
         scrollDown();
       } else if (ev === "delta" || ev === "token") {
-        streamText += d.text || d.delta || "";
-        if (!streamNode) { streamNode = el("div", "pw-text"); m.appendChild(streamNode); }
-        streamNode.textContent = streamText;
+        // checked sentences of the answer text, in order: shown as they come, as text nodes only
+        var piece = (d && (d.text != null ? d.text : d.delta)) || "";
+        if (!piece) return;
+        streamText += piece;
+        if (firstMs == null) firstMs = Date.now() - t0;
+        Array.prototype.forEach.call(live.querySelectorAll(".pw-run"), function (x) {
+          if (x === thinking) { x.classList.remove("pw-run"); x.classList.add("pw-done"); } else x.remove();
+        });
+        var nodeNew = renderText(streamText);
+        nodeNew.classList.add("pw-streaming");
+        if (streamNode) m.replaceChild(nodeNew, streamNode);
+        else if (earlyNode) m.insertBefore(nodeNew, earlyNode);
+        else m.appendChild(nodeNew);
+        streamNode = nodeNew;
+        scrollDown();
+      } else if (ev === "cards") {
+        // cards that code found before the text: shown at once under the forming text
+        var cs = ((d && d.cards) || []).filter(function (c) { return c && typeof c === "object"; });
+        if (!cs.length) return;
+        earlyCards = cs;
+        var box = cardsBox(cs);
+        box.classList.add("pw-early");
+        if (earlyNode) m.replaceChild(box, earlyNode); else m.appendChild(box);
+        earlyNode = box;
         scrollDown();
       } else if (ev === "answer") {
         answer = d || {};
       } else if (ev === "done") {
         if (d && d.dialog_id) { dialogId = d.dialog_id; store("set", KEY, dialogId); }
+        keepKey(d);
+        doneEv = d || {};
         doneMs = d && d.ms != null ? +d.ms : null;
         finish();
       } else if (ev === "error") {
@@ -715,24 +894,38 @@
       finished = true;
       clearTimeout(timer);
       live.remove();
-      if (streamNode) streamNode.remove();
       if (answer.dialog_id && !dialogId) { dialogId = answer.dialog_id; store("set", KEY, dialogId); }
-      renderAnswer(m, answer, steps, doneMs != null ? doneMs : Date.now() - t0);
+      // The final `answer` ALWAYS wins over the stream: equal text and cards keep their nodes, others are rebuilt.
+      var reuse = { text: textKey(streamText), textNode: streamNode, cards: cardsKey(earlyCards), cardsNode: earlyNode };
+      if (streamNode) streamNode.classList.remove("pw-streaming");
+      if (earlyNode) earlyNode.classList.remove("pw-early");
+      renderAnswer(m, answer, steps, doneMs != null ? doneMs : Date.now() - t0,
+                   { firstMs: firstMs, done: doneEv, reuse: reuse });
+      if (streamNode && !reuse.usedText && streamNode.parentNode) streamNode.remove();
+      if (earlyNode && !reuse.usedCards && earlyNode.parentNode) earlyNode.remove();
       if (!answer.pending) serverCount++;
       setBusy(false);
-      if (answer.handoff) enterHandoff();
+      if (answer.handoff) enterHandoff(answer.handoff_code);
       else if (answer.pending) { waitState = "pending"; store("set", PENDING_KEY, "1"); startPoll(); }
       // Keep the start of the new answer in view when it is long.
       var top = m.offsetTop - log.offsetTop - 8;
       log.scrollTop = m.offsetHeight > log.clientHeight ? top : log.scrollHeight;
+      settle(answer);
     }
 
     function fail(kind, msg) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
-      if (!steps.length && !streamNode) m.remove();
-      else { live.remove(); if (steps.length) m.insertBefore(buildStepsToggle(steps), m.firstChild); }
+      settle(null);
+      if (!steps.length && !streamNode && !earlyNode) m.remove();
+      else {
+        live.remove();
+        // a stream that never got its final check is not shown as an answer
+        if (streamNode) streamNode.remove();
+        if (earlyNode) earlyNode.remove();
+        if (steps.length) m.insertBefore(buildStepsToggle(steps), m.firstChild);
+      }
       var box = el("div", "pw-error");
       var txt = kind === "timeout" ? "Агент не ответил за " + Math.round(IDLE_TIMEOUT_MS / 1000) + " с."
         : kind === "empty" ? "Ответ не пришёл целиком."
@@ -749,6 +942,7 @@
     }
 
     var body = { dialog_id: dialogId || null, message: text, page_url: location.href };
+    if (dialogId && dialogKey) body.dialog_key = dialogKey;
     arm();
     var p = MOCK
       ? loadMock().then(function () { return window.PodborMock.chat(body, onEvent); })
@@ -756,20 +950,33 @@
     p.then(function () { if (!finished) finish(); }, function (err) {
       if (!finished) fail("network", err && err.name === "AbortError" ? null : (err && err.message));
     });
+    return settled;
   }
 
   // ---------- «Позвать оператора» ----------
   // POST /api/dialogs/{id}/operator (app/api/main.py): the dialog goes to the manager queue at once, no model call.
   // With no dialog yet, the same words go through the chat: the server sees them and hands over with no model call.
+  // While the dialog is with the operator, the API still runs the agent on each client message (the dialog stays
+  // in the manager queue, app/agent/loop.py was_handoff): the strip says so, the input stays open.
   function updateOp() {
     var wait = waitState === "handoff";
     root.classList.toggle("pw-handoff", wait);
+    opBar.hidden = wait;
+    hoBar.hidden = !wait;
+    hoMain.textContent = "";
+    if (wait) {
+      hoMain.appendChild(el("b", null, "Диалог у оператора"));
+      var why = REASON_RU[handoffCode];
+      if (why) hoMain.appendChild(document.createTextNode(" · причина: " + why));
+    }
     opBtn.disabled = busy || wait;
-    opTxt.textContent = wait ? "Оператор подключён" : "Позвать оператора";
-    opState.textContent = wait ? "ответ придёт в этот чат" : "";
+    opTxt.textContent = "Позвать оператора";
+    opState.textContent = "";
+    input.placeholder = wait ? "Допишите вопрос: агент ответит, оператор увидит" : "Опишите задачу или назовите продукт";
   }
-  function enterHandoff() {
+  function enterHandoff(code) {
     waitState = "handoff";
+    if (code) { handoffCode = code; store("set", CODE_KEY, code); }
     updateOp();
     startPoll();
   }
@@ -792,7 +999,7 @@
     var id = dialogId;
     var p = MOCK
       ? loadMock().then(function () { return window.PodborMock.operator(id); })
-      : fetch(API + "/api/dialogs/" + encodeURIComponent(id) + "/operator", { method: "POST" }).then(function (r) {
+      : fetch(API + "/api/dialogs/" + encodeURIComponent(id) + "/operator", { method: "POST", headers: keyHeaders() }).then(function (r) {
           if (r.status === 404) return null;
           if (!r.ok) throw new Error("HTTP " + r.status);
           return r.json();
@@ -801,11 +1008,12 @@
       m.remove();
       setBusy(false);
       if (!out) { dialogId = null; store("del", KEY); send(OP_LABELS[0]); return; }
+      keepKey(out);
       var a = el("div", "pw-msg pw-msg-agent");
       renderAnswer(a, out, [], Date.now() - t0);
       log.appendChild(a);
       serverCount++; // the server stores the confirmation as an agent message
-      enterHandoff();
+      enterHandoff(out.handoff_code || "client_request");
       scrollDown();
     }, function (err) {
       m.remove();
@@ -826,15 +1034,8 @@
     if (restored) return Promise.resolve();
     restored = true;
     if (!dialogId) { showEmpty(); return Promise.resolve(); }
-    var get = MOCK
-      ? loadMock().then(function () { return window.PodborMock.getDialog(dialogId); })
-      : fetch(API + "/api/dialogs/" + encodeURIComponent(dialogId)).then(function (r) {
-          if (r.status === 404) return null;
-          if (!r.ok) throw new Error("HTTP " + r.status);
-          return r.json();
-        });
-    return get.then(function (d) {
-      if (!d) { dialogId = null; store("del", KEY); showEmpty(); return; }
+    return fetchDialog(dialogId).then(function (d) {
+      if (!d) { dialogId = null; dialogKey = null; store("del", KEY); store("del", DKEY); showEmpty(); return; }
       var msgs = d.messages || [];
       // Steps carry a turn number; the k-th agent answer gets the k-th group of steps.
       var groups = [], byTurn = {};
@@ -868,7 +1069,7 @@
       serverCount = msgs.length;
       var status = (d.dialog && d.dialog.status) || d.status;
       var last = msgs[msgs.length - 1];
-      if (status === "handoff") { waitState = "handoff"; updateOp(); }
+      if (status === "handoff") enterHandoff(d.dialog && d.dialog.handoff_code);
       else if (store("get", PENDING_KEY)) waitState = "pending";
       else if (last && (last.role === "user" || last.role === "client")) {
         // the page was reloaded during a turn: the answer is still on its way
@@ -888,9 +1089,10 @@
   // ---------- manager reply after a hand-off ----------
   // Polls GET /api/dialogs/{id} every 5 s, only while the panel is open and a manager reply is due.
   function fetchDialog(id) {
-    if (MOCK) return loadMock().then(function () { return window.PodborMock.getDialog(id); });
-    return fetch(API + "/api/dialogs/" + encodeURIComponent(id)).then(function (r) {
-      if (r.status === 404) return null;
+    if (MOCK) return loadMock().then(function () { return window.PodborMock.getDialog(id, dialogKey); });
+    return fetch(API + "/api/dialogs/" + encodeURIComponent(id), { headers: keyHeaders() }).then(function (r) {
+      // 404: no dialog; 401/403: the per-dialog key is missing or wrong (an old tab): start a new dialog
+      if (r.status === 404 || r.status === 401 || r.status === 403) return null;
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     });
@@ -913,7 +1115,7 @@
       var got = false;
       fresh.forEach(function (msg) {
         var txt = msg.text || msg.content || "";
-        if (msg.role === "manager") { addManager(txt); got = true; }
+        if (msg.role === "manager") { addManager(txt, true); got = true; }
         else if (msg.role === "assistant" || msg.role === "agent") {
           // assist mode: the manager approved the agent draft and sent it; "turn": the answer of a reloaded turn
           var m = el("div", "pw-msg pw-msg-agent");
@@ -936,7 +1138,10 @@
         if (waitState === "pending") { store("del", PENDING_KEY); }
       }
       var status = (d.dialog && d.dialog.status) || d.status;
-      if (waitState === "handoff" && status && status !== "handoff") waitState = null;
+      if (waitState === "handoff" && status && status !== "handoff") { waitState = null; handoffCode = null; store("del", CODE_KEY); }
+      if (waitState === "handoff" && d.dialog && d.dialog.handoff_code && d.dialog.handoff_code !== handoffCode) {
+        handoffCode = d.dialog.handoff_code; store("set", CODE_KEY, handoffCode);
+      }
       if ((waitState === "pending" || waitState === "turn") && got) waitState = null;
       if (!waitState) Array.prototype.forEach.call(log.querySelectorAll(".pw-waiting"), function (x) { x.remove(); });
       updateOp();
@@ -947,6 +1152,10 @@
     if (busy) return;
     stopPoll();
     waitState = null;
+    handoffCode = null;
+    dialogKey = null;
+    store("del", CODE_KEY);
+    store("del", DKEY);
     updateOp();
     serverCount = 0;
     store("del", PENDING_KEY);
@@ -1015,13 +1224,58 @@
     open: open,
     close: close,
     reset: reset,
-    send: function (text) { return open().then(function () { send(text); }); }
+    send: function (text) { return open().then(function () { return send(text); }); }
   };
+
+  // ---------- storyboard scenes (?mock=1&scene=<n>) ----------
+  // Each scene replays its earlier turns at full speed, then puts the scene's own message into the input,
+  // so the presenter presses Enter on camera. Scene 9 is the manager screen.
+  var SCENES = {
+    1: { before: [], next: "" },
+    2: { before: [], next: "не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников" },
+    3: { before: ["не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников", "Exchange"],
+         next: "рабочие места Windows, бюджет средний" },
+    4: { before: ["не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников", "Exchange",
+                  "рабочие места Windows, бюджет средний"], next: "а есть ли российский аналог?" },
+    5: { before: ["не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников", "Exchange",
+                  "рабочие места Windows, бюджет средний", "а есть ли российский аналог?"], next: "берём оба, подготовьте КП" },
+    6: { before: [], next: "нужен MDaemon Standard" },
+    7: { before: ["нужен MDaemon Standard"], next: "оплатили счёт вчера, когда придёт ключ?" },
+    8: { before: ["не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников", "Exchange",
+                  "рабочие места Windows, бюджет средний"], next: "дадите скидку 15 %?" }
+  };
+  function playScene(n) {
+    if (n === 9) { location.href = "manager.html?mock=1&open=7f3a21c90b44" + (VER ? "&v=" + VER : ""); return; }
+    var sc = SCENES[n];
+    if (!sc) return;
+    store("del", KEY);
+    dialogId = null;
+    restored = false;
+    loadMock().then(function () {
+      window.PodborMock.reset();
+      window.PodborMock.speed = 0;
+      return open();
+    }).then(function () {
+      reset();
+      var chain = Promise.resolve();
+      sc.before.forEach(function (t) { chain = chain.then(function () { return send(t); }); });
+      return chain;
+    }).then(function () {
+      window.PodborMock.speed = 1;
+      input.value = sc.next;
+      autosize();
+      input.focus();
+      log.scrollTop = log.scrollHeight;
+    });
+  }
 
   if (document.body) mount();
   else document.addEventListener("DOMContentLoaded", mount);
-  // A dialog in this tab survives a reload: reopen it.
-  if (dialogId) {
+  if (SCENE) {
+    var go = function () { playScene(SCENE); };
+    if (document.body) go(); else document.addEventListener("DOMContentLoaded", go);
+  } else if (dialogId) {
+    // A dialog in this tab survives a reload: reopen it.
     var reopen = function () { open(); };
     if (document.body) reopen(); else document.addEventListener("DOMContentLoaded", reopen);
   }

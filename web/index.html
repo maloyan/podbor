@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>var WEB_VERSION = "w6-20261126b"; /* bump on every change of web/: widget.js, widget.css, mock.js load with ?v= */</script>
 <title>Демо-магазин ПО</title>
 <style>
   :root {
@@ -63,6 +64,11 @@
   footer p { margin: 0 0 6px; }
   footer .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
   footer [hidden] { display: none; }
+  .proof { background: var(--surface); border-bottom: 1px solid var(--border); font-size: 13px; }
+  .proof .wrap { display: flex; flex-wrap: wrap; gap: 2px 18px; padding-top: 7px; padding-bottom: 7px; }
+  .proof span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .proof b { font-weight: 700; }
+  .proof[hidden], .proof span[hidden] { display: none; }
   @media (max-width: 760px) {
     nav.main { display: none; }
     .product { grid-template-columns: 1fr; padding: 16px; gap: 16px; }
@@ -83,6 +89,14 @@
     <a class="top-right" id="mgr-link" href="manager.html">Экран менеджера</a>
   </div>
 </header>
+<!-- three proof numbers, filled at deploy time; an unfilled one stays hidden -->
+<div class="proof" id="proof" aria-label="Измерено на стенде">
+  <div class="wrap">
+    <span id="eval-line">{{EVAL_LINE}}</span>
+    <span id="speed-line">{{SPEED_LINE}}</span>
+    <span id="model-line">{{MODEL_LINE}}</span>
+  </div>
+</div>
 <div class="demo-bar">
   <div class="wrap">
     <span>Демо-стенд хакатона ИИкузница. Каталог: фид Store от 25.11.2026, 136&nbsp;040 позиций</span>
@@ -131,11 +145,20 @@
   </section>
   <footer>
     <p>Страница-макет для показа виджета. Цены и параметры взяты из фида Store. Это не магазин.</p>
-    <p class="links"><a id="repo-link" href="{{REPO_URL}}" target="_blank" rel="noopener noreferrer">Исходный код</a><span id="eval-line">{{EVAL_LINE}}</span></p>
+    <p class="links"><a id="repo-link" href="{{REPO_URL}}" target="_blank" rel="noopener noreferrer">Исходный код</a></p>
   </footer>
 </main>
 
-<script src="widget.js" data-api="" data-title="Помощник по подбору"></script>
+<script>
+  // widget.js loads with ?v=WEB_VERSION; it loads widget.css (and mock.js) with the same version
+  (function () {
+    var s = document.createElement("script");
+    s.src = "widget.js?v=" + WEB_VERSION;
+    s.setAttribute("data-api", "");
+    s.setAttribute("data-title", "Помощник по подбору");
+    document.body.appendChild(s);
+  })();
+</script>
 <script>
   (function () {
     var mock = /[?&]mock=1\b/.test(location.search);
@@ -146,8 +169,12 @@
     // Footer placeholders are filled at deploy time; an unfilled one stays hidden.
     var repo = document.getElementById("repo-link");
     if (/\{\{/.test(repo.getAttribute("href") || "")) repo.hidden = true;
-    var ev = document.getElementById("eval-line");
-    if (/\{\{/.test(ev.textContent) || !ev.textContent.trim()) ev.hidden = true;
+    var shown = 0;
+    ["eval-line", "speed-line", "model-line"].forEach(function (id) {
+      var x = document.getElementById(id);
+      if (/\{\{/.test(x.textContent) || !x.textContent.trim()) x.hidden = true; else shown++;
+    });
+    if (!shown) document.getElementById("proof").hidden = true;
     Array.prototype.forEach.call(document.querySelectorAll(".prompt"), function (b) {
       b.addEventListener("click", function () {
         var w = window.PodborWidget;
