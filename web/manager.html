@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Экран менеджера</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --surface: #ffffff; --surface-2: #f7f8fa; --border: #e1e4e9; --text: #17202b; --muted: #5b6676;
+    --accent: #1f5fbf; --accent-soft: #e8f0fb; --accent-text: #fff; --ok: #1d7a46; --ok-soft: #e4f4ea;
+    --warn: #9a5b00; --warn-soft: #fff4e0; --err: #b42318; --err-soft: #fdecea; --user: #1f5fbf;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1318; --surface: #171c23; --surface-2: #1d242d; --border: #2a333f; --text: #e6ebf1; --muted: #9aa6b5;
+      --accent: #5b9cf5; --accent-soft: #1c2b40; --accent-text: #0b1220; --ok: #5cc98a; --ok-soft: #16301f;
+      --warn: #f0b660; --warn-soft: #332714; --err: #f28b82; --err-soft: #3a1d1b; --user: #2b5ea8;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  a { color: var(--accent); }
+  button, input, textarea { font: inherit; color: inherit; }
+  .btn { border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); border-radius: 8px; padding: 7px 14px; font-weight: 600; cursor: pointer; }
+  .btn.ghost { background: transparent; color: var(--accent); }
+  .btn:disabled { opacity: 0.5; cursor: default; }
+  header.top { background: var(--surface); border-bottom: 1px solid var(--border); }
+  .top-in { display: flex; align-items: center; gap: 16px; padding: 10px 20px; flex-wrap: wrap; }
+  .brand { font-weight: 700; font-size: 16px; }
+  .brand small { font-weight: 500; color: var(--muted); margin-left: 6px; }
+  .tok { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .tok input { width: 200px; max-width: 46vw; border: 1px solid var(--border); background: var(--surface-2); border-radius: 8px; padding: 6px 10px; }
+  .status { font-size: 12px; color: var(--muted); }
+  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--border); border-bottom: 1px solid var(--border); }
+  .stat { background: var(--surface); padding: 10px 20px; min-width: 0; }
+  .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 360px minmax(0, 1fr); height: calc(100vh - 128px); min-height: 480px; }
+  .queue { min-width: 0; border-right: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+  .tabs { display: flex; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .tab { border: 0; background: transparent; padding: 8px 10px; border-bottom: 2px solid transparent; cursor: pointer; color: var(--muted); white-space: nowrap; font-weight: 600; font-size: 13px; }
+  .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .tab .n { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--surface-2); font-size: 11px; text-align: center; }
+  .tab[aria-selected="true"] .n { background: var(--accent-soft); color: var(--accent); }
+  .list { overflow-y: auto; flex: 1; }
+  .item { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: transparent; padding: 12px 14px; cursor: pointer; }
+  .item:hover { background: var(--surface-2); }
+  .item[aria-current="true"] { background: var(--accent-soft); }
+  .item-top { display: flex; gap: 8px; align-items: center; margin-bottom: 3px; }
+  .item-id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); }
+  .item-time { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .item-sum { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .badge { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 9px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+  .badge.handoff { background: var(--warn-soft); color: var(--warn); }
+  .badge.kp { background: var(--accent-soft); color: var(--accent); }
+  .badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .empty { padding: 24px 16px; color: var(--muted); }
+  .detail { overflow-y: auto; min-height: 0; padding: 20px 24px 40px; }
+  .detail h2 { font-size: 18px; margin: 0 0 2px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .meta { color: var(--muted); font-size: 12px; margin-bottom: 14px; overflow-wrap: anywhere; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .box { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+  .box h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 0 0 8px; }
+  .summary { margin: 0; }
+  dl.slots { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 13px; }
+  dl.slots dt { color: var(--muted); }
+  dl.slots dd { margin: 0; overflow-wrap: anywhere; }
+  .offers { display: flex; flex-direction: column; gap: 8px; }
+  .offer { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .offer:last-child { border-bottom: 0; }
+  .offer .nm { font-weight: 600; }
+  .offer .ar { font-size: 12px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .offer .pr { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .offer .pu { text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .kp { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--accent-soft); border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
+  .kp-ico { width: 34px; height: 38px; border-radius: 6px; background: var(--err-soft); color: var(--err); display: grid; place-items: center; font-size: 10px; font-weight: 800; flex: none; }
+  .kp-text { flex: 1; min-width: 160px; }
+  .kp-text b { display: block; }
+  .kp-text span { font-size: 12px; color: var(--muted); }
+  .msgs { display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 82%; }
+  .msg .who { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 2px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .msg .txt { padding: 8px 12px; border-radius: 10px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg.user { align-self: flex-end; }
+  .msg.user .txt { background: var(--user); color: #fff; }
+  .msg.manager .txt { background: var(--ok-soft); }
+  .msg .extra { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  details.steps { margin-top: 4px; font-size: 12px; }
+  details.steps summary { cursor: pointer; color: var(--muted); }
+  details.steps ol { margin: 6px 0 0; padding-left: 18px; }
+  details.steps li { margin: 2px 0; overflow-wrap: anywhere; }
+  details.steps code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
+  .reply { margin-top: 16px; display: flex; gap: 8px; align-items: flex-end; }
+  .reply textarea { flex: 1; min-height: 60px; resize: vertical; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 8px 10px; }
+  .unans { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .unans q { display: block; quotes: none; font-size: 13px; }
+  .alert { margin: 10px 20px 0; padding: 8px 12px; border-radius: 8px; background: var(--err-soft); color: var(--text); font-size: 13px; }
+  .placeholder { color: var(--muted); padding: 40px 0; text-align: center; }
+  .back { display: none; }
+  @media (max-width: 900px) {
+    .stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .stat { grid-column: span 2; }
+    .stat:nth-child(n+4) { grid-column: span 3; }
+    .layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+    .queue { min-width: 0; border-right: 0; }
+    .list { max-height: none; }
+    .layout.has-detail .queue { display: none; }
+    .layout:not(.has-detail) .detail { display: none; }
+    .back { display: inline-block; margin-bottom: 10px; }
+    .grid2 { grid-template-columns: 1fr; }
+    .detail { padding: 16px; }
+    .msg { max-width: 94%; }
+    .stat { padding: 8px 12px; }
+    .stat b { font-size: 17px; }
+    .top-in { padding: 10px 16px; }
+    .tok { margin-left: 0; width: 100%; }
+    .tok input { flex: 1; max-width: none; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="brand">Подбор <small>экран менеджера</small></div>
+    <form class="tok" id="tok-form">
+      <label for="tok" class="status">Токен</label>
+      <input id="tok" type="password" autocomplete="off" placeholder="X-Manager-Token">
+      <button class="btn ghost" type="submit">Войти</button>
+    </form>
+    <span class="status" id="status" aria-live="polite"></span>
+  </div>
+  <div class="stats" id="stats" aria-label="Статистика">
+    <div class="stat"><b id="s-dialogs">-</b><span>диалогов</span></div>
+    <div class="stat"><b id="s-auto">-</b><span>закрыто без менеджера</span></div>
+    <div class="stat"><b id="s-handoff">-</b><span>передано менеджеру</span></div>
+    <div class="stat"><b id="s-time">-</b><span>среднее время ответа</span></div>
+    <div class="stat"><b id="s-cost">-</b><span>стоимость диалога</span></div>
+  </div>
+</header>
+<div id="alert" class="alert" hidden></div>
+<div class="layout" id="layout">
+  <aside class="queue" aria-label="Очередь">
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="queue" aria-selected="true">Ждут менеджера<span class="n" id="n-queue">0</span></button>
+      <button class="tab" role="tab" data-tab="kp" aria-selected="false">Черновики КП<span class="n" id="n-kp">0</span></button>
+      <button class="tab" role="tab" data-tab="all" aria-selected="false">Все диалоги<span class="n" id="n-all">0</span></button>
+      <button class="tab" role="tab" data-tab="unanswered" aria-selected="false">Вопросы без ответа<span class="n" id="n-unanswered">0</span></button>
+    </div>
+    <div class="list" id="list" role="tabpanel"></div>
+  </aside>
+  <main class="detail" id="detail">
+    <div class="placeholder">Выберите диалог слева</div>
+  </main>
+</div>
+<script src="manager.js"></script>
+</body>
+</html>

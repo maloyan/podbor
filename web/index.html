@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Демо-магазин ПО</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --surface: #ffffff; --border: #e1e4e9; --text: #1a2230; --muted: #5d6878;
+    --accent: #1f5fbf; --accent-soft: #e8f0fb; --ok: #1d7a46; --chip: #eef1f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1318; --surface: #171c23; --border: #2a333f; --text: #e6ebf1; --muted: #9aa6b5;
+      --accent: #5b9cf5; --accent-soft: #1c2b40; --ok: #5cc98a; --chip: #212a35;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+  header.top { background: var(--surface); border-bottom: 1px solid var(--border); }
+  header.top .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+  .logo { font-weight: 750; font-size: 17px; letter-spacing: -0.01em; color: var(--text); text-decoration: none; display: flex; align-items: center; gap: 8px; }
+  .logo-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--text); color: var(--surface); display: grid; place-items: center; font-size: 13px; font-weight: 800; }
+  nav.main { display: flex; gap: 18px; font-size: 14px; color: var(--muted); }
+  nav.main span { white-space: nowrap; }
+  .top-right { margin-left: auto; font-size: 14px; }
+  .demo-bar { background: var(--accent-soft); font-size: 13px; color: var(--text); }
+  .demo-bar .wrap { padding-top: 8px; padding-bottom: 8px; display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; }
+  .crumbs { font-size: 13px; color: var(--muted); margin: 18px 0 12px; }
+  .product { display: grid; grid-template-columns: 300px 1fr; gap: 28px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 24px; }
+  .pic { aspect-ratio: 1; border-radius: 12px; background: var(--chip); display: grid; place-items: center; color: var(--muted); }
+  .pic svg { width: 46%; height: 46%; }
+  h1 { font-size: 22px; line-height: 1.3; margin: 0 0 6px; }
+  .vendor { color: var(--muted); font-size: 14px; }
+  .art { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; color: var(--muted); }
+  .buy { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin: 18px 0; padding: 16px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .price { font-size: 26px; font-weight: 750; font-variant-numeric: tabular-nums; }
+  .price small { font-size: 14px; font-weight: 500; color: var(--muted); }
+  .stock { color: var(--ok); font-size: 14px; display: flex; align-items: center; gap: 6px; }
+  .stock::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 10px; padding: 10px 18px; font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.ghost { background: transparent; color: var(--accent); }
+  @media (prefers-color-scheme: dark) { .btn { color: #0b1220; } .btn.ghost { color: var(--accent); } }
+  .params { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; font-size: 14px; }
+  .params dt { color: var(--muted); }
+  .params dd { margin: 0; }
+  .ask { margin: 22px 0 40px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; }
+  .ask h2 { font-size: 17px; margin: 0 0 4px; }
+  .ask p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  .prompts { display: flex; flex-direction: column; gap: 8px; }
+  .prompt { text-align: left; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 10px; padding: 10px 14px; font: inherit; font-size: 14px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+  .prompt:hover { border-color: var(--accent); }
+  .prompt span:last-child { color: var(--accent); flex: none; font-weight: 600; }
+  footer { color: var(--muted); font-size: 13px; padding: 0 0 100px; }
+  @media (max-width: 760px) {
+    nav.main { display: none; }
+    .product { grid-template-columns: 1fr; padding: 16px; gap: 16px; }
+    .pic { aspect-ratio: auto; height: 140px; }
+    .pic svg { width: 72px; height: 72px; }
+    .wrap { padding: 0 16px; }
+    h1 { font-size: 19px; }
+    .ask { padding: 16px; }
+    .prompt span:last-child { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="./"><span class="logo-mark" aria-hidden="true">ПО</span>Демо-магазин ПО</a>
+    <nav class="main" aria-label="Разделы"><span>Каталог</span><span>Антивирусы</span><span>Офис</span><span>Оплата и доставка</span></nav>
+    <a class="top-right" id="mgr-link" href="manager.html">Экран менеджера</a>
+  </div>
+</header>
+<div class="demo-bar">
+  <div class="wrap">
+    <span>Демо-стенд хакатона ИИкузница. Каталог: фид Store от 25.11.2026, 136&nbsp;040 позиций</span>
+    <span id="mode-note"></span>
+  </div>
+</div>
+
+<main class="wrap">
+  <div class="crumbs">Каталог / Антивирусы для бизнеса / Kaspersky Endpoint Security для бизнеса</div>
+
+  <section class="product" aria-labelledby="p-name">
+    <div class="pic" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M8.5 12l2.5 2.5 4.5-5" stroke-linecap="round"/></svg>
+    </div>
+    <div>
+      <h1 id="p-name">Kaspersky Endpoint Security для бизнеса Расширенный, лицензия Base на 1 год, по количеству узлов</h1>
+      <div class="vendor">«Лаборатория Касперского»</div>
+      <div class="art">Артикул KL4867RAQFS · ID Store 4857</div>
+      <div class="buy">
+        <div class="price">3&nbsp;940,20&nbsp;₽ <small>за узел, от 50 до 99 узлов</small></div>
+        <div class="stock">Доступно к заказу</div>
+        <button class="btn" type="button" id="ask-btn">Подобрать с помощником</button>
+        <a class="btn ghost" href="https://store.softline.ru/kaspersky/kl4867laqfs-4857/" target="_blank" rel="noopener noreferrer">Карточка на Store</a>
+      </div>
+      <dl class="params">
+        <dt>Срок действия</dt><dd>12 мес.</dd>
+        <dt>Тип лицензии</dt><dd>Полная версия</dd>
+        <dt>Платформа</dt><dd>Windows</dd>
+        <dt>Тип клиента</dt><dd>Юрлицо, коммерческая организация</dd>
+        <dt>Количество узлов</dt><dd>от 50 до 99</dd>
+        <dt>Поставка</dt><dd>Электронная</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="ask" aria-labelledby="ask-h">
+    <h2 id="ask-h">Спросите помощника</h2>
+    <p>Агент уточнит задачу, сверит редакции с каталогом и посчитает сумму. Нажмите пример:</p>
+    <div class="prompts">
+      <button class="prompt" type="button"><span>не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников</span><span>Спросить</span></button>
+      <button class="prompt" type="button"><span>нужен MDaemon на 25 пользователей</span><span>Спросить</span></button>
+      <button class="prompt" type="button"><span>есть ли российский аналог Microsoft Office?</span><span>Спросить</span></button>
+    </div>
+  </section>
+  <footer>Страница-макет для показа виджета. Цены и параметры взяты из фида Store. Это не магазин.</footer>
+</main>
+
+<script src="widget.js" data-api="" data-title="Помощник по подбору"></script>
+<script>
+  (function () {
+    var mock = /[?&]mock=1\b/.test(location.search);
+    if (mock) {
+      document.getElementById("mgr-link").href = "manager.html?mock=1";
+      document.getElementById("mode-note").textContent = "Мок-режим: ответы записаны заранее";
+    }
+    Array.prototype.forEach.call(document.querySelectorAll(".prompt"), function (b) {
+      b.addEventListener("click", function () {
+        var w = window.PodborWidget;
+        if (!w) return;
+        w.reset();
+        w.send(b.firstElementChild.textContent);
+      });
+    });
+    document.getElementById("ask-btn").addEventListener("click", function () {
+      if (window.PodborWidget) window.PodborWidget.open();
+    });
+  })();
+</script>
+</body>
+</html>

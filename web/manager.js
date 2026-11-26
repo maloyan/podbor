@@ -1,0 +1,493 @@
+/*
+ * Manager screen. Token in sessionStorage, sent as X-Manager-Token. Polls every 5 s.
+ * ?mock=1 uses canned data from mock.js (no server).
+ */
+(function () {
+  "use strict";
+  var MOCK = /[?&]mock=1\b/.test(location.search);
+  var API = "";
+  var TOKEN_KEY = "podbor.manager_token";
+  var POLL_MS = 5000;
+
+  var state = { tab: "queue", queue: [], dialogs: [], unanswered: [], current: null, currentJson: "", kpFor: {} };
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function store(op, k, v) {
+    try {
+      if (op === "get") return window.sessionStorage.getItem(k);
+      if (op === "set") window.sessionStorage.setItem(k, v);
+    } catch (e) { /* storage blocked */ }
+    return null;
+  }
+  function items(x) { return Array.isArray(x) ? x : (x && (x.items || x.dialogs || x.questions)) || []; }
+  var nf2;
+  try { nf2 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); } catch (e) { nf2 = null; }
+  function money(v) {
+    var n = parseFloat(v);
+    if (!isFinite(n)) return String(v);
+    return (nf2 ? nf2.format(n) : n.toFixed(2)) + " ₽";
+  }
+  function when(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d)) return "";
+    var min = Math.round((Date.now() - d.getTime()) / 60000);
+    if (min < 1) return "сейчас";
+    if (min < 60) return min + " мин назад";
+    if (min < 1440) return Math.round(min / 60) + " ч назад";
+    return d.toLocaleDateString("ru-RU");
+  }
+  function pct(v) {
+    if (v == null) return "-";
+    var n = +v;
+    if (n > 0 && n < 1) n = n * 100; // the API may send a share (0..1) or a percent
+    return n.toFixed(0) + " %";
+  }
+
+  // ---------- transport ----------
+  var mockReady = null;
+  function loadMock() {
+    if (window.PodborMock) return Promise.resolve();
+    if (!mockReady) mockReady = new Promise(function (res, rej) {
+      var s = document.createElement("script");
+      s.src = "mock.js"; s.onload = res; s.onerror = function () { rej(new Error("mock.js")); };
+      document.head.appendChild(s);
+    });
+    return mockReady;
+  }
+  function api(method, path, body) {
+    if (MOCK) return loadMock().then(function () { return window.PodborMock.manager(method, path, body); });
+    var h = { "X-Manager-Token": store("get", TOKEN_KEY) || "" };
+    if (body) h["Content-Type"] = "application/json";
+    return fetch(API + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+      if (r.status === 401 || r.status === 403) { var e = new Error("auth"); e.auth = true; throw e; }
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.status === 204 ? null : r.json();
+    });
+  }
+
+  function alertMsg(t) {
+    var a = $("alert");
+    a.hidden = !t;
+    a.textContent = t || "";
+  }
+
+  // ---------- normalise the API shapes (app/api/manager.py) to one view model ----------
+  function iso(t) {
+    if (t == null || t === "") return null;
+    if (typeof t === "number") return new Date(t < 1e12 ? t * 1000 : t).toISOString();
+    return t;
+  }
+  function kpUrl(id) { return API + "/kp/" + encodeURIComponent(id) + ".pdf"; }
+  function normRow(r) {
+    if (!r) return r;
+    return Object.assign({}, r, {
+      dialog_id: r.dialog_id || r.id,
+      created_at: iso(r.created_at || r.created),
+      updated_at: iso(r.updated_at || r.updated),
+      reason: r.reason || r.handoff_reason,
+      summary: r.summary || r.handoff_summary || r.last_message || (r.page_url ? "Страница: " + r.page_url : ""),
+      kind: r.kind || (r.has_draft ? "draft" : r.status === "handoff" ? "handoff" : null)
+    });
+  }
+  function normKp(k) {
+    return { dialog_id: k.dialog_id, kp_id: k.id, kp_url: kpUrl(k.id), kind: "kp", status: "kp_draft",
+             created_at: iso(k.ts), updated_at: iso(k.ts), summary: "Черновик КП " + k.id + " ждёт проверки" };
+  }
+  function kpIdFromUrl(u) { var m = /\/kp\/([^/?#]+?)(?:\.pdf)?(?:[?#].*)?$/.exec(u || ""); return m ? m[1] : null; }
+
+  // ---------- stats ----------
+  function renderStats(s) {
+    if (!s) return;
+    var n = s.dialogs != null ? s.dialogs : s.n_dialogs;
+    $("s-dialogs").textContent = n != null ? n : "-";
+    var auto = s.closed_no_manager_pct != null ? s.closed_no_manager_pct
+      : s.closed_without_manager != null && n ? (100 * s.closed_without_manager / n) : null;
+    $("s-auto").textContent = auto == null ? "-" : (+auto).toFixed(0) + " %";
+    $("s-handoff").textContent = (s.handoff_pct != null ? (+s.handoff_pct).toFixed(0) + " %" : s.handoff_share != null ? (100 * s.handoff_share).toFixed(0) + " %" : "-");
+    var ms = s.avg_answer_ms != null ? s.avg_answer_ms : s.avg_turn_ms;
+    $("s-time").textContent = ms == null || !n ? "-" : (ms / 1000).toFixed(1).replace(".", ",") + " с";
+    var c = s.cost_per_dialog_rub != null ? s.cost_per_dialog_rub : s.avg_cost_rub_per_dialog;
+    $("s-cost").textContent = c == null || !n ? "-" : money(c);
+  }
+
+  // ---------- list ----------
+  function isKp(it) { return it.kind === "kp" || it.status === "kp_draft" || (!!it.kp_url && it.status !== "kp_approved"); }
+  function isHandoff(it) { return it.kind === "handoff" || it.status === "handoff" || it.handoff === true; }
+  function badgeFor(it) {
+    if (isKp(it)) return el("span", "badge kp", "Черновик КП");
+    if (it.kind === "draft" || it.has_draft) return el("span", "badge kp", "Черновик ответа");
+    if (isHandoff(it)) return el("span", "badge handoff", reasonText(it.reason || it.handoff_reason) || "Ждёт менеджера");
+    if (it.status === "kp_approved") return el("span", "badge ok", "КП утверждено");
+    if (it.status === "manager") return el("span", "badge ok", "Ответил менеджер");
+    return el("span", "badge", "Закрыт агентом");
+  }
+  function reasonText(r) {
+    return ({ no_price: "Нет цены", special_terms: "Особые условия", no_match: "Нет в каталоге", client_asked: "Просит менеджера", checker_failed: "Проверка ответа" })[r] || "";
+  }
+
+  function tabItems() {
+    if (state.tab === "queue") return state.queue.filter(function (x) { return !isKp(x); });
+    if (state.tab === "kp") {
+      var seen = {};
+      return (state.kps || []).concat(state.queue, state.dialogs).filter(function (x) {
+        if (!isKp(x) || seen[x.dialog_id]) return false;
+        seen[x.dialog_id] = true; return true;
+      });
+    }
+    if (state.tab === "all") return state.dialogs;
+    return state.unanswered;
+  }
+
+  function renderCounts() {
+    var save = state.tab;
+    ["queue", "kp", "all", "unanswered"].forEach(function (t) { state.tab = t; $("n-" + t).textContent = tabItems().length; });
+    state.tab = save;
+  }
+
+  function renderList() {
+    renderCounts();
+    var list = $("list");
+    list.textContent = "";
+    var arr = tabItems();
+    if (!arr.length) {
+      list.appendChild(el("div", "empty", state.tab === "unanswered" ? "Вопросов без ответа нет" : "Пусто"));
+      return;
+    }
+    arr.forEach(function (it) {
+      if (state.tab === "unanswered") {
+        var u = el("div", "unans");
+        var top = el("div", "item-top");
+        top.appendChild(el("span", "item-id", it.dialog_id || ""));
+        top.appendChild(el("span", "item-time", when(it.created_at)));
+        u.appendChild(top);
+        u.appendChild(el("q", null, it.question || it.text || ""));
+        if (it.dialog_id) {
+          var open = el("button", "btn ghost", "Открыть диалог");
+          open.type = "button"; open.style.marginTop = "6px"; open.style.padding = "3px 10px"; open.style.fontSize = "12px";
+          open.addEventListener("click", function () { select(it.dialog_id); });
+          u.appendChild(open);
+        }
+        list.appendChild(u);
+        return;
+      }
+      var b = el("button", "item");
+      b.type = "button";
+      if (state.current && state.current.dialog_id === it.dialog_id) b.setAttribute("aria-current", "true");
+      var top2 = el("div", "item-top");
+      top2.appendChild(badgeFor(it));
+      top2.appendChild(el("span", "item-id", it.dialog_id));
+      top2.appendChild(el("span", "item-time", when(it.updated_at || it.created_at)));
+      b.appendChild(top2);
+      b.appendChild(el("div", "item-sum", it.summary || it.last_message || ""));
+      if (it.kp_id || it.kp_url) state.kpFor[it.dialog_id] = { id: it.kp_id, url: it.kp_url };
+      b.addEventListener("click", function () { select(it.dialog_id); });
+      list.appendChild(b);
+    });
+  }
+
+  // ---------- detail ----------
+  var STEP_RU = {
+    catalog_search: "поиск в каталоге", lookup_list: "проверка позиций", line_variants: "варианты линейки",
+    pick_offer: "выбор позиции и сумма", find_analogs: "аналоги", kb_search: "база знаний", kp_draft: "черновик КП", handoff: "передача менеджеру"
+  };
+  var SLOT_RU = {
+    need: "Задача", product: "Продукт", quantity: "Количество", term: "Срок", term_months: "Срок, мес.", license_kind: "Тип лицензии",
+    org_type: "Тип организации", platform: "Платформа", budget: "Бюджет", legal_form: "Форма", mail: "Почта", russian_only: "Только российское",
+    chosen_offers: "Выбрано", page_url: "Страница"
+  };
+
+  function renderDetail(d) {
+    var box = $("detail");
+    box.textContent = "";
+    $("layout").classList.add("has-detail");
+    var back = el("button", "btn ghost back", "К списку");
+    back.type = "button";
+    back.addEventListener("click", function () { state.current = null; state.currentJson = ""; $("layout").classList.remove("has-detail"); renderList(); });
+    box.appendChild(back);
+
+    var h = el("h2");
+    h.appendChild(document.createTextNode("Диалог " + d.dialog_id));
+    h.appendChild(badgeFor(d));
+    box.appendChild(h);
+    box.appendChild(el("div", "meta", [when(d.created_at), d.page_url ? "страница: " + d.page_url : ""].filter(Boolean).join(" · ")));
+
+    var kp = d.kp || (d.kp_url ? { url: d.kp_url } : null) || state.kpFor[d.dialog_id];
+    if (kp && kp.url) {
+      var k = el("div", "kp");
+      k.appendChild(el("div", "kp-ico", "PDF"));
+      var kt = el("div", "kp-text");
+      kt.appendChild(el("b", null, "Черновик КП" + (kp.total ? ": " + money(kp.total) : "")));
+      kt.appendChild(el("span", null, kp.status === "approved" ? "Утверждено менеджером" : "Проверьте позиции и суммы, затем утвердите"));
+      k.appendChild(kt);
+      var a = el("a", "btn ghost", "Открыть PDF");
+      a.href = kp.url; a.target = "_blank"; a.rel = "noopener";
+      k.appendChild(a);
+      var ap = el("button", "btn", kp.status === "approved" ? "Утверждено" : "Утвердить");
+      ap.type = "button";
+      ap.disabled = kp.status === "approved";
+      ap.addEventListener("click", function () {
+        ap.disabled = true;
+        api("POST", "/api/manager/kp/" + encodeURIComponent(kp.id || d.dialog_id) + "/approve").then(function () {
+          ap.textContent = "Утверждено";
+          refresh();
+        }, function (e) { ap.disabled = false; alertMsg("Не удалось утвердить КП: " + e.message); });
+      });
+      k.appendChild(ap);
+      box.appendChild(k);
+    }
+
+    if (d.draft && d.draft.text) {
+      // AGENT_MODE=assist: the agent answer waits here; the manager sends it.
+      var dr = el("div", "kp");
+      var dt = el("div", "kp-text");
+      dt.appendChild(el("b", null, "Черновик ответа агента"));
+      dt.appendChild(richText(d.draft.text));
+      dr.appendChild(dt);
+      var sd = el("button", "btn", "Отправить клиенту");
+      sd.type = "button";
+      sd.addEventListener("click", function () {
+        sd.disabled = true;
+        api("POST", "/api/manager/dialogs/" + encodeURIComponent(d.dialog_id) + "/reply", { send_draft: true }).then(function () {
+          state.currentJson = ""; refresh();
+        }, function (e) { sd.disabled = false; alertMsg("Черновик не отправлен: " + e.message); });
+      });
+      dr.appendChild(sd);
+      box.appendChild(dr);
+    }
+
+    var g = el("div", "grid2");
+    var sb = el("div", "box");
+    sb.appendChild(el("h3", null, "Сводка агента"));
+    sb.appendChild(el("p", "summary", d.summary || "Сводки пока нет"));
+    var slots = d.slots || {};
+    var keys = Object.keys(slots).filter(function (k2) { var v = slots[k2]; return v != null && v !== "" && !(Array.isArray(v) && !v.length); });
+    if (keys.length) {
+      var dl = el("dl", "slots");
+      dl.style.marginTop = "10px";
+      keys.forEach(function (k2) {
+        var v = slots[k2];
+        dl.appendChild(el("dt", null, SLOT_RU[k2] || k2));
+        dl.appendChild(el("dd", null, Array.isArray(v) ? v.join(", ") : (typeof v === "object" ? JSON.stringify(v) : String(v))));
+      });
+      sb.appendChild(dl);
+    }
+    g.appendChild(sb);
+
+    var ob = el("div", "box");
+    ob.appendChild(el("h3", null, "Предложенные позиции"));
+    var offers = d.offers || d.chosen_offers || collectCards(d.messages || []);
+    if (!offers.length) ob.appendChild(el("div", "status", "Позиций нет"));
+    var ol = el("div", "offers");
+    offers.forEach(function (o) {
+      var r = el("div", "offer");
+      r.appendChild(el("div", "nm", o.name || o.display_name || o.offer_id));
+      var price = o.total != null ? o.total : (o.unit_price != null ? o.unit_price : o.price);
+      r.appendChild(el("div", "pr", price == null || +price === 0 ? "цена по запросу" : money(price)));
+      r.appendChild(el("div", "ar", (o.article || ("ID Store " + o.offer_id)) + (o.available === false ? " · под заказ" : "")));
+      r.appendChild(el("div", "pu", o.quantity && o.unit_price != null ? money(o.unit_price) + " × " + o.quantity : ""));
+      ol.appendChild(r);
+    });
+    ob.appendChild(ol);
+    g.appendChild(ob);
+    box.appendChild(g);
+
+    var mb = el("div", "box");
+    mb.appendChild(el("h3", null, "Переписка"));
+    var msgs = el("div", "msgs");
+    var groups = [], byTurn = {};
+    (d.steps || []).forEach(function (s) {
+      if (s.tool === "start") return;
+      var t = s.turn != null ? s.turn : 0;
+      if (!byTurn[t]) { byTurn[t] = []; groups.push(t); }
+      byTurn[t].push(s);
+    });
+    groups.sort(function (a, b) { return a - b; });
+    var turn = 0;
+    (d.messages || []).forEach(function (m) {
+      var role = m.role === "client" ? "user" : m.role;
+      var w = el("div", "msg " + (role === "user" ? "user" : role === "manager" ? "manager" : "agent"));
+      w.appendChild(el("div", "who", role === "user" ? "Клиент" : role === "manager" ? "Менеджер" : "Агент"));
+      w.appendChild(richText(m.text || m.content || ""));
+      if (role !== "user" && role !== "manager") {
+        var extra = [];
+        if (m.cards && m.cards.length) extra.push("карточек: " + m.cards.length);
+        if (m.sources && m.sources.length) extra.push("источник: " + m.sources.map(function (s) { return s.title || s; }).join(", "));
+        if (m.kp_url) extra.push("приложен черновик КП");
+        if (m.handoff) extra.push("передан менеджеру");
+        if (extra.length) w.appendChild(el("div", "extra", extra.join(" · ")));
+        var st = m.steps || byTurn[groups[turn]] || [];
+        turn++;
+        if (st.length) {
+          var det = el("details", "steps");
+          var total = st.reduce(function (a2, s) { return a2 + (+s.ms || 0); }, 0);
+          det.appendChild(el("summary", null, "Шаги агента (" + st.length + ")" + (total ? ", " + (total / 1000).toFixed(1).replace(".", ",") + " с" : "")));
+          var o2 = el("ol");
+          st.forEach(function (s) {
+            var li = el("li");
+            li.appendChild(el("b", null, (STEP_RU[s.tool] || s.tool) + " "));
+            var args;
+            try { args = typeof s.args === "string" ? s.args : JSON.stringify(s.args || {}); } catch (e) { args = ""; }
+            li.appendChild(el("code", null, s.tool + " " + (args.length > 140 ? args.slice(0, 139) + "…" : args)));
+            if (s.result_summary) li.appendChild(document.createTextNode(" → " + s.result_summary));
+            if (s.ms != null) li.appendChild(el("span", "status", " (" + s.ms + " мс)"));
+            o2.appendChild(li);
+          });
+          det.appendChild(o2);
+          w.appendChild(det);
+        }
+      }
+      msgs.appendChild(w);
+    });
+    mb.appendChild(msgs);
+
+    var form = el("form", "reply");
+    var ta = el("textarea");
+    ta.placeholder = "Ответ клиенту от менеджера";
+    ta.setAttribute("aria-label", "Ответ клиенту");
+    ta.value = state.draft && state.draft.id === d.dialog_id ? state.draft.text : "";
+    ta.addEventListener("input", function () { state.draft = { id: d.dialog_id, text: ta.value }; });
+    var send = el("button", "btn", "Отправить");
+    send.type = "submit";
+    form.appendChild(ta); form.appendChild(send);
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var t = ta.value.trim();
+      if (!t) return;
+      send.disabled = true;
+      api("POST", "/api/manager/dialogs/" + encodeURIComponent(d.dialog_id) + "/reply", { text: t }).then(function () {
+        state.draft = null;
+        state.currentJson = "";
+        return loadDialog(d.dialog_id);
+      }).then(function () { refresh(); }, function (er) {
+        send.disabled = false;
+        alertMsg("Ответ не отправлен: " + er.message);
+      });
+    });
+    mb.appendChild(form);
+    box.appendChild(mb);
+  }
+
+  // **bold** only, built from text nodes (no HTML parsing of model text).
+  function richText(t) {
+    var d = el("div", "txt");
+    String(t).split(/(\*\*[^*]+\*\*)/g).forEach(function (p) {
+      if (!p) return;
+      if (/^\*\*[^*]+\*\*$/.test(p)) d.appendChild(el("strong", null, p.slice(2, -2)));
+      else d.appendChild(document.createTextNode(p));
+    });
+    return d;
+  }
+
+  function collectCards(msgs) {
+    var out = [], seen = {};
+    msgs.forEach(function (m) {
+      (m.cards || []).forEach(function (c) {
+        if (c && typeof c === "object" && !seen[c.offer_id]) { seen[c.offer_id] = 1; out.push(c); }
+      });
+    });
+    return out;
+  }
+
+  function loadDialog(id) {
+    return api("GET", "/api/manager/dialogs/" + encodeURIComponent(id)).then(function (raw) {
+      if (!raw) { alertMsg("Диалог " + id + " не найден"); return; }
+      var d = raw;
+      if (raw.dialog) {
+        // Real API: {dialog, messages[{ts, role, content, meta{rendered,...}}], steps}
+        d = normRow(raw.dialog);
+        d.slots = raw.dialog.slots || {};
+        d.draft = raw.dialog.draft || null;
+        d.steps = raw.steps || [];
+        d.messages = (raw.messages || []).map(function (m) {
+          var meta = m.meta || {};
+          var rd = meta.rendered || {};
+          return Object.assign({}, rd, { role: m.role, text: m.content, created_at: iso(m.ts),
+            kp_url: rd.kp_url || meta.kp_url, handoff: rd.handoff != null ? rd.handoff : meta.handoff,
+            approved_by_manager: meta.approved_by_manager });
+        });
+        var kpMsg = d.messages.filter(function (m) { return m.kp_url; }).pop();
+        if (kpMsg) {
+          var kid = kpIdFromUrl(kpMsg.kp_url);
+          var pending = (state.kps || []).some(function (k) { return k.kp_id === kid; });
+          d.kp = { id: kid, url: /^https?:/.test(kpMsg.kp_url) ? kpMsg.kp_url : API + kpMsg.kp_url, status: pending ? "draft" : "approved" };
+        }
+      }
+      if (!d.dialog_id) d.dialog_id = id;
+      var listed = state.dialogs.concat(state.queue).filter(function (x) { return x.dialog_id === id; })[0] || {};
+      ["status", "summary", "kind", "reason", "handoff_reason", "created_at", "updated_at", "kp_id", "kp_url"].forEach(function (k) {
+        if (d[k] == null && listed[k] != null) d[k] = listed[k];
+      });
+      if (!d.kp && listed.kp_url) d.kp = { id: listed.kp_id, url: listed.kp_url, status: listed.status === "kp_approved" ? "approved" : "draft" };
+      var j = JSON.stringify(d);
+      if (j === state.currentJson) return;
+      var scroll = $("detail").scrollTop;
+      var sameDialog = state.current && state.current.dialog_id === d.dialog_id;
+      state.current = d;
+      state.currentJson = j;
+      renderDetail(d);
+      if (sameDialog) $("detail").scrollTop = scroll;
+    });
+  }
+
+  function select(id) {
+    state.currentJson = "";
+    state.current = { dialog_id: id };
+    renderList();
+    loadDialog(id).then(function () { $("detail").scrollTop = 0; }, function (e) { alertMsg("Диалог не загружен: " + e.message); });
+  }
+
+  // ---------- poll ----------
+  var pollTimer = null;
+  function refresh() {
+    return Promise.all([
+      api("GET", "/api/manager/stats"),
+      api("GET", "/api/manager/queue"),
+      api("GET", "/api/manager/dialogs"),
+      api("GET", "/api/manager/unanswered")
+    ]).then(function (r) {
+      alertMsg("");
+      renderStats(r[0]);
+      var q = r[1] || {};
+      state.kps = (q.kps || []).map(normKp);
+      state.queue = items(q).map(normRow);
+      state.dialogs = items(r[2]).map(normRow);
+      state.unanswered = items(r[3]).map(function (u) { return Object.assign({}, u, { created_at: iso(u.created_at || u.ts) }); });
+      renderList();
+      $("status").textContent = (MOCK ? "мок-режим · " : "") + "обновлено " + new Date().toLocaleTimeString("ru-RU");
+      if (state.current && state.current.dialog_id) return loadDialog(state.current.dialog_id);
+    }).catch(function (e) {
+      if (e.auth) alertMsg("Неверный токен. Введите X-Manager-Token и нажмите «Войти».");
+      else alertMsg("Сервер не отвечает (" + e.message + "). Повтор через 5 с.");
+    });
+  }
+  function startPoll() {
+    clearInterval(pollTimer);
+    refresh();
+    pollTimer = setInterval(function () { if (!document.hidden) refresh(); }, POLL_MS);
+  }
+
+  // ---------- wire ----------
+  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) {
+    t.addEventListener("click", function () {
+      state.tab = t.getAttribute("data-tab");
+      Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (x) { x.setAttribute("aria-selected", x === t ? "true" : "false"); });
+      renderList();
+    });
+  });
+  $("tok").value = store("get", TOKEN_KEY) || "";
+  $("tok-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    store("set", TOKEN_KEY, $("tok").value.trim());
+    startPoll();
+  });
+  if (MOCK) { $("tok").value = "demo"; $("tok").disabled = true; }
+  if (MOCK || store("get", TOKEN_KEY)) startPoll();
+  else alertMsg("Введите токен менеджера, чтобы открыть очередь.");
+})();
