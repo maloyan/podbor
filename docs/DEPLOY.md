@@ -60,7 +60,7 @@ The container user has UID 1000. If the owner of `var/` on the host has another 
 
 ## 2. Daily feed refresh
 
-The live feed is `https://store.softline.ru/feeds/Softline.yml.gz`. It is the full catalog. The shop updates it several times a day. One refresh a day is enough.
+The live feed is `https://store.softline.ru/feeds/Mindbox.yml.gz` (the organizer named this URL in the task chat on 2026-11-26; it is the default of `app/catalog/refresh.py`). The older `https://store.softline.ru/feeds/Softline.yml.gz` also answers; pass it with `--url` if the default fails. The feed is the full catalog. The shop updates it several times a day. One refresh a day is enough.
 
 The command does these steps:
 

@@ -114,3 +114,9 @@ def test_reloading_catalog_reopens_after_swap(server, tmp_path):
     assert R.refresh(f"{server}/real.yml.gz", out, **LOW)["ok"]
     assert cat.n > 0 and cat.reloads == 1 and len(opened) == 2
     assert cat.needs() == "x"
+
+
+def test_default_feed_url_is_the_one_the_organizer_named():
+    # Task chat, 2026-11-26: the organizer named Mindbox.yml.gz; Softline.yml.gz also answers.
+    assert R.DEFAULT_URL == "https://store.softline.ru/feeds/Mindbox.yml.gz"
+    assert R.ALT_URL.endswith("/Softline.yml.gz")

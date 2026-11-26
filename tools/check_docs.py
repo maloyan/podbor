@@ -5,16 +5,25 @@ USAGE
     uv run python tools/check_docs.py --markers    # also list the <!-- CHECK --> markers that are still open
 
 No eval run is needed: the rules are fixed strings and patterns, plus app/agent/models.yaml for the rule
-«не тестировалось next to a model that models.yaml marks tested». Also run as a test: tools/test_check_docs.py.
+«не тестировалось next to a model that models.yaml marks tested». Also run as a test: tools/test_docs_sync.py.
+
+The run summaries in eval/summaries/ (the source of the model rows) are checked too: no string looks like chat text,
+and when the run JSONL is on this machine (eval/runs/, not in git) the summary still matches it. On a fresh clone
+there is no JSONL, so only the text check runs. `make check-docs` also runs `tools/update_readme.py --check`: a number
+in a generated block that differs from the summaries fails it.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import summarize_run as sr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ("README.md", "docs/FORM.md", "docs/ECONOMICS.md", "docs/PILOT.md", "docs/MODEL_CHOICE.md",
@@ -110,6 +119,27 @@ def open_markers(rel: str, text: str) -> list[str]:
             for m in re.finditer(r"<!-- CHECK:.*?-->", line)]
 
 
+def summary_problems(root: Path = ROOT) -> list[str]:
+    """eval/summaries/*.json: no chat-like text; equal to a fresh summary of its JSONL when that JSONL is here."""
+    out = []
+    for p in sorted((root / "eval" / "summaries").glob("*.json")):
+        rel = p.relative_to(root)
+        s = json.loads(p.read_text())
+        out += [f"{rel}: {x}" for x in sr.leaks(s)]
+        j = root / "eval" / "runs" / str(s.get("source_jsonl") or "")
+        if not s.get("source_jsonl") or not j.is_file():
+            continue
+        fresh = sr.summarize(sr.runs.load_cases(j), run_id=s["id"], provider=s.get("provider"), model=s.get("model"),
+                             date=s.get("date"), commit=s.get("commit"),
+                             eval_usd_rub=(s.get("cost_per_dialog") or {}).get("usd_rub"), source=s["source_jsonl"],
+                             split=s.get("step_split"))
+        if json.loads(json.dumps(fresh)) != s:
+            diff = sorted(k for k in set(fresh) | set(s) if json.loads(json.dumps(fresh.get(k))) != s.get(k))
+            out.append(f"{rel}: differs from {j.relative_to(root)} in {', '.join(diff)}; rebuild it with "
+                       f"tools/summarize_run.py")
+    return out
+
+
 def scan(root: Path = ROOT, docs=DOCS) -> tuple[list[str], list[str]]:
     tested = tested_names(root / "app" / "agent" / "models.yaml")
     on_eval = eval_names(root)
@@ -121,6 +151,7 @@ def scan(root: Path = ROOT, docs=DOCS) -> tuple[list[str], list[str]]:
         t = p.read_text()
         hits += scan_text(rel, t, tested, on_eval)
         markers += open_markers(rel, t)
+    hits += summary_problems(root)
     return hits, markers
 
 

@@ -28,7 +28,9 @@ import httpx
 
 from .ingest import FTS, SCHEMA, ingest
 
-DEFAULT_URL = "https://store.softline.ru/feeds/Softline.yml.gz"
+# Feed named by the organizer in the task chat on 2026-11-26. The older Softline.yml.gz also answers 200.
+DEFAULT_URL = "https://store.softline.ru/feeds/Mindbox.yml.gz"
+ALT_URL = "https://store.softline.ru/feeds/Softline.yml.gz"
 USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/131.0 Safari/537.36")
 MAX_BYTES = 3 * 1024**3      # hard cap on the download and on the unpacked XML

@@ -7,7 +7,9 @@ USAGE
     make docs                                                             # xlsx + this + tools/check_docs.py
 
 The run: eval/last_run.json by default (a run with fewer than 60 dialogs is refused unless --allow-small).
-The other model contours: eval/report_gigachat.md, eval/report_selfhosted.md and their JSONL (tools/cost_sheet.py).
+Details of the run (real-request outcomes, КП share, eval USD rate) and the other model contours come from the run
+summaries in eval/summaries/ (in git, made by tools/summarize_run.py), so a fresh clone with no eval/runs/ gives the
+same blocks (tools/cost_sheet.py).
 
 Blocks (the text between the markers is replaced, the markers stay):
     README.md            EVAL_TABLE, MODEL_TABLE, LOAD_TABLE

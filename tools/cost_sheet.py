@@ -17,12 +17,16 @@ Guard: a run with fewer than 60 dialogs is a partial rerun. The tool stops with 
 Sources (nothing is hard-coded except the assumptions below, each with a flag):
 - the run summary (default eval/last_run.json): dialogs, totals of calls, tokens and cost (provider `usage.cost`,
   so cache discounts are inside), commit, date, model.
-- the run JSONL named in the summary (`jsonl`): per-turn usage per dialog, the КП share, and the outcome of each
-  REAL client request (offer, knowledge-base answer, question, hand-off by the owner's rule, other hand-off).
+- eval/summaries/<run id>.json (in git; written by tools/summarize_run.py from the run JSONL): the КП share, the
+  outcome of each REAL client request (offer, knowledge-base answer, question, hand-off by the owner's rule, other
+  hand-off), the eval USD rate, the split of the model calls by step for the sheet rows. The run id is the name of
+  the JSONL that the run summary names (`jsonl`). With no summary file the tool reads the JSONL itself (eval/runs/,
+  not in git) and says so; a fresh clone has only the summaries, so `make docs` gives the same numbers there.
   «Closed with no manager» = offer or knowledge-base answer on real requests only; a question is not closed.
-- var/dialogs.sqlite, table `steps`: the split of the model calls by step for the sheet rows.
 - app/agent/models.yaml: list prices per 1M tokens.
-- eval/report_gigachat.md and eval/report_selfhosted.md (+ their JSONL): the two other measured model contours.
+- eval/summaries/gigachat_2026-11-26_v2.json and eval/summaries/selfhosted_2026-11-26.json: the two other measured
+  model contours (made from their JSONL; the reports eval/report_gigachat.md, eval/report_selfhosted.md hold the
+  same numbers).
 
 The template formula is C*(D*F+E*G)/1e6*rate, with no cache term. The tool writes the EFFECTIVE input price
 (billed cost minus output at list price, divided by input tokens), so the sheet reproduces the measured cost per
@@ -52,14 +56,19 @@ import runs  # noqa: E402
 ROOT = runs.ROOT
 DEFAULT_TEMPLATE = ROOT.parent / "data" / "cost_template" / "ИИкузница — калькулятор экономики решения.xlsx"
 DEFAULT_OUT = ROOT / "docs" / "cost" / "ИИкузница_калькулятор_Подбор.xlsx"
-# Three loads, dialogs per month. Each source gives another number, so the documents show all three.
-#   A: the owner at the kick-off 26.11.2026: ~500 chat requests per half-year (495 records in the given data)
+# Three loads, dialogs per month. A is the PRIMARY case: the base of the headline numbers. B and C are scale cases.
+#   A: «500 обращений за полгода» (organizer, task chat, 2026-11-26, in writing; the owner said the same at the
+#      kick-off; 495 records in the given data) = 500 / 6 months
 #   B: task card: 1000-2000 requests a month in all channels, middle = 1 500
 #   C: task slide: ~500 requests a day × 30 days
 LOAD_A, LOAD_B, LOAD_C = 83, 1500, 15000
 LOADS = (LOAD_A, LOAD_B, LOAD_C)
 LOAD_NAMES = ("A", "B", "C")
-LOAD_SOURCES = ("кик-офф: ~500 в чат за полгода", "карточка: 1000-2000 в месяц", "слайд: ~500 в день")
+LOAD_SOURCES = ("основной: 500 за полгода, организатор 26.11", "масштаб: карточка, 1000-2000 в месяц",
+                "масштаб: слайд, ~500 в день")
+ORG_SRC = "ответ организатора в чате задачи, 26.11"
+# The organizer to a participant (task chat, 2026-11-26): «5-7 тыс на полгода — OK» for the model cost.
+ORG_MODEL_OK_HALF_YEAR = (5000.0, 7000.0)
 DAYS_MONTH = 30.0
 OWNER_REQUESTS, OWNER_MIN = 500, 30.0  # the owner's baseline at the kick-off: «сокращаем 500 умножить на 30»
 TEAM = (6, 8)                          # support team, also serves mail (owner at the kick-off)
@@ -79,10 +88,10 @@ OWN_HW_RUB_MONTH, OWN_IDLE_RUB_MONTH, OWN_RUB_PER_DIALOG = 4200.0, 650.0, 0.03
 
 ALT_RUNS = (
     {"key": "gigachat", "label": "GigaChat-2-Max", "contour": "облако в РФ (Сбер)",
-     "report": "eval/report_gigachat.md", "jsonl": "eval/runs/gigachat_2026-11-26_v2.jsonl",
+     "report": "eval/report_gigachat.md", "summary": "eval/summaries/gigachat_2026-11-26_v2.json",
      "price": "прайс 650 ₽ за 1 млн токенов с НДС, кэш не оплачивается", "cost": "tokens"},
     {"key": "own", "label": "Qwen3.8-27B Q4, 1 × RTX 3090", "contour": "свой контур (llama.cpp)",
-     "report": "eval/report_selfhosted.md", "jsonl": "eval/runs/selfhosted_2026-11-26.jsonl", "commit": "79b612b",
+     "report": "eval/report_selfhosted.md", "summary": "eval/summaries/selfhosted_2026-11-26.json",
      "price": "оборудование и электричество, оценка", "cost": "own"},
 )
 
@@ -115,6 +124,45 @@ def dialog_usage(jsonl: Path) -> tuple[dict[str, dict], float | None]:
             for k in u:
                 u[k] += (d.get("usage") or {}).get(k, 0) or 0
     return per, (kp / len(recs) if recs else None)
+
+
+STEP_NAMES = {"tool": "Выбор инструментов (поиск, варианты, цена, КП, передача)",
+              "final": "Финальный ответ (JSON для проверки кодом)",
+              "check": "Ответ, отклонённый проверкой (повтор)"}
+
+
+def summary_path(run: dict) -> Path | None:
+    """eval/summaries/<stem of the run JSONL>.json for a run summary, or None if the run names no JSONL."""
+    j = run.get("jsonl")
+    return ROOT / "eval" / "summaries" / f"{Path(j).stem}.json" if j else None
+
+
+def load_summary(path: Path) -> dict:
+    s = json.loads(path.read_text())
+    if s.get("schema") != 1:
+        raise SystemExit(f"{path}: unknown summary schema {s.get('schema')!r}")
+    return s
+
+
+def real_from_summary(s: dict) -> dict | None:
+    """The real-request outcomes of a summary, with the share and the Wilson interval (same as runs.real_outcomes)."""
+    r = s.get("real")
+    if not r or not r.get("n"):
+        return None
+    lo, hi = runs.wilson(r["closed"], r["n"])
+    return {**r, "closed_share": r["closed"] / r["n"], "ci_low": lo, "ci_high": hi}
+
+
+def split_from_summary(run: dict, s: dict | None) -> tuple[list[dict], str] | None:
+    sp = (s or {}).get("step_split")
+    if not sp:
+        return None
+    rows = [{"step": STEP_NAMES[k], **v} for k, v in sp["rows"].items() if v["calls"] > 0]
+    tot = run["totals"]
+    if (sum(r["calls"] for r in rows), sum(r["tokens_in"] for r in rows)) != (tot["llm_calls"], tot["tokens_in"]):
+        return None
+    return rows, (f"split: summary {s['id']}, {sp['dialogs_with_tool_steps']} of {sp['dialogs']} dialogs have tool "
+                  f"steps; dialogs with no tool step count fully as final answers")
 
 
 def split_rows(run: dict, per: dict[str, dict] | None, db: Path | None) -> tuple[list[dict], str]:
@@ -152,11 +200,7 @@ def split_rows(run: dict, per: dict[str, dict] | None, db: Path | None) -> tuple
     s = {k: sum(agg[r][k] for r in agg) for k in ("calls", "tokens_in", "tokens_out")}
     if (s["calls"], s["tokens_in"], s["tokens_out"]) != (tot["llm_calls"], tot["tokens_in"], tot["tokens_out"]):
         return total_row, "split: run JSONL totals differ from the run summary, one row with the totals"
-    out = [
-        {"step": "Выбор инструментов (поиск, варианты, цена, КП, передача)", **agg["tool"]},
-        {"step": "Финальный ответ (JSON для проверки кодом)", **agg["final"]},
-        {"step": "Ответ, отклонённый проверкой (повтор)", **agg["check"]},
-    ]
+    out = [{"step": STEP_NAMES[k], **agg[k]} for k in ("tool", "final", "check")]
     out = [r for r in out if r["calls"] > 0]
     return out, (f"split: steps table of {db.name}, {covered} of {len(per)} dialogs have tool steps; "
                  f"dialogs with no tool step count fully as final answers")
@@ -164,15 +208,15 @@ def split_rows(run: dict, per: dict[str, dict] | None, db: Path | None) -> tuple
 
 def alt_runs(loads: tuple[int, ...], own: tuple[float, float, float] = (OWN_HW_RUB_MONTH, OWN_IDLE_RUB_MONTH,
                                                                         OWN_RUB_PER_DIALOG)) -> list[dict]:
-    """The other measured contours, from their reports and JSONL. A missing report is skipped."""
+    """The other measured contours, from their summaries in eval/summaries/ (in git). A missing summary stops the tool."""
     out = []
     for a in ALT_RUNS:
-        p = ROOT / a["report"]
+        p = ROOT / a["summary"]
         if not p.exists():
-            continue
-        r = runs.parse_report(p)
-        j = ROOT / a["jsonl"]
-        real = runs.real_outcomes(runs.load_cases(j)) if j.exists() else None
+            raise SystemExit(f"{a['summary']} not found: build it with tools/summarize_run.py (see its USAGE)")
+        s = load_summary(p)
+        r = {"cost_rub": s["per_dialog"]["cost_rub_mean"]}
+        real = real_from_summary(s)
         if a["cost"] == "own":
             fixed = own[0] + own[1]
             rub = {L: own[2] + fixed / L for L in loads}
@@ -180,10 +224,10 @@ def alt_runs(loads: tuple[int, ...], own: tuple[float, float, float] = (OWN_HW_R
         else:
             rub = {L: r["cost_rub"] for L in loads}
             month = {L: r["cost_rub"] * L for L in loads}
-        out.append({**a, "commit": r.get("commit") or a.get("commit"), "date": r.get("date"),
-                    "n": r["n_dialogs"], "passed": r["passed"], "facts": r.get("facts") or {},
-                    "p50": r["answer_p50"], "p90": r["answer_p90"], "rub": rub, "month": month,
-                    "tokens_in": r["tokens_in"], "real": real})
+        out.append({**a, "commit": s.get("commit"), "date": s.get("date"),
+                    "n": s["n_dialogs"], "passed": s["passed"], "facts": s.get("facts") or {},
+                    "p50": s["time_s"]["answer_p50"], "p90": s["time_s"]["answer_p90"], "rub": rub, "month": month,
+                    "tokens_in": s["per_dialog"]["tokens_in_mean"], "real": real})
     return out
 
 
@@ -193,7 +237,8 @@ def compute(run: dict, models: dict, usd_rub: float, *, eval_usd_rub: float | No
             per: dict | None = None, kp_share: float | None = None, db: Path | None = None,
             extra: list[dict] | None = None, server_rub: float = SERVER_RUB_MONTH,
             skip: tuple[str, ...] = (), real: dict | None = None,
-            loads: tuple[int, ...] = LOADS, days_month: float = DAYS_MONTH) -> dict:
+            loads: tuple[int, ...] = LOADS, days_month: float = DAYS_MONTH,
+            split: tuple[list[dict], str] | None = None) -> dict:
     n = run["n_dialogs"]
     name, preset = preset_for(models, run["model"])
     eval_rate = eval_usd_rub or run.get("usd_rub") or env_usd_rub() or models.get("usd_rub_default", 80.0)
@@ -206,7 +251,7 @@ def compute(run: dict, models: dict, usd_rub: float, *, eval_usd_rub: float | No
     eff_in = (billed - tot["tokens_out"] * pout / 1e6) / tot["tokens_in"] * 1e6
     implied_cache = max(0.0, min(1.0, (1 - eff_in / pin) / (1 - CACHE_READ_FACTOR))) if pin else 0.0
 
-    rows, note = split_rows(run, per, db)
+    rows, note = split or split_rows(run, per, db)
     sheet = []
     for r in rows:
         sheet.append({"step": r["step"], "model": run["model"], "calls": r["calls"] / n,
@@ -395,8 +440,10 @@ def comment_lines(c: dict) -> list[str]:
                f"{fmt(own['month'][c['loads'][0]], 0)} ₽/мес (оборудование + электричество, оценка), данные не "
                f"покидают контур." if own else "Свой контур: docs/MODEL_CHOICE.md.")
     return [
-        (f"Запрос = 1 диалог клиента (от 1-го сообщения до подбора или передачи менеджеру). Прогон eval "
-         f"{c['date'][:10]}, commit {c['commit']}, {c['n_dialogs']} диалогов, {c['model']}."),
+        (f"Запрос = 1 диалог клиента (от 1-го сообщения до подбора или передачи менеджеру). Основная нагрузка: "
+         f"{OWNER_REQUESTS} обращений за полгода ({ORG_SRC}), модель {rub(c['measured_rub'] * OWNER_REQUESTS)} за "
+         f"полгода; карточка и слайд: масштаб. Прогон eval {c['date'][:10]}, commit {c['commit']}, "
+         f"{c['n_dialogs']} диалогов, {c['model']}."),
         (f"Цена входа эффективная: {fmt(c['price_in_effective'], 4)} $ за 1 млн при замеренной доле кэша промпта "
          f"≈{c['implied_cache_share'] * 100:.0f} % (счёт провайдера usage.cost); по прайсу без кэша "
          f"({fmt(c['list_rub'], 2)} ₽ за диалог). Сервер 2 vCPU/4 ГБ {fmt(c['server_rub_month'], 0)} ₽/мес отдельно."),
@@ -640,7 +687,8 @@ def owner_md(c: dict) -> str:
     r = c.get("real")
     ci = (f" С учётом интервала доли ({pct_range(r['ci_low'], r['ci_high'])}): "
           f"{fmt(hy_lo * r['ci_low'], 0)}-{fmt(hy_hi * r['ci_high'], 0)} часов за полгода.") if r else ""
-    return (f"База заказчика (кик-офф 26.11.2026): «ответ на каждый вопрос занимает порядка 30 минут у менеджера… "
+    return (f"База заказчика (кик-офф 26.11.2026; «500 обращений за полгода» подтверждено, {ORG_SRC}): «ответ на "
+            f"каждый вопрос занимает порядка 30 минут у менеджера… "
             f"сокращаем 500 умножить на 30». {OWNER_REQUESTS} запросов × {OWNER_MIN:.0f} минут = {fmt(hy_hi, 0)} часов "
             f"за полгода, около {fmt(hy_hi / 6, 0)} часов в месяц. Карточка задачи даёт 15-30 минут на диалог: "
             f"{fmt(hy_lo, 0)}-{fmt(hy_hi, 0)} часов за полгода. Агент закрывает без менеджера {pct(closed, 0)} "
@@ -670,7 +718,6 @@ def loads_md(c: dict, args) -> str:
          lambda L: f"{fmt(lo[L]['human_hours'], 0)}-{fmt(hi[L]['human_hours'], 0)}"),
         (f"Часы, которые освобождает агент ({pct(c['closed_share'], 0)} × 15-30 мин), в месяц",
          lambda L: f"{fmt(lo[L]['hours'], 0)}-{fmt(hi[L]['hours'], 0)}"),
-        ("То же в полных ставках (165 ч в месяц)", lambda L: f"{fmt(lo[L]['fte'], 1)}-{fmt(hi[L]['fte'], 1)}"),
         ("Стоимость освобождённых часов в месяц", lambda L: rub_range(lo[L]["saving"], hi[L]["saving"])),
         ("**Чистый эффект в месяц** (часы − полная стоимость), низкий / высокий",
          lambda L: f"**{rub(lo[L]['net'])} / {rub(hi[L]['net'])}**"),
@@ -691,8 +738,42 @@ def loads_md(c: dict, args) -> str:
         out.append("")
         out.append(f"Скорость: первый шаг агента виден клиенту через {fmt(t['first_work_event_p50'], 1)} с (p50), "
                    f"полный ответ через {fmt(t['answer_p50'], 1)} с (p50), {fmt(t.get('answer_p90', 0), 1)} с (p90). "
-                   f"Сейчас менеджер отвечает в чате примерно через 2 минуты (кик-офф 26.11.2026).")
+                   f"Сейчас менеджер отвечает в чате примерно через 2 минуты (кик-офф 26.11.2026). Колонка A — "
+                   f"основной случай, B и C — масштаб.")
     return "\n".join(out)
+
+
+def half_year(c: dict) -> dict:
+    """Model cost of the primary case: OWNER_REQUESTS dialogs per half-year, default model and the measured contours."""
+    out = {"default": c["measured_rub"] * OWNER_REQUESTS}
+    for a in c.get("alts") or []:
+        out[a["key"]] = a["rub"][c["loads"][0]] * OWNER_REQUESTS if a["cost"] == "tokens" else a["month"][c["loads"][0]] * 6
+    return out
+
+
+def headline_md(c: dict) -> str:
+    """The primary case in words: model cost per half-year against the organizer's «5-7 тыс на полгода — OK»."""
+    hy = half_year(c)
+    lo_ok, hi_ok = ORG_MODEL_OK_HALF_YEAR
+    alts = {a["key"]: a for a in c.get("alts") or []}
+    g, o = alts.get("gigachat"), alts.get("own")
+    t = c.get("time_s") or {}
+    parts = [f"Нагрузка: {OWNER_REQUESTS} обращений за полгода, около {fmt(c['loads'][0], 0)} в месяц ({ORG_SRC}). "
+             f"Модель по умолчанию стоит {fmt(c['measured_rub'], 2)} ₽ за диалог (счёт провайдера), то есть "
+             f"{rub(hy['default'])} за полгода. Организатор на вопрос участника о цене модели ответил «5-7 тыс на "
+             f"полгода — OK» ({ORG_SRC}); наш расход в {fmt(lo_ok / hy['default'], 0)} раз ниже нижней границы."]
+    if g:
+        parts.append(f"GigaChat-2-Max в облаке РФ: {rub(hy['gigachat'])} за полгода, тоже ниже "
+                     f"{fmt(lo_ok / 1000, 0)} тыс. ₽.")
+    if o:
+        parts.append(f"Своя модель на одной RTX 3090: около {rub(hy['own'])} за полгода (оборудование и "
+                     f"электричество, оценка); при такой нагрузке она дороже облака и нужна только ради контура.")
+    parts.append(f"Сервер приложения {rub(c['server_rub_month'])} в месяц нужен при любой модели и сюда не входит.")
+    speed = (f" (сейчас менеджер отвечает примерно через 2 минуты, агент: полный ответ за "
+             f"{fmt(t['answer_p50'], 0)} с, p50)") if t.get("answer_p50") else ""
+    parts.append(f"Вывод: при этой нагрузке цена модели не решает. Решают точность ответа, скорость{speed} и минуты "
+                 f"менеджера. Сравнение более дешёвых моделей ниже (таблицы G и H) нужно для нагрузок B и C.")
+    return " ".join(parts)
 
 
 def economics_md(c: dict, args) -> str:
@@ -702,7 +783,8 @@ def economics_md(c: dict, args) -> str:
     lo, hi = h["low"], h["high"]
     t = c.get("time_s") or {}
     r = c.get("real")
-    s = ["### A. Единица и прогон\n", "| Показатель | Значение |\n|---|---|"]
+    s = ["### Основной случай: 500 обращений за полгода\n", headline_md(c), "\n### A. Единица и прогон\n",
+         "| Показатель | Значение |\n|---|---|"]
     for key, v in [("Единица", "1 диалог клиента, от первого сообщения до подбора или передачи менеджеру"),
                    ("Прогон", f"{c['date'][:10]}, commit `{c['commit']}`, {c['n_dialogs']} диалогов "
                               f"({c['passed']} прошли все проверки кодом)"),
@@ -727,15 +809,14 @@ def economics_md(c: dict, args) -> str:
     s.append(outcomes_md(c))
     s.append("\n### C. Три нагрузки: токены, деньги, люди, эффект\n")
     s.append(loads_md(c, args))
-    s.append("\n### D. База заказчика и рост без найма\n")
+    s.append("\n### D. База заказчика и минуты менеджера\n")
     s.append(owner_md(c))
     C = Ls[-1]
-    s.append(f"\nПри нагрузке C ({fmt(C, 0)} диалогов в месяц) без агента нужно {fmt(lo[C]['human_hours'], 0)}-"
-             f"{fmt(hi[C]['human_hours'], 0)} часов людей в месяц, это {fmt(lo[C]['fte_all'], 0)}-"
-             f"{fmt(hi[C]['fte_all'], 0)} полных ставок. Сейчас в команде {TEAM[0]}-{TEAM[1]} человек, и они же ведут "
-             f"почту. Агент берёт на себя {fmt(lo[C]['hours'], 0)}-{fmt(hi[C]['hours'], 0)} часов, то есть "
-             f"{fmt(lo[C]['fte'], 0)}-{fmt(hi[C]['fte'], 0)} ставок, которые иначе пришлось бы нанять. Это рост без "
-             f"найма, а не сокращение команды.")
+    s.append(f"\nМенеджеры сейчас ведут не только чат, но и почту и другие задачи ({ORG_SRC}). Поэтому экономию "
+             f"мы считаем в минутах менеджера на диалог и в скорости ответа, а не в людях: агент не заменяет "
+             f"команду {TEAM[0]}-{TEAM[1]} человек. Нагрузка C ({fmt(C, 0)} диалогов в месяц) — масштаб слайда, не "
+             f"текущий поток: при ней без агента нужно {fmt(lo[C]['human_hours'], 0)}-{fmt(hi[C]['human_hours'], 0)} "
+             f"часов людей в месяц, агент освобождает {fmt(lo[C]['hours'], 0)}-{fmt(hi[C]['hours'], 0)} из них.")
     s.append("\n### E. Точка окупаемости: какая доля закрытых нужна\n")
     s.append("| Сценарий | " + " | ".join(load_head(c, i) for i in range(len(Ls))) + " |")
     s.append("|---|" + "---|" * len(Ls))
@@ -778,24 +859,31 @@ def form_section4(c: dict, args) -> str:
     closed_txt = (f"{pct(r['closed_share'], 0)} реальных запросов ({r['closed']} из {r['n']}, 95 % интервал "
                   f"{pct_range(r['ci_low'], r['ci_high'])})" if r else f"{pct(c['closed_share'], 0)} диалогов")
     own = next((a for a in c.get("alts") or [] if a["key"] == "own"), None)
+    g = next((a for a in c.get("alts") or [] if a["key"] == "gigachat"), None)
     C = Ls[-1]
     be_b = h["low"][Ls[1]]["break_even_closed"]
+    hy = half_year(c)
     own_txt = (f" Своя Qwen на одной RTX 3090: {own['passed']}/{own['n']} на том же eval, около "
                f"{rub(own['month'][Ls[0]])} в месяц, данные не покидают контур.") if own else ""
+    g_txt = f" GigaChat-2-Max в РФ: {rub(hy['gigachat'])} за полгода." if g else ""
+    t = c.get("time_s") or {}
     return (
-        f"Единица: 1 диалог клиента. Прогон {c['date'][:10]}, commit {c['commit']}, {c['n_dialogs']} диалогов. "
-        f"Модель {fmt(c['measured_rub'], 2)} ₽ за диалог по счёту провайдера с кэшем промпта (по прайсу "
-        f"{fmt(c['list_rub'], 2)} ₽), {tok(c['tokens_in_per_dialog'])} токенов на вход.\n\n"
+        f"Основной случай: {OWNER_REQUESTS} обращений за полгода ({ORG_SRC}), около {fmt(Ls[0], 0)} в месяц. "
+        f"Единица: 1 диалог клиента. Модель {fmt(c['measured_rub'], 2)} ₽ за диалог по счёту провайдера с кэшем "
+        f"промпта (по прайсу {fmt(c['list_rub'], 2)} ₽), за полгода {rub(hy['default'])}. Организатор назвал "
+        f"допустимыми «5-7 тыс на полгода».{g_txt} Цена модели при этой нагрузке не решает; решают точность, "
+        f"скорость (ответ за {fmt(t.get('answer_p50', 0), 0)} с вместо 2 минут) и минуты менеджера. Прогон "
+        f"{c['date'][:10]}, commit {c['commit']}, {c['n_dialogs']} диалогов.\n\n"
         f"Без менеджера закрыто {closed_txt}: карточка или ответ из базы знаний. Вопрос клиенту закрытым не "
-        f"считаем.\n\n"
-        f"Нагрузки в месяц: A {fmt(Ls[0], 0)} (кик-офф), B {fmt(Ls[1], 0)} (карточка), C {fmt(C, 0)} (слайд). "
-        f"Токены в день {' / '.join(tok(k[L]['tin_day']) for L in Ls)}. Полная стоимость в месяц с сервером и людьми "
-        f"(база знаний {fmt(args.kb_hours_week, 0)} ч в неделю, сопровождение {fmt(args.ops_hours_month, 0)} ч в "
-        f"месяц): {' / '.join(rub_range(lo[L]['cost'], hi[L]['cost']) for L in Ls)}.\n\n"
-        f"База заказчика 500 × 30 минут = 250 часов за полгода, агент освобождает "
-        f"{fmt(125 * c['closed_share'], 0)}-{fmt(250 * c['closed_share'], 0)} из них. При A эффект не в деньгах, а "
-        f"в ответе за секунды вместо 2 минут. При B агент окупается уже от {pct(be_b, 0)} закрытых. При C это рост "
-        f"без найма: {fmt(lo[C]['fte'], 0)}-{fmt(hi[C]['fte'], 0)} ставок сверх команды {TEAM[0]}-{TEAM[1]}.\n\n"
+        f"считаем. База заказчика 500 × 30 минут = 250 часов за полгода, агент освобождает "
+        f"{fmt(125 * c['closed_share'], 0)}-{fmt(250 * c['closed_share'], 0)} из них. Менеджеры ведут и почту, "
+        f"поэтому экономию считаем в минутах на диалог, а не в людях.\n\n"
+        f"Масштаб: B {fmt(Ls[1], 0)} в месяц (карточка), C {fmt(C, 0)} (слайд, 500 в день). Токены в день A / B / C: "
+        f"{' / '.join(tok(k[L]['tin_day']) for L in Ls)}. Полная стоимость в месяц с сервером и людьми (база знаний "
+        f"{fmt(args.kb_hours_week, 0)} ч в неделю, сопровождение {fmt(args.ops_hours_month, 0)} ч в месяц): "
+        f"{' / '.join(rub_range(lo[L]['cost'], hi[L]['cost']) for L in Ls)}. При B агент окупается от "
+        f"{pct(be_b, 0)} закрытых; при C освобождает {fmt(lo[C]['hours'], 0)}-{fmt(hi[C]['hours'], 0)} часов в "
+        f"месяц.\n\n"
         f"Час человека {fmt(lo['hourly'], 0)}-{fmt(hi['hourly'], 0)} ₽: наше допущение по вакансиям, заказчик "
         f"подставит свою ставку (tools/cost_sheet.py --rate).{own_txt} Расчёт: docs/ECONOMICS.md.")
 
@@ -819,15 +907,27 @@ def parse_extra(items: list[str]) -> list[dict]:
 def build(args) -> dict:
     run = runs.load_run(args.run, allow_small=args.allow_small)
     models = load_models(Path(args.models))
-    jsonl = Path(args.run_jsonl) if args.run_jsonl else runs.run_jsonl(run)
-    has_jsonl = bool(jsonl and jsonl.exists())
-    per, kp_share = dialog_usage(jsonl) if has_jsonl else (None, None)
-    real = runs.real_outcomes(runs.load_cases(jsonl)) if has_jsonl else None
+    sp = summary_path(run)
+    summ = load_summary(sp) if (sp and sp.exists() and not args.run_jsonl) else None
+    per = split = None
+    if summ:
+        kp_share, real, split = summ.get("kp_share"), real_from_summary(summ), split_from_summary(run, summ)
+        src = str(sp.relative_to(ROOT))
+    else:
+        jsonl = Path(args.run_jsonl) if args.run_jsonl else runs.run_jsonl(run)
+        has_jsonl = bool(jsonl and jsonl.exists())
+        per, kp_share = dialog_usage(jsonl) if has_jsonl else (None, None)
+        real = runs.real_outcomes(runs.load_cases(jsonl)) if has_jsonl else None
+        src = str(jsonl) if has_jsonl else None
+        print(f"note: no summary {sp and sp.relative_to(ROOT)}; read {src or 'no JSONL'}. Build the summary with "
+              f"tools/summarize_run.py so a fresh clone gives the same numbers.", file=sys.stderr)
+    eval_rate = args.eval_usd_rub or run.get("usd_rub") or ((summ or {}).get("cost_per_dialog") or {}).get("usd_rub")
     loads = (args.load_a, args.load_b, args.load_c)
-    c = compute(run, models, args.usd_rub, eval_usd_rub=args.eval_usd_rub, per=per, kp_share=kp_share,
+    c = compute(run, models, args.usd_rub, eval_usd_rub=eval_rate, per=per, kp_share=kp_share,
                 db=Path(args.dialogs_db) if args.dialogs_db else None, extra=parse_extra(args.extra_price),
                 server_rub=args.server_rub_month, skip=tuple(args.skip_preset or ()), real=real,
-                loads=loads, days_month=args.days_month)
+                loads=loads, days_month=args.days_month, split=split)
+    c["detail_source"] = src
     c["alts"] = [] if args.no_alts else alt_runs(loads)
     c["report"] = runs.find_report(run)
     c["run_path"] = str(Path(args.run).resolve().relative_to(ROOT)) if Path(args.run).resolve().is_relative_to(ROOT) \
@@ -881,7 +981,7 @@ def parser() -> argparse.ArgumentParser:
                    help="hours a week of the knowledge-base owner on the shop side (assumption)")
     p.add_argument("--ops-hours-month", type=float, default=OPS_HOURS_MONTH,
                    help="hours a month for monitoring, feed checks and model updates (assumption)")
-    p.add_argument("--no-alts", action="store_true", help="do not read the GigaChat and own-contour reports")
+    p.add_argument("--no-alts", action="store_true", help="do not read the GigaChat and own-contour summaries")
     p.add_argument("--extra-price", action="append", metavar="NAME=IN:OUT:CUR",
                    help="a price-list model not in models.yaml, prices per 1M tokens, CUR = RUB or USD")
     p.add_argument("--skip-preset", action="append", metavar="NAME",
