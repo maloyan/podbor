@@ -54,6 +54,14 @@ class Offer(BaseModel):
     purpose: str | None = None
     arch: str | None = None
     family_id: str | None = None
+    # OS platforms (names.platforms): description «Платформа:», platform param, name words; [] = unknown
+    platforms: list[str] = Field(default_factory=list)
+
+    @computed_field
+    @property
+    def platform_unknown(self) -> bool:
+        """The feed gives no platform for this offer: the agent asks the client to confirm the platform."""
+        return not self.platforms
 
     @computed_field
     @property
@@ -94,6 +102,14 @@ class LineHit(BaseModel):
     note: str | None = None
     # Catalog.similar: one line on why this line is close («та же линейка, другая редакция», …)
     why: str | None = None
+    # priced offers a NEW buyer can buy (new licence, subscription, key; not renewal, upgrade, support, legalization,
+    # academic, government or NGO). A line with n_priced > 0 and n_priced_new = 0 sells only renewals or support.
+    n_priced_new: int = 0
+    # «Номер записи в реестре отечественного ПО» of any offer of the line, else None
+    russian_registry_no: str | None = None
+    # union of the platforms of the line's offers (names.platforms); platform_unknown = no offer names one
+    platforms: list[str] = Field(default_factory=list)
+    platform_unknown: bool = True
 
     @computed_field
     @property
@@ -148,12 +164,24 @@ class PickResult(BaseModel):
     candidates: list["PickResult"] = Field(default_factory=list)  # ambiguous: up to 4 priced options
     # slots that the catalog filled because the client did not name them (license_kind=new, org_type=commercial)
     defaults_applied: dict[str, str] = Field(default_factory=dict)
+    # need_variants(must_cover=[...]): which of the client's needs this variant covers by its own name or params
+    covers_needs: list[str] = Field(default_factory=list)
+    missing_needs: list[str] = Field(default_factory=list)
 
     @computed_field
     @property
     def in_stock(self) -> bool:
         """The picked offer has a price (price presence = in stock)."""
         return self.offer is not None and self.offer.in_stock
+
+
+class VendorHit(BaseModel):
+    """Catalog.vendor_known: a vendor named in the client's text that exists in the feed."""
+    vendor: str
+    matched: str  # the word of the text that named it
+    n_offers: int
+    n_priced: int
+    n_lines: int
 
 
 class NeedHit(BaseModel):

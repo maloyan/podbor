@@ -8,17 +8,20 @@ import threading
 from collections import Counter
 from decimal import Decimal
 
-from .models import Category, LineHit, LookupHit, NeedHit, Offer, PickResult, VariantMatrix
+from .models import Category, LineHit, LookupHit, NeedHit, Offer, PickResult, VariantMatrix, VendorHit
 from .names import BUYER_NOTES
+from .names import platform_fit, platform_hint
+from .names import platforms as _platforms
 from .search import GENERIC, LICENCE_WORDS, SOFT, Speller, build_match, cyr2lat, fix_lookalikes, lat2cyr, query_tokens, tokens
 from .variants import line_variants as _line_variants
-from .variants import DEFAULTS, _apply_slots, _distinct, _match, _norm_slot, soft_defaults
+from .variants import DEFAULTS, _apply_slots, _distinct, _match, _norm_slot, platform_filter, soft_defaults
 from .variants import pick_offer as _pick_offer
 from .variants import price_offer as _price_offer
 
 _LINE_COLS = ("line_id, title, vendor, category_id, category_path, n_offers, n_priced, n_available, "
               "price_min, is_russian, russian_source, russian_url, family_id")
 _NL = 13  # number of line columns
+_REG = "Номер записи в реестре отечественного ПО"
 _OFFER_COLS = ("id, line_id, name, display_name, article, vendor_code, vendor, category_id, url, price, available, "
                "band_from, band_to, band_unit, qty_min, qty_max, price_unit, pack_size, edition, license_kind, "
                "term_months, org_type, delivery, product_type, sales_notes, description, params_json, is_russian, "
@@ -50,10 +53,42 @@ class Catalog:
         return self._speller
 
     def _line_hit(self, r, score: float = 0.0) -> LineHit:
+        n_new, reg, plats = self._line_extra(r[0])
         return LineHit(line_id=r[0], title=r[1], vendor=r[2], category_id=r[3], category_path=r[4] or "",
                        n_offers=r[5], n_priced=r[6], n_available=r[7],
                        price_min=Decimal(r[8]) if r[8] else None, is_russian=bool(r[9]),
-                       russian_source=r[10], russian_url=r[11], family_id=r[12], score=round(score, 3))
+                       russian_source=r[10], russian_url=r[11], family_id=r[12], score=round(score, 3),
+                       n_priced_new=n_new, russian_registry_no=reg, platforms=plats, platform_unknown=not plats)
+
+    def _line_extra(self, line_id: str) -> tuple[int, str | None, list[str]]:
+        """(priced offers a new commercial buyer can buy, registry record number of any offer or None, platforms of
+        the line's offers)."""
+        cache = self.__dict__.setdefault("_extra_cache", {})
+        if line_id in cache:
+            return cache[line_id]
+        con = self._con()
+        n_new = con.execute(
+            "SELECT count(*) FROM offers WHERE line_id=? AND price IS NOT NULL AND license_kind IN ('new','subscription','other') "
+            "AND coalesce(org_type,'') NOT IN ('academic','government','nonprofit') AND name NOT LIKE '%легализац%' "
+            "AND name NOT LIKE '%GGK%' AND name NOT LIKE '%GGWA%'", (line_id,)).fetchone()[0]
+        reg = None
+        for (pj,) in con.execute("SELECT params_json FROM offers WHERE line_id=? AND params_json LIKE ? "
+                                 "AND params_json NOT LIKE ? LIMIT 5",
+                                 (line_id, f'%"{_REG}": [%', f'%"{_REG}": ["другое или отсутствует"]%')):
+            vals = [v.strip() for v in json.loads(pj).get(_REG, []) if v.strip().lower() not in ("другое или отсутствует", "не определено", "")]
+            m = next((re.search(r"\d+", v) for v in vals if re.search(r"\d+", v)), None)
+            if m:
+                reg = m.group(0)
+                break
+        plats: list[str] = []
+        for d, nm in con.execute("SELECT DISTINCT substr(description, instr(description, 'Платформа:'), 400), "
+                                 "CASE WHEN name LIKE '%для %' OR name LIKE '%for %' THEN name ELSE '' END FROM offers "
+                                 "WHERE line_id=? LIMIT 400", (line_id,)):
+            plats += _platforms(nm or "", d if d and d.startswith("Платформа:") else None, None)
+        title = (con.execute("SELECT title FROM lines WHERE line_id=?", (line_id,)).fetchone() or [""])[0]
+        plats = list(dict.fromkeys(plats + _platforms(title, None, None)))
+        cache[line_id] = (n_new, reg, plats)
+        return n_new, reg, plats
 
     def _offer(self, r) -> Offer:
         return Offer(
@@ -65,6 +100,7 @@ class Catalog:
             sales_notes=r[24], description=r[25], params=json.loads(r[26] or "{}"), is_russian=bool(r[27]),
             russian_source=r[28], russian_url=r[29], buyer=r[30], buyer_note=BUYER_NOTES.get(r[30]),
             support_level=r[31], support_months=r[32], purpose=r[33], arch=r[34], family_id=r[35],
+            platforms=_platforms(r[2], r[25], json.loads(r[26] or "{}")),
         )
 
     def _offers_where(self, where: str, args: tuple = (), limit: int | None = None) -> list[Offer]:
@@ -102,7 +138,8 @@ class Catalog:
     def search_lines(self, query: str | None = None, *, category_ids: list[int] | None = None,
                      vendor: str | None = None, russian_only: bool = False,
                      product_type: str | None = None, priced_only: bool = False,
-                     limit: int = 8, quantity: int | None = None) -> list[LineHit]:
+                     limit: int = 8, quantity: int | None = None, license_kind: str | None = None,
+                     platform: list[str] | None = None) -> list[LineHit]:
         """Find product lines. Ranking = text match (bm25) + boost for priced and available offers.
         A line whose title STARTS with the named product, of the vendor that owns that name, outranks a line that
         names it only as a target («Kaspersky Security для Microsoft Office 365» for «майкрософт офис»).
@@ -112,13 +149,19 @@ class Catalog:
         hits = self._search(query, category_ids=category_ids, vendor=vendor, russian_only=russian_only,
                             product_type=product_type, priced_only=priced_only,
                             limit=max(limit, 30) if quantity else limit)
+        hits = self._generation_first(query, hits)
+        hits = self._platform_order(hits, platform)
+        if not (query and ASK_SPECIAL.search(query)) and not license_kind:
+            for h in hits:
+                if h.n_priced and not h.n_priced_new and h.note is None:
+                    h.note = "только продление/техподдержка"
         if not quantity:
             return hits[:limit]
         from .variants import quantity_fit
 
         seat: dict[str, bool] = {}
         for h in hits:
-            ok, pick, seat[h.line_id] = quantity_fit(self, h.line_id, int(quantity))
+            ok, pick, seat[h.line_id] = quantity_fit(self, h.line_id, int(quantity), license_kind)
             h.fits_quantity = ok
             if pick is not None:
                 h.price_for_quantity, h.offer_for_quantity = pick.total, pick.offer.id
@@ -127,6 +170,38 @@ class Catalog:
         hits.sort(key=lambda h: (not h.fits_quantity, not seat[h.line_id], h.offer_for_quantity is None,
                                  bool(_NICHE_ENV.search(h.title))))
         return hits[:limit]
+
+    def _platform_order(self, hits: list[LineHit], platform: list[str] | None) -> list[LineHit]:
+        """platform words given: drop lines whose platforms are known and none is hinted; lines that name a hinted
+        platform first, lines with no platform data (platform_unknown) after them (stable)."""
+        want = platform_hint(platform)
+        if not want:
+            return hits
+        fits = {h.line_id: platform_fit(h.platforms, want) for h in hits}
+        return sorted([h for h in hits if fits[h.line_id] > 0], key=lambda h: -fits[h.line_id])
+
+    def _generation_first(self, query: str | None, hits: list[LineHit]) -> list[LineHit]:
+        """A query that names a product generation («windows 10 pro») whose matching lines have no priced new
+        licence: the nearest priced new version of the same product and edition goes first, why = «новая версия
+        того же продукта». Not when the client's words ask for legalization, upgrade, renewal, support or academic."""
+        if query and hits and ASK_SPECIAL.search(query):
+            kind = next((k for rx, k in _ASK_KIND if rx.search(query)), None)
+            if kind:  # «windows 10 pro легализация»: lines that sell the asked kind first (stable)
+                con = self._con()
+                has = {h.line_id for h in hits if con.execute(
+                    "SELECT 1 FROM offers WHERE line_id=? AND license_kind=? LIMIT 1", (h.line_id, kind)).fetchone()}
+                hits = sorted(hits, key=lambda h: h.line_id not in has)
+            return hits
+        if not query or not hits or hits[0].n_priced_new > 0:
+            return hits
+        g = self.generation(query)
+        if not g or any(h.n_priced_new > 0 and h.vendor == g["vendor"] and all(w in tokens(h.title) for w in g["core"])
+                        and _gen_ver(tokens(h.title), g["version"]) == g["version"] for h in hits):
+            return hits
+        newer = self.newer_priced(query, limit=1)
+        if not newer:
+            return hits
+        return newer + [h for h in hits if h.line_id != newer[0].line_id]
 
     def _search(self, query: str | None, *, category_ids, vendor, russian_only, product_type, priced_only,
                 limit: int) -> list[LineHit]:
@@ -497,8 +572,23 @@ class Catalog:
     def line_variants(self, line_id: str, family: bool = True, **slots) -> VariantMatrix:
         return _line_variants(self, line_id, family=family, **slots)
 
-    def pick_offer(self, line_id: str, *, quantity: int | None = None, family: bool = True, **slots) -> PickResult:
-        return _pick_offer(self, line_id, quantity=quantity, family=family, **slots)
+    def pick_offer(self, line_id: str, *, quantity: int | None = None, family: bool = True,
+                   platform: list[str] | None = None, **slots) -> PickResult:
+        """See variants.pick_offer. When the client names no licence kind and the line has no priced new licence
+        (only legalization, renewal, support, or no price), nearest["newer_lines"] names the nearest priced new
+        version of the same product and the explain says it («новая версия того же продукта»)."""
+        res = _pick_offer(self, line_id, quantity=quantity, family=family, platform=platform, **slots)
+        line = self.get_line(line_id)
+        if line is None or slots.get("license_kind") or line.n_priced_new > 0:
+            return res
+        newer = self.newer_priced(line_id, limit=2)
+        if newer:
+            res.nearest["newer_lines"] = [h.title for h in newer]
+            res.nearest["newer_line_ids"] = [h.line_id for h in newer]
+            n = newer[0]
+            res.explain = (f"{res.explain} Новой лицензии «{line.title}» с ценой в каталоге нет. Новая версия того же "
+                           f"продукта: «{n.title}», от {n.price_min} руб.").strip()
+        return res
 
     def price_offer(self, offer_id: str, quantity: int | None = None) -> PickResult:
         """Price ONE exact offer for a quantity (seats or pieces). Status exact | no_price | no_match |
@@ -552,15 +642,16 @@ class Catalog:
                              status="no_match" if failed else "ok", nearest=nearest,
                              lines_used=used)
 
-    def auto_pick(self, line_id: str, quantity: int | None, **slots) -> PickResult:
+    def auto_pick(self, line_id: str, quantity: int | None, platform: list[str] | None = None, **slots) -> PickResult:
         """pick_offer with the standard defaults (new licence, 12 months, commercial), each one added only
         while offers still match. An ambiguous rest is closed by the default value of the split slot, else by
         the cheapest priced candidate; explain says which choice the catalog made."""
-        rem = self._offers_of(line_id)
+        rem, _ = platform_filter(self._offers_of(line_id), platform)
+        rem = rem or self._offers_of(line_id)
         s = dict(slots)
         rem, failed, _, _ = _apply_slots(rem, s)
         if failed:
-            return self.pick_offer(line_id, quantity=quantity, family=False, **slots)
+            return self.pick_offer(line_id, quantity=quantity, family=False, platform=platform, **slots)
         rem, _ = soft_defaults(rem, s)  # defaults below must match a commercial, non-renewal offer
         for k, v in DEFAULTS.items():
             if s.get(k) is not None or k == "org_type":
@@ -568,7 +659,7 @@ class Catalog:
             nxt = [o for o in rem if _match(o, k, _norm_slot(k, v))]
             if nxt:
                 s[k], rem = v, nxt
-        res = self.pick_offer(line_id, quantity=quantity, family=False, **s)
+        res = self.pick_offer(line_id, quantity=quantity, family=False, platform=platform, **s)
         for _ in range(4):
             if res.status != "ambiguous" or not res.candidates:
                 break
@@ -577,7 +668,7 @@ class Catalog:
             dim = res.split_slot
             if dim and dim != "variant" and dim != "band":
                 val = getattr(best.offer, dim, None)
-                res2 = self.pick_offer(line_id, quantity=quantity, family=False, **{**s, dim: val})
+                res2 = self.pick_offer(line_id, quantity=quantity, family=False, platform=platform, **{**s, dim: val})
                 if res2.status in ("exact", "no_price"):
                     res2.explain = f"Выбран самый доступный вариант ({dim}: {val}). {res2.explain}"
                     return res2
@@ -591,7 +682,7 @@ class Catalog:
 
     def need_variants(self, category_ids: list[int], quantity: int | None = None, n: int = 2,
                       text: str | None = None, hints: list[str] | None = None, need_id: str | None = None,
-                      **slots) -> list[PickResult]:
+                      must_cover: list[str] | None = None, platform: list[str] | None = None, **slots) -> list[PickResult]:
         """n proposals for a need, each priced for the quantity with the default purchase (new licence, 12 months,
         commercial). Rules:
         - lines come from the need's categories plus its preferred_lines (needs.yaml); rank = hint match, then the
@@ -603,11 +694,24 @@ class Catalog:
           processor, installation or storage unit; no support-only, upgrade, cross-grade or renewal offers;
         - the n variants differ by vendor; when one vendor is the only one with prices, by tier with a real price
           gap (>= 15 %);
-        - nothing priced: no_price results of the best lines, so the agent says it and hands off."""
-        from .needs import hint_stems, needs_for
+        - nothing priced: no_price results of the best lines, so the agent says it and hands off;
+        - must_cover = the client's needs (need ids or words: «почта», «файлы», «рабочие станции»): lines whose own
+          title covers ALL of them (a suite: Dr.Web «Комплексная защита», Kaspersky Total Security для бизнеса) come
+          first; each result has covers_needs and missing_needs (the client's words), so the agent says honestly
+          what a variant does not cover. Partial variants fill the list only when fewer than n suites are priced;
+        - platform = the client's platform words («Exchange», «Windows», «Linux», «Astra»): a line or offer whose
+          platforms are known and none is hinted is never proposed (no Linux mail server for an Exchange shop);
+          lines that name the hinted platform first, then lines with no platform data (offer.platform_unknown)."""
+        from .needs import cover_keys, cover_need_ids, covers, hint_stems, load_needs, needs_for, text_cover
         from .variants import NOT_DEFAULT_KINDS, SERVER_BASIS as _SERVER_BASIS, fit, seats_per_unit
 
         needs = needs_for(category_ids or [], text, need_id)
+        if must_cover is None and len(text_cover(text)) >= 2:  # the text itself names several needs
+            must_cover = text_cover(text)
+        keys = cover_keys(list(must_cover or []))
+        if keys:
+            have = {nd["id"] for nd in needs}
+            needs += [nd for nd in load_needs() if nd["id"] in cover_need_ids([k for k, _ in keys]) and nd["id"] not in have]
         cats = list(dict.fromkeys([*(category_ids or []), *(() if category_ids else (c for nd in needs for c in nd["category_ids"]))]))
         if not cats:
             return []
@@ -619,6 +723,9 @@ class Catalog:
         preferred = sorted(pos, key=lambda x: pos[x])
         groups = hint_stems(list(hints or []))
         text_groups = hint_stems([text]) if text else []
+        if platform is None and hints:  # «Exchange», «Windows» in the client's answers are platform words too
+            platform = [h for h in hints if platform_hint([h])] or None
+        want_pl = platform_hint(platform)
         people = bool(_PEOPLE.search(" ".join([text or "", *(hints or [])]))) or (
             bool(quantity) and any(nd.get("count") == "seats" for nd in needs))
         con = self._con()
@@ -643,6 +750,16 @@ class Catalog:
                 sc -= 6.0
             if people and _SERVER_BASIS.search(r[1]):
                 sc -= 100.0
+            if keys:
+                nc = sum(1 for k, _ in keys if covers(k, r[1]))
+                sc += 50.0 * nc + (100.0 if nc == len(keys) else 0.0)
+                if any(k == "files" for k, _ in keys) and _GATEWAY.search(r[1]):
+                    sc -= 60.0  # files on workstations: an endpoint product, not a mail or internet gateway
+            if want_pl:
+                pf = platform_fit(self._line_extra(r[0])[2], want_pl)
+                sc += -1000.0 if pf == 0 else (30.0 if pf == 2 else 0.0)
+                if any(w.lower() in r[1].lower() for w in want_pl if w not in ("Windows", "Linux")):
+                    sc += 40.0  # the title names the hinted product platform («… для Microsoft Exchange»)
             return sc + r[_NL] + 0.5 * _known_bonus(r[1], r[2])
 
         def seat_ok(res: PickResult) -> bool:
@@ -662,8 +779,12 @@ class Catalog:
         ranked = sorted(rows, key=lambda r: -score(r))
         good: list[tuple[PickResult, tuple]] = []
         for r in ranked[:40]:
-            res = self.auto_pick(r[0], quantity, **slots)
+            if want_pl and platform_fit(self._line_extra(r[0])[2], want_pl) == 0:
+                continue
+            res = self.auto_pick(r[0], quantity, platform=platform, **slots)
             if res.status != "exact" or not seat_ok(res):
+                continue
+            if want_pl and platform_fit(res.offer.platforms, want_pl) == 0:
                 continue
             if quantity and res.covers and res.covers > max(2 * quantity, quantity + 20):
                 continue  # a pack far above the need («на 1000» for 50 seats) is not a proposal
@@ -674,11 +795,21 @@ class Catalog:
             owner = next((nd for nd in needs if r[0] in nd.get("preferred_lines", [])), None)
             if owner:
                 why.append(f"частый выбор для задачи «{owner['title']}»")
+            if keys:
+                res.covers_needs = [w for k, w in keys if covers(k, r[1])]
+                res.missing_needs = [w for k, w in keys if not covers(k, r[1])]
+                why.append("покрывает: " + ", ".join(res.covers_needs) if res.covers_needs else "")
+                if res.missing_needs:
+                    why.append("не покрывает: " + ", ".join(res.missing_needs))
+                why = [x for x in why if x]
             if why:
                 res.explain = (res.explain + " Почему: " + "; ".join(why) + ".").strip()
             good.append((res, r))
-            if len({x[1][2] for x in good}) >= n and len(good) >= n + 2:
+            full = {x[1][2] for x in good if not x[0].missing_needs}
+            if (len(full) if keys else len({x[1][2] for x in good})) >= n and len(good) >= n + 2:
                 break
+        if keys:  # suites that cover every need first (stable: rank order inside each group)
+            good.sort(key=lambda x: len(x[0].missing_needs))
         out: list[PickResult] = []
         vendors: set[str] = set()
         for res, r in good:
@@ -720,10 +851,14 @@ class Catalog:
                 break
         return none
 
-    def analogs(self, line_id: str, *, russian_only: bool = False, limit: int = 5) -> list[LineHit]:
+    def analogs(self, line_id: str, *, russian_only: bool = False, limit: int = 5, quantity: int | None = None,
+                license_kind: str | None = None) -> list[LineHit]:
         """Lines of the same functional class (office suite for an office suite, mail server for a mail server),
         from the line's own categories and the categories of its needs. Known suites rank first. Lines with no
-        price stay in the list (n_priced=0: «есть, цена по запросу»). At most 2 lines per vendor."""
+        price stay in the list (n_priced=0: «есть, цена по запросу»). At most 2 lines per vendor.
+        Price (price_min, offer_for_quantity for quantity) comes only from offers a NEW buyer can buy, unless
+        license_kind is given. A line that sells only renewals or support ranks after the others, with
+        n_priced_new=0 and note «только продление/техподдержка»."""
         from .needs import related_categories
 
         line = self.get_line(line_id)
@@ -755,12 +890,19 @@ class Catalog:
             if per_vendor.get(r[2], 0) >= 2:
                 continue
             per_vendor[r[2]] = per_vendor.get(r[2], 0) + 1
-            out.append(self._line_hit(r[:_NL], s))
-            if len(out) >= limit:
+            h = self._line_hit(r[:_NL], s)
+            if h.n_priced and not h.n_priced_new and not license_kind:
+                h.note = "только продление/техподдержка"
+            out.append(h)
+            if len(out) >= 3 * limit:
                 break
+        out.sort(key=lambda h: h.n_priced > 0 and h.n_priced_new == 0 and not license_kind)  # stable
+        out = out[:limit]
+        self._price_new(out, quantity, license_kind)
         return out
 
-    def similar(self, line_or_text: str, limit: int = 5) -> list[LineHit]:
+    def similar(self, line_or_text: str, limit: int = 5, *, quantity: int | None = None,
+                license_kind: str | None = None, platform: list[str] | None = None) -> list[LineHit]:
         """Lines «близкие по смыслу» to a line id or to a product the client named that does not exist as named
         («MDaemon Standard», «Kaspersky Total Fortress»). Tiers, each priced first:
         1. the same product line or family: sibling lines and editions («та же линейка, другая редакция»);
@@ -780,24 +922,45 @@ class Catalog:
             exclude.add(anchor.line_id)
             qt = [t for t in tokens(anchor.title) if t not in STOP_TITLE]
         else:
-            anchor, qt = self._similar_anchor(line_or_text)
+            g = self.generation(line_or_text)
+            gl = self.get_line(g["anchor"]) if g and g["anchor"] else None
+            anchor, qt = (gl, query_tokens(line_or_text)) if gl else self._similar_anchor(line_or_text)
             if anchor is None:
                 return []
         cols = ", ".join("l." + c.strip() for c in _LINE_COLS.split(","))
         seen = set(exclude)
         out: list[LineHit] = []
+        # A named generation with no priced new licence: the nearest priced new version of the same product and
+        # edition comes first («Windows 10 Pro» -> «Windows 11 Pro»). Nothing newer priced: only lines that hold
+        # every product word of the request (no Windows 11 Pro for «Windows Server 2019 Standard»).
+        gen = self.generation(line_or_text) if anchor.n_priced_new == 0 and not ASK_SPECIAL.search(line_or_text) else None
+        core_only = None
+        if gen:
+            newer = self.newer_priced(line_or_text, limit=limit)
+            for h in newer:
+                h.score = round(self._similar_rank(h, qt), 3)
+                seen.add(h.line_id)
+                out.append(h)
+            if not newer:
+                core_only = gen["core"]
 
         def add(rows, why: str, cap: int):
             hits, ids = [], set()
             for r in rows:
                 if r[0] in seen or r[0] in ids:
                     continue
+                if core_only and not all(w in tokens(r[1]) for w in core_only):
+                    continue
                 ids.add(r[0])
                 h = self._line_hit(r[:_NL])
                 h.score = round(self._similar_rank(h, qt), 3)
                 h.why = why
                 hits.append(h)
-            hits.sort(key=lambda h: (h.n_priced == 0, -h.score, -h.n_priced))
+            for h in hits:
+                if h.n_priced and not h.n_priced_new and not (license_kind or ASK_SPECIAL.search(line_or_text)):
+                    h.note = "только продление/техподдержка"
+            # a line a new buyer can buy at a price first; renewal- or support-only lines after it
+            hits.sort(key=lambda h: (h.n_priced_new == 0, h.n_priced == 0, -h.score, -h.n_priced))
             for h in hits[:cap]:
                 seen.add(h.line_id)
                 out.append(h)
@@ -805,7 +968,7 @@ class Catalog:
         fam = [anchor.line_id, *product_siblings(self, anchor.line_id, {"edition": "*"}), *edition_lines(self, anchor)]
         fam += [r[0] for r in con.execute("SELECT line_id FROM lines WHERE family_id=?", (anchor.family_id,))]
         rows = [con.execute(f"SELECT {cols} FROM lines l WHERE l.line_id=?", (x,)).fetchone() for x in dict.fromkeys(fam)]
-        add([r for r in rows if r], "та же линейка, другая редакция", limit)
+        add([r for r in rows if r], "та же линейка, другая редакция", limit - len(out))
         if len(out) < limit:
             group = self._class_group(anchor)
             same = [r for r in group if r[2] == anchor.vendor]
@@ -813,7 +976,115 @@ class Catalog:
         if len(out) < limit:
             other = [r for r in self._class_group(anchor) if r[2] != anchor.vendor]
             add(other, "другой вендор, тот же класс", limit - len(out))
-        return out[:limit]
+        out = self._platform_order(out, platform)[:limit]
+        self._price_new(out, quantity, license_kind)
+        return out
+
+    def _price_new(self, hits: list[LineHit], quantity: int | None, license_kind: str | None) -> None:
+        """price_min of each hit from the offers a new buyer can buy (or of license_kind), and the quantity pick."""
+        from .variants import quantity_fit
+
+        con = self._con()
+        for h in hits:
+            if license_kind is None:
+                pm = con.execute(
+                    "SELECT min(price_num), price FROM offers WHERE line_id=? AND price IS NOT NULL AND license_kind IN "
+                    "('new','subscription','other') AND coalesce(org_type,'') NOT IN ('academic','government','nonprofit') "
+                    "AND name NOT LIKE '%легализац%'", (h.line_id,)).fetchone()
+                h.price_min = Decimal(pm[1]) if pm and pm[0] is not None else None
+            if quantity:
+                ok, pick, _ = quantity_fit(self, h.line_id, int(quantity), license_kind)
+                h.fits_quantity = ok
+                h.price_for_quantity = pick.total if pick else None
+                h.offer_for_quantity = pick.offer.id if pick else None
+
+    # ---------- product generation (item: «windows 10 pro» -> the priced Windows 11 Pro) ----------
+    def generation(self, line_or_text: str) -> dict | None:
+        """The product generation a client names: {vendor, core (product words), version, anchor line_id}.
+        None when the text or line title holds no version (a year 19xx/20xx, a number up to 30, or x.y)."""
+        from .names import vendor_brand
+
+        line = self.get_line(line_or_text)
+        text = line.title if line else line_or_text
+        toks = query_tokens(text) if not line else tokens(text)
+        vers = [t for t in toks if _GEN_VERSION.fullmatch(t)]
+        if not vers:
+            return None
+        ver = vers[0]
+        words = [t for t in toks if t not in _GEN_STOP and not _VERSION.fullmatch(t) and t not in STOP_TITLE
+                 and not (t.isdigit() and len(t) >= 5)]
+        con = self._con()
+        cols = ", ".join("l." + c.strip() for c in _LINE_COLS.split(","))
+        if line:
+            brand = {f for t in tokens(vendor_brand(line.vendor)) for f in _forms(t)}
+            core = [w for w in words if not (_forms(w) & brand)]
+            vendor = line.vendor
+        else:
+            cand = self._gen_lines(words, cols)
+            core = [w for w in words if any(w in tokens(r[1]) for r in cand)]
+            cand = [r for r in cand if all(w in tokens(r[1]) or w in tokens(r[2]) for w in core)]
+            with_ver = Counter(r[2] for r in cand if _gen_ver(tokens(r[1]), ver) is not None)
+            if not with_ver:
+                return None
+            vendor = with_ver.most_common(1)[0][0]
+            brand = {f for t in tokens(vendor_brand(vendor)) for f in _forms(t)}
+            core = [w for w in core if not (_forms(w) & brand)]
+            same = [r for r in cand if r[2] == vendor and _gen_ver(tokens(r[1]), ver) == ver]
+            def extra(r) -> int:  # title words besides brand, product words, version and edition words
+                return sum(1 for t in tokens(r[1]) if t not in core and not (_forms(t) & brand) and t != ver
+                           and not _GEN_EDITION.fullmatch(t) and t not in STOP_TITLE)
+            same.sort(key=lambda r: (extra(r), len(tokens(r[1])), -r[6]))
+            line = self._line_hit(same[0]) if same else None
+        if not core:
+            return None
+        return {"vendor": vendor, "core": core, "version": ver, "anchor": line.line_id if line else None}
+
+    def _gen_lines(self, words: list[str], cols: str) -> list:
+        con = self._con()
+        out: dict[str, tuple] = {}
+        for w in words:
+            if len(w) < 2:
+                continue
+            for r in con.execute(f"SELECT {cols} FROM lines l WHERE lower(l.title) LIKE ? LIMIT 400", (f"%{w}%",)):
+                out[r[0]] = r
+        return list(out.values())
+
+    def newer_priced(self, line_or_text: str, limit: int = 3) -> list[LineHit]:
+        """Lines of the SAME product and edition in the same or a newer version that a new buyer can buy at a price
+        (n_priced_new > 0), nearest version first; why = «новая версия того же продукта». Same vendor, every product
+        word of the request in the title, no other edition word added when the request names one. Empty when nothing
+        is priced (the agent says so; no unrelated product)."""
+        g = self.generation(line_or_text)
+        if not g:
+            return []
+        cols = ", ".join("l." + c.strip() for c in _LINE_COLS.split(","))
+        rows = self._con().execute(f"SELECT {cols} FROM lines l WHERE l.vendor=? AND l.n_priced>0", (g["vendor"],)).fetchall()
+        named_ed = [w for w in g["core"] if _GEN_EDITION.fullmatch(w)]
+        req = float(g["version"])
+        found = []
+        for r in rows:
+            if r[0] == g["anchor"]:
+                continue
+            tt = tokens(r[1])
+            if not all(w in tt for w in g["core"]):
+                continue
+            v = _gen_ver(tt, g["version"])
+            if v is None or float(v) < req:
+                continue
+            extra_ed = [t for t in tt if _GEN_EDITION.fullmatch(t) and t not in g["core"]]
+            if named_ed and extra_ed:
+                continue  # «Windows 10 Pro» is not «Windows 11 Pro for Workstations»
+            h = self._line_hit(r)
+            if h.n_priced_new == 0:
+                continue
+            home = bool(re.search(r"для дома|home|домашн", r[1], re.I)) and not re.search(r"бизнес|business", r[1], re.I)
+            found.append(((float(v) - req, home, len(tt), h.price_min or 0), h))
+        found.sort(key=lambda x: x[0])
+        out = []
+        for _, h in found[:limit]:
+            h.why = "новая версия того же продукта"
+            out.append(h)
+        return out
 
     def _similar_anchor(self, text: str) -> tuple[LineHit | None, list[str]]:
         """The line that a free-text product name points at, and the request words. Words that no line title,
@@ -884,6 +1155,42 @@ class Catalog:
             cur = r[0]
         return None
 
+    def vendor_known(self, text: str) -> VendorHit | None:
+        """Does the text name a vendor of the feed (vendor name, its brand words, its URL slug, Russian or Latin form,
+        brand aliases: «касперский» = kaspersky, «др веб» = drweb)? Return the vendor with its number of offers,
+        priced offers and lines, else None. Lets the agent tell «вендор есть в каталоге, такого продукта нет»
+        («Kaspersky NeuroShield») from «такого вендора и продукта в каталоге нет» («Zorblax Antivirus»)."""
+        from .names import vendor_brand
+        from .search import variants as _variants
+
+        toks = tokens(fix_lookalikes(text or ""))
+        if not toks:
+            return None
+        forms: dict[str, str] = {}
+        for t in toks:
+            for v in _variants(t):
+                for f in (v, cyr2lat(v), lat2cyr(v)):
+                    forms.setdefault(f, t)
+        for a, b in zip(toks, toks[1:]):  # «др веб» -> drweb, «мой офис» -> мойофис
+            for v in [a + b, *_variants(a + b)]:
+                for f in (v, cyr2lat(v), cyr2lat(v).replace("v", "w")):
+                    forms.setdefault(f, a + " " + b)
+        con = self._con()
+        best = None
+        for vendor, slug, n_lines in con.execute("SELECT vendor, vendor_slug, count(*) FROM lines GROUP BY vendor, vendor_slug"):
+            brand = [t for t in tokens(vendor_brand(vendor)) if t not in _VENDOR_GENERIC]
+            hit = None
+            if slug and len(slug) >= 3 and slug.replace("-", "") in forms:
+                hit = forms[slug.replace("-", "")]
+            elif brand and all(len(t) >= 3 and (t in forms or cyr2lat(t) in forms) for t in brand):
+                hit = " ".join(forms.get(t) or forms.get(cyr2lat(t)) for t in brand)
+            if hit and (best is None or n_lines > best[2]):
+                best = (vendor, hit, n_lines)
+        if best is None:
+            return None
+        n, npr = con.execute("SELECT count(*), sum(price IS NOT NULL) FROM offers WHERE vendor=?", (best[0],)).fetchone()
+        return VendorHit(vendor=best[0], matched=best[1], n_offers=n, n_priced=npr or 0, n_lines=best[2])
+
     def need_categories(self, text: str) -> list[NeedHit]:
         from .needs import match_needs
 
@@ -909,6 +1216,37 @@ _SLUG_STOP = {"dlya", "для", "i", "и", "na", "на", "s", "с", "v", "в", "
               "tip", "litsenzii", "litsenziya", "license", "licence"}
 STOP_TITLE = {"для", "и", "на", "с", "в", "по", "for", "and", "the", "of", "программный", "комплекс", "программное",
               "обеспечение", "программа", "программы"}
+
+# Words of vendor names that do not name a vendor on their own.
+_VENDOR_GENERIC = {"программы", "и", "лицензии", "лаборатория", "software", "systems", "technologies", "technology", "group",
+                   "inc", "ltd", "llc", "corporation", "corp", "company", "solutions", "компания", "группа", "ооо", "ао", "the",
+                   "soft", "софт", "pro", "security", "antivirus", "антивирус", "office", "cloud", "data", "digital", "it",
+                   "labs", "lab", "international", "development", "de", "computer", "computers", "networks", "media"}
+# A product generation in a request: a year, a small version number or x.y («Windows 10», «Office 2019», «1.8»).
+_GEN_VERSION = re.compile(r"(?:19|20)\d\d|[1-9]\d?|\d+\.\d+")
+_GEN_STOP = {"сколько", "стоит", "стоимость", "цена", "цену", "купить", "нужен", "нужна", "нужно", "есть", "ли", "хочу",
+             "почем", "лицензия", "лицензии", "лицензию", "ключ", "версия", "версии", "а", "у", "вас", "какая", "какой"}
+_GEN_EDITION = re.compile(r"pro|professional|home|enterprise|education|standard|datacenter|essentials|ultimate|"
+                          r"стандартн\w*|профессиональн\w*|корпоративн\w*|server|сервер\w*|workstations?", re.I)
+# Client words that ask for a non-default licence kind: then legalization, upgrade, renewal, support or academic may lead.
+ASK_SPECIAL = re.compile(r"легализ|\bggk\b|get genuine|обновлени|апгрейд|upgrade|продлени|продлить|renewal|техподдерж|"
+                         r"поддержк|учебн|академ|образоват|вуз|школ", re.I)
+
+_ASK_KIND = [(re.compile(r"легализ|\bggk\b|get genuine", re.I), "legalization"),
+             (re.compile(r"продлени|продлить|renewal", re.I), "renewal"),
+             (re.compile(r"обновлени|апгрейд|upgrade", re.I), "upgrade"),
+             (re.compile(r"техподдерж|поддержк", re.I), "support")]
+
+
+def _gen_ver(title_toks: list[str], like: str) -> str | None:
+    """The first version token of a title with the same shape as like (a year for a year, a number for a number)."""
+    year = len(like) == 4
+    for t in title_toks:
+        if not _GEN_VERSION.fullmatch(t):
+            continue
+        if (len(t) == 4) == year and ("." in t) == ("." in like):
+            return t
+    return None
 
 
 def _forms(t: str) -> set[str]:
@@ -1007,6 +1345,7 @@ _NICHE = re.compile(r"виртуальн|облачн|cloud|систем\w* хр
 _SEAT_BASIS = re.compile(r"\bпк\b|пользовател|\bузл|\bузел|рабоч\w* (?:мест|станц)|устройств|почтов\w* (?:адрес|ящик)|"
                          r"ящик|сотрудник|компьютер|\busers?\b|\bnodes?\b|devices?|seats?|mailbox|защищаем\w* объект|"
                          r"учетн\w* запис|desktop|workstation", re.I)
+_GATEWAY = re.compile(r"gateway|шлюз|почтов|mail|exchange|spam", re.I)
 _PC = re.compile(r"\bпк\b|компьютер|ноутбук|рабоч\w* мест", re.I)
 # The client counts people or workplaces.
 _PEOPLE = re.compile(r"сотрудник|пользовател|\bпк\b|компьютер|рабоч\w* мест|человек|ящик|устройств|ноутбук|users?\b|seats?",

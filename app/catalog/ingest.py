@@ -224,6 +224,7 @@ def ingest(feed_path: str, db_path: str, verbose: bool = True) -> dict:
     con.executescript(INDEXES)
     _split_series(con, stems)
     _fill_purpose(con)
+    _seat_tiers(con)
     _build_lines(con, stems, cat_paths or {})
     con.execute("INSERT INTO meta VALUES('feed', ?)", (os.path.basename(feed_path),))
     con.execute("INSERT INTO meta VALUES('n_offers', ?)", (str(n),))
@@ -236,6 +237,46 @@ def ingest(feed_path: str, db_path: str, verbose: bool = True) -> dict:
     if verbose:
         print(json.dumps(stats, ensure_ascii=False, indent=1))
     return stats
+
+
+_TIER_OPEN = re.compile(r"and more|и более|и выше|\bminimum\b|\bот \d+ ", re.I)
+
+
+def _seat_tiers(con: sqlite3.Connection) -> int:
+    """Tier rule for a ladder of «pack» offers with no quantity range (no explicit lower bound): when the price
+    FALLS as the tier grows («2 users» 216,774, «3 users» 202,323, «5 users and more» 144,516), one шт. cannot be a
+    pack (a bigger pack never costs less): the price is per seat and «N users» / «К-во пользователей до» = N is the
+    UPPER bound of a tier. Lower bound = the previous tier of the same ladder + 1 (1 for the first); a last tier
+    named «and more» / «minimum» is open. Ladder = same line, same name with the numbers removed, same slots.
+    Return the number of offers changed."""
+    rows = con.execute(
+        "SELECT id, line_id, name, price_num, coalesce(pack_size, 1), edition, license_kind, term_months, org_type, delivery, "
+        "support_level, price_unit FROM offers WHERE price_num>0 AND (qty_max IS NULL OR qty_max=qty_min) AND "
+        "((price_unit='per_pack' AND pack_size>1) OR (price_unit='per_unit' AND band_to IS NULL AND coalesce(qty_min,1)=1))").fetchall()
+    groups: dict[tuple, list] = defaultdict(list)
+    for r in rows:
+        if r[11] == "per_unit" and N.name_pack(r[2]) != 1:
+            continue  # a one-seat tier only when the name says «1 user»
+        groups[(r[1], _TIER_OPEN.sub("", re.sub(r"\d+", "#", r[2])).strip(), *r[5:11])].append(r[:11])
+    changed = 0
+    for rs in groups.values():
+        rs.sort(key=lambda r: r[4])
+        if len(rs) < 2 or len({r[4] for r in rs}) < len(rs) or sum(1 for r in rs if r[4] > 1) < 2:
+            continue
+        if not all(b[3] < a[3] for a, b in zip(rs, rs[1:])):
+            continue
+        prev = 0
+        for i, r in enumerate(rs):
+            lo, hi = prev + 1, r[4]
+            if i == len(rs) - 1 and _TIER_OPEN.search(r[2]):
+                lo, hi = r[4], None
+            prev = r[4]
+            o = con.execute("SELECT term_months, edition FROM offers WHERE id=?", (r[0],)).fetchone()
+            dn = N.display_name(r[2], term=o[0], band=N.band_label(lo, hi, "users", "per_unit"), edition_=o[1])
+            con.execute("UPDATE offers SET price_unit='per_unit', pack_size=NULL, band_from=?, band_to=?, band_unit='users', "
+                        "qty_min=?, qty_max=?, display_name=? WHERE id=?", (lo, hi, lo, hi, dn, r[0]))
+            changed += 1
+    return changed
 
 
 # Vendors whose article series (the letters before the first dash) name different products. Dr.Web, measured on the

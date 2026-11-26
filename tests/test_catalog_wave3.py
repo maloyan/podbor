@@ -58,8 +58,10 @@ def test_mail_and_files_for_50_seats(full_cat):
 def test_mail_and_files_with_exchange_hint(full_cat):
     res = full_cat.need_variants([650, 3656], 50, text=MAIL_FILES, hints=["Exchange"])
     assert len(res) == 2 and len({r.offer.vendor for r in res}) == 2
-    assert any("почтовых серверов" in r.offer.name or "Exchange" in r.offer.name for r in res)
-    assert res[0].offer.line_id == KS_MAIL and res[0].total == Decimal("83547.00")
+    # Wave 6: the feed sells KS_MAIL only for Linux/FreeBSD («Платформа:» of all 80 offers), so an Exchange shop
+    # never gets it; the text names mail AND files, so both variants are Windows suites that cover both.
+    assert all(r.offer.line_id != KS_MAIL for r in res)
+    assert all("Windows" in r.offer.platforms or r.offer.platform_unknown for r in res)
 
 
 @pytest.mark.slow

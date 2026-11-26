@@ -62,6 +62,17 @@ BUCKETS_W4 = [
     ("ksos_all", r"Kaspersky Small Office Security", None),
 ]
 IDS_W4: set[str] = set()
+# Fix wave 6 (owner-juror facts): taken only when no rule above takes the offer, so older content stays the same.
+BUCKETS_W6 = [
+    ("spamfighter_exch", r"SPAMfighter Exchange", None),  # per-seat ladder 5-9 .. 1750-2499 + open top «от 2500 шт.»
+    ("flashback_sdk5", r"Blueberry Software FlashBack SDK 5 \(лицензия Commercial\)", None),  # price falls with users
+    ("solar_webproxy", r"Solar webProxy версии 4", 12),  # open top tier «от 20001 шт.» + registry number
+    ("maxpatrol_epp", r"MaxPatrol Endpoint Protection Platform", None),  # renewal only
+    ("ms_win_srv_2019", r"Windows Server Standard 2019", None),
+    ("ms_office_2019_2024", r"Microsoft Office (?:Standard|Professional Plus|для дома(?: и бизнеса)?) (?:2019|2024)", None),
+    ("kts_biz_all", r"Kaspersky Total Security для бизнеса", None),
+]
+IDS_W6 = {"377116", "353874", "380385", "380389", "503755", "490128", "490129", "490130"}
 
 
 def main(src: str, dst: str) -> None:
@@ -73,7 +84,9 @@ def main(src: str, dst: str) -> None:
                 break
     pats = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS]
     pats_w4 = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS_W4]
-    counts = {b: 0 for b, _, _ in BUCKETS + BUCKETS_W4} | {k: 0 for k in EXTRA} | {"ids": 0, "ids_w4": 0}
+    pats_w6 = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS_W6]
+    counts = ({b: 0 for b, _, _ in BUCKETS + BUCKETS_W4 + BUCKETS_W6} | {k: 0 for k in EXTRA}
+              | {"ids": 0, "ids_w4": 0, "ids_w6": 0})
     out = []
     for _, el in ET.iterparse(src, events=("end",)):
         if el.tag != "offer":
@@ -101,6 +114,12 @@ def main(src: str, dst: str) -> None:
         if take is None:
             take = "ids_w4" if el.get("id") in IDS_W4 else None
             for b, rx, cap in ([] if take else pats_w4):
+                if rx.search(text) and (cap is None or counts[b] < cap):
+                    take = b
+                    break
+        if take is None:
+            take = "ids_w6" if el.get("id") in IDS_W6 else None
+            for b, rx, cap in ([] if take else pats_w6):
                 if rx.search(text) and (cap is None or counts[b] < cap):
                     take = b
                     break

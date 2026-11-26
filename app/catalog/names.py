@@ -167,6 +167,8 @@ _RX_UPGRADE = re.compile(r"(?<!на )обновлени|upgrade|переход �
 _RX_SUB = re.compile(r"подписк|subscription", re.I)
 _RX_SUB_NEW = re.compile(r"лицензи\w* с подпиской", re.I)
 _RX_NEW = re.compile(r"лиценз|базов|полная версия|\bbase\b|license|коробк|бессрочн", re.I)
+# Legalization of unlicensed copies (Microsoft GGK / GGWA «Get Genuine»): not a new licence for a new buyer.
+_RX_LEGAL = re.compile(r"легализац|\bGGK\b|\bGGWA\b|get genuine", re.I)
 
 _PARAM_KIND = {
     "полная версия": "new", "базовая": "new", "лицензия": "new",
@@ -178,6 +180,8 @@ _PARAM_KIND = {
 def license_kind(name: str, params: dict[str, list[str]]) -> str:
     """Licence kind from the name first, then from the param «Тип лицензии»."""
     n = name
+    if _RX_LEGAL.search(n):
+        return "legalization"
     if _RX_CROSS.search(n):
         return "crossgrade"
     if _RX_RENEW.search(n) and not re.search(r"продлени\w* (?:технической поддержки|техподдержки|сертификата)", n, re.I):
@@ -315,6 +319,8 @@ _RX_PACK_NAME = re.compile(
     r"устройств\w*|почтов\w* ящик\w*|users?|mailbox\w*|workstations?)\b",
     re.I,
 )
+_RX_PER_SEAT = re.compile(r"\bper user\b|цена за (?:1 )?пользовател", re.I)
+_RX_SEAT_MIN = re.compile(r"(?:minimum|from|от) (\d+) (?:users?|пользовател)", re.I)
 # Upper limit of the quantity input on a shop page when the feed gives no maximum.
 SHOP_MAX_QTY = 9999
 
@@ -398,6 +404,21 @@ def bands(name: str, params: dict[str, list[str]], sales_notes: str, description
         b.price_unit = "per_unit"
         b.band_from, b.band_to = b.qty_min, b.qty_max
         b.band_unit = b.band_unit or ("users" if users else "units")
+        return b
+    if b.qty_max is None and b.qty_min > 1 and b.band_unit != "nodes":
+        # Open top tier «Кол-во от 2500 шт.»: the shop sells from 2500 шт. up, one шт. = one seat (SPAMfighter 38676:
+        # page 640 ₽/шт, quantity input 2500..9999). Not a pack of 2500.
+        b.price_unit = "per_unit"
+        b.band_from, b.band_to = b.qty_min, None
+        b.band_unit = "users" if users else "units"
+        return b
+    if _RX_PER_SEAT.search(name) and b.qty_max is None:
+        # «Minimum 5 users Yearly Plan per user», «from 21 user, per user»: a price per seat with a minimum.
+        m = _RX_SEAT_MIN.search(name)
+        lo = int(m.group(1)) if m else b.qty_min
+        b.price_unit = "per_unit"
+        b.qty_min = max(b.qty_min, lo)
+        b.band_from, b.band_to, b.band_unit = b.qty_min, None, "users"
         return b
     pack = users[0] if users else name_pack(name)
     if pack is None and b.band_unit == "nodes":
@@ -503,9 +524,9 @@ def arch(params: dict[str, list[str]], name: str = "") -> str | None:
 
 def band_label(band_from: int | None, band_to: int | None, unit: str | None, price_unit: str) -> str | None:
     """Short Russian label of a band, for display names and explain texts."""
-    if band_to is None:
-        return None
     word = {"nodes": "узлов", "units": "шт."}.get(unit or "", "пользователей")
+    if band_to is None:
+        return f"от {band_from} {word}" if price_unit == "per_unit" and band_from and band_from > 1 else None
     if price_unit == "per_unit" and band_from is not None and band_from != band_to:
         return f"{band_from}–{band_to} {word}"
     if price_unit == "per_pack":
@@ -531,3 +552,81 @@ def display_name(name: str, *, term: int | None, band: str | None, edition_: str
         return base
     parts = [p for p in (edition_, term_label(term), band) if p and p.lower() not in base.lower()]
     return f"{base} ({', '.join(parts)})" if parts else base
+
+
+# ---------- platforms (description «Платформа: a/b/c», name words «для Linux», «for Windows», «для Microsoft Exchange») ----------
+_RX_PLATFORM_DESC = re.compile(r"Платформа:\s*([^•\n]+)", re.I)
+# (family or specific label, pattern); a raw value can give a family AND a specific distro («AstraLinux» -> Linux, Astra Linux)
+PLATFORM_RULES: list[tuple[str, re.Pattern]] = [
+    ("Windows", re.compile(r"windows|\bwin(?:32|64)?\b", re.I)),
+    ("Linux", re.compile(r"linux|centos|debian|ubuntu|red ?hat|\brhel\b|suse|альт|alt ?linux|astra|ред ос|red os|рос[аa]\b|rosa|"
+                         r"мсвсфера|эльбрус|oracle linux|fedora|гослинукс|calculate|\bальт\b", re.I)),
+    ("Astra Linux", re.compile(r"astra|астра", re.I)),
+    ("Ред ОС", re.compile(r"ред ?ос|red ?os", re.I)),
+    ("Альт", re.compile(r"\bальт\b|alt ?linux|альт \d|альт сп", re.I)),
+    ("FreeBSD", re.compile(r"freebsd", re.I)),
+    ("macOS", re.compile(r"mac ?os|\bos ?x\b|\bmac\b|для mac", re.I)),
+    ("Android", re.compile(r"android", re.I)),
+    ("iOS", re.compile(r"\bios\b|ipados|iphone", re.I)),
+    ("Аврора", re.compile(r"аврора|aurora", re.I)),
+]
+_RX_PLATFORM_NAME = re.compile(r"(?:для|for|под)\s+(?:почтов\w+ серверов\s+)?(?:microsoft\s+|ms\s+)?"
+                               r"(windows|linux|mac ?os|macos|mac|android|ios|astra linux|exchange|freebsd)\b", re.I)
+
+
+def platforms(name: str, description: str | None, params: dict[str, list[str]] | None = None) -> list[str]:
+    """OS platforms an offer runs on: families (Windows, Linux, macOS, Android, iOS, FreeBSD, Аврора) and named
+    Russian distros (Astra Linux, Ред ОС, Альт); «Exchange» when the name says «для (Microsoft) Exchange».
+    Sources: the description «Платформа:» value, then platform words of the name. [] = unknown."""
+    raw: list[str] = []
+    m = _RX_PLATFORM_DESC.search(description or "")
+    if m:
+        raw += [x.strip() for x in re.split(r"[/,;]", m.group(1)) if x.strip()]
+    for v in (params or {}).get("Совместимая архитектура/платформа", []):
+        if v.strip().lower() not in NONE_VALUES:
+            raw.append(v.strip())
+    for m2 in _RX_PLATFORM_NAME.finditer(name or ""):
+        raw.append(m2.group(1))
+    out: list[str] = []
+    for r in raw:
+        if re.search(r"exchange", r, re.I):
+            out += ["Windows", "Exchange"]
+            continue
+        for label, rx in PLATFORM_RULES:
+            if rx.search(r):
+                out.append(label)
+    return list(dict.fromkeys(out))
+
+
+_HINT_MAP = {"exchange": ["Exchange", "Windows"], "windows": ["Windows"], "win": ["Windows"], "виндовс": ["Windows"],
+             "linux": ["Linux"], "линукс": ["Linux"], "astra": ["Astra Linux"], "астра": ["Astra Linux"],
+             "ред ос": ["Ред ОС"], "red os": ["Ред ОС"], "альт": ["Альт"], "macos": ["macOS"], "mac": ["macOS"],
+             "мак": ["macOS"], "android": ["Android"], "андроид": ["Android"], "ios": ["iOS"], "freebsd": ["FreeBSD"],
+             "аврора": ["Аврора"]}
+_FAMILY = {"Astra Linux": "Linux", "Ред ОС": "Linux", "Альт": "Linux", "Exchange": "Windows"}
+
+
+def platform_hint(words: list[str] | None) -> list[str]:
+    """Client words («Exchange», «Windows», «Astra») -> platform labels, the specific ones first."""
+    out: list[str] = []
+    for w in words or []:
+        low = w.lower().replace("ё", "е").strip()
+        for k, v in _HINT_MAP.items():
+            if k in low:
+                out += v
+    return list(dict.fromkeys(out))
+
+
+def platform_fit(have: list[str], want: list[str]) -> int:
+    """2 = the offer names a hinted platform (or its family for a distro hint); 1 = unknown platform;
+    0 = known platforms and none of them is a hinted one (a Linux mail server for an Exchange shop)."""
+    if not want:
+        return 1
+    if not have:
+        return 1
+    if set(have) & set(want):
+        return 2
+    fam = {_FAMILY.get(w, w) for w in want}
+    if set(have) & fam:  # the family only: 2 for a family hint, 1 for a distro hint («Linux» for «Astra»)
+        return 2 if any(_FAMILY.get(w, w) == w for w in want if _FAMILY.get(w, w) in set(have)) else 1
+    return 0

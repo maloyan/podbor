@@ -18,6 +18,22 @@ hint_words:
   шлюз: [шлюз, gateway]
   облак: [cloud, облачн, облак]
   сертификат фстэк: [фстэк, сертифицир]
+# need_variants(must_cover=[...]): what a line covers, by its own title (the composition of the vendor's edition;
+# the feed names do not list components). key: client words that name it, need ids, title patterns that cover it.
+cover_keys:
+  mail:
+    words: [почт, mail, email, exchange, спам, mail_security]
+    title: ["комплексная защита", "total security для бизнеса", "почтов", "mail security", "exchange", "spam"]
+  files:
+    words: [файл, file, файловые сервер, сервер]
+    title: ["комплексная защита", "total security для бизнеса", "endpoint security для бизнеса", "small office security", "server security suite", "файлов", "антивирус + центр управления"]
+  workstations:
+    words: [рабоч, станци, компьютер, пк, ноутбук, endpoint, endpoint_av]
+    title: ["комплексная защита", "total security для бизнеса", "endpoint security", "small office security", "desktop security", "антивирус + центр управления"]
+cover_needs:
+  mail: mail_security
+  files: endpoint_av
+  workstations: endpoint_av
 needs:
   - id: mail_security
     title: Защита почты

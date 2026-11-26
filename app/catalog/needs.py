@@ -115,3 +115,39 @@ def need_keywords(cat_ids: list[int]) -> list[str]:
         if set(n["category_ids"]) & set(cat_ids):
             out.extend(k for k in n.get("keywords", []) if k not in out)
     return out
+
+
+def cover_keys(must_cover: list[str]) -> list[tuple[str, str]]:
+    """Client needs (need ids or words: «почта», «файлы», «файловые серверы», «рабочие станции») -> (key, the client's
+    word). A word with no entry stays its own key and is covered only by a title that holds it."""
+    table = _data().get("cover_keys") or {}
+    out: list[tuple[str, str]] = []
+    for w in must_cover:
+        low = w.lower().replace("ё", "е").strip()
+        toks = tokens(low) or [low]
+        key = next((k for k, v in table.items() if low in v.get("words", []) or any(_hits(x, toks, low) for x in v.get("words", []))), None)
+        key = key or low
+        if key not in [k for k, _ in out]:
+            out.append((key, w))
+    return out
+
+
+def covers(key: str, title: str) -> bool:
+    table = _data().get("cover_keys") or {}
+    t = title.lower().replace("ё", "е")
+    pats = table.get(key, {}).get("title") or [key]
+    return any(p in t for p in pats)
+
+
+def cover_need_ids(keys: list[str]) -> list[str]:
+    table = _data().get("cover_needs") or {}
+    return list(dict.fromkeys(table[k] for k in keys if k in table))
+
+
+def text_cover(text: str | None) -> list[str]:
+    """Need words of the cover table that the client's text names («защитить почту и файлы» -> почта, файлы)."""
+    table = _data().get("cover_keys") or {}
+    toks = tokens(text or "")
+    low = " ".join(toks)
+    names = {"mail": "почта", "files": "файлы", "workstations": "рабочие станции"}
+    return [names.get(k, k) for k, v in table.items() if any(_hits(w, toks, low) for w in v.get("words", []) if len(w) >= 4)]

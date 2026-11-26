@@ -31,6 +31,7 @@ _KIND_WORDS = {
     "upgrade": "upgrade", "обновление": "upgrade", "crossgrade": "crossgrade", "cross-grade": "crossgrade",
     "переход": "crossgrade", "support": "support", "техподдержка": "support", "поддержка": "support",
     "subscription": "subscription", "подписка": "subscription", "other": "other",
+    "legalization": "legalization", "легализация": "legalization", "ggk": "legalization",
 }
 _ORG_WORDS = {
     "commercial": "commercial", "коммерческая": "commercial", "коммерческий": "commercial", "юрлицо": "commercial",
@@ -40,7 +41,8 @@ _ORG_WORDS = {
     "home": "home", "для дома": "home", "физлицо": "home",
 }
 _KIND_TEXT = {"new": "новая лицензия", "renewal": "продление", "upgrade": "обновление", "crossgrade": "переход (cross-grade)",
-              "support": "техподдержка", "subscription": "подписка", "other": "другое"}
+              "support": "техподдержка", "subscription": "подписка", "other": "другое",
+              "legalization": "легализация (GGK)"}
 _ORG_TEXT = {"commercial": "для коммерческих организаций", "academic": "для образования", "government": "для госорганизаций",
              "nonprofit": "для НКО", "home": "для дома"}
 _DIM_TEXT = {"edition": "редакция", "license_kind": "тип лицензии", "band": "количество", "term_months": "срок",
@@ -170,6 +172,8 @@ def _apply_slots(offers: list[Offer], slots: dict):
 def qty_bounds(o: Offer) -> tuple[int, int]:
     lo = o.qty_min or 1
     hi = o.qty_max if o.qty_max is not None else SHOP_MAX_QTY
+    if o.qty_max is None and lo >= SHOP_MAX_QTY:
+        hi = 10 * lo  # «от 20001 шт.» (Solar webProxy): an open tier above the page's usual 9999 limit
     return lo, max(lo, hi)
 
 
@@ -181,6 +185,8 @@ def seats_per_unit(o: Offer) -> int | None:
         return None
     if o.qty_max is not None and o.qty_max > (o.qty_min or 1):
         return 1  # a quantity range wider than 1 is a per-seat band (docs/PRICE_UNIT.md)
+    if o.qty_max is None and (o.qty_min or 1) > 1 and o.band_unit in ("users", "nodes"):
+        return 1  # an open top tier «от 2500 шт.» of a seat ladder
     if o.band_unit in ("nodes", "users") or re.search(r"\bна 1 (?:пк|пользовател|устройств|узел|компьютер|учетн\w* запис)|за 1 (?:пользовател|лиценз|учетн)|per user|"
                                                        r"для (?:одной )?рабочей станции|на 1 (?:рабочую станцию|арм)|на (?:одном|одно|1) рабоч\w* мест",
                                                        o.name, re.I):
@@ -246,7 +252,16 @@ def _rank(o: Offer):
 
 
 # ---------- default purchase (new licence, commercial organisation) ----------
-NOT_DEFAULT_KINDS = {"renewal", "upgrade", "crossgrade", "support"}
+NOT_DEFAULT_KINDS = {"renewal", "upgrade", "crossgrade", "support", "legalization"}
+# Kinds a NEW buyer can buy: a full licence, a subscription, or an unlabelled key («Windows 11 Pro FQC-10572, ключ»).
+NEW_KINDS = {"new", "subscription", "other"}
+NEW_ORGS_EXCLUDED = {"academic", "government", "nonprofit"}
+
+
+def is_new_offer(o: Offer) -> bool:
+    """A priced or unpriced offer that a new commercial buyer can buy: not renewal, upgrade, cross-grade, support or
+    legalization, not academic, government or NGO only."""
+    return o.license_kind in NEW_KINDS and o.org_type not in NEW_ORGS_EXCLUDED
 NOT_DEFAULT_ORGS = {"academic", "government", "nonprofit", "home"}
 # Add-ons to a base licence (extra disk, top-up to the end of a term, add-on modules): never the default answer.
 ADDON = re.compile(r"дополнительн\w* (?:дисков\w*|пространств\w*|модул\w*)|дозакуп|\badd-?on\b|общий диск", re.I)
@@ -387,14 +402,24 @@ def raised(fits: dict, offers: list[Offer], q: int | None) -> bool:
                                             for o in offers)
 
 
-def quantity_fit(cat: "Catalog", line_id: str, q: int) -> tuple[bool, PickResult | None, bool]:
+def new_offers(offers: list[Offer], license_kind: str | None = None) -> list[Offer]:
+    """Offers a new buyer can buy (NEW_KINDS), or the offers of the licence kind the caller names. Unlike
+    soft_defaults this does NOT fall back to renewals when a line has nothing else: such a line has no new offer."""
+    if license_kind:
+        k = _norm_slot("license_kind", license_kind)
+        return [o for o in offers if o.license_kind == k]
+    return [o for o in offers if o.license_kind in NEW_KINDS]
+
+
+def quantity_fit(cat: "Catalog", line_id: str, q: int, license_kind: str | None = None) -> tuple[bool, PickResult | None, bool]:
     """(a priced default offer of the line buys q seats with no minimum raise, the exact default pick or None,
     the fitting offers are seat licences: not per server or storage, not media kits or goods).
-    Default pick = new licence, 12 months, commercial, each applied while offers still match."""
+    Default pick = new licence, 12 months, commercial, each applied while offers still match. Only new licences
+    and subscriptions count unless license_kind is given (a renewal is never the price for a new buyer)."""
     line = cat.get_line(line_id)
     if line is None:
         return False, None, False
-    offers, _ = soft_defaults(cat._offers_of(line_id), {})
+    offers, _ = soft_defaults(new_offers(cat._offers_of(line_id), license_kind), {"license_kind": license_kind})
     fitting = [o for o in offers if o.price is not None and fit(o, q)]
     if not fitting:
         return False, None, False
@@ -407,6 +432,8 @@ def quantity_fit(cat: "Catalog", line_id: str, q: int) -> tuple[bool, PickResult
         nv = _norm_slot(k, v)
         if any(_match(o, k, nv) for o in fitting):
             s[k] = v
+    if license_kind:
+        s["license_kind"] = license_kind
     r = _pick_in(cat, line, offers, q, s)
     return True, _cheapest(r), seat  # an ambiguous default pick: its cheapest exact candidate
 
@@ -436,7 +463,7 @@ def fitting_lines(cat: "Catalog", vendor: str, q: int, *, exclude: str | None = 
     found = []
     for lid, title, cid, npr in rows:
         line = cat.get_line(lid)
-        offers, _ = soft_defaults(cat._offers_of(lid), {})
+        offers, _ = soft_defaults(new_offers(cat._offers_of(lid)), {})
         fitting = [o for o in offers if o.price is not None and fit(o, q)]
         if not fitting:
             continue
@@ -462,9 +489,11 @@ def explain_qty(o: Offer, qty: int, covers: int | None) -> str:
             return f"Пакет на {pack} {word}, 1 шт. (цена за пакет)."
         return f"Пакет на {pack} {word}, {qty} шт., всего покрывает {covers}."
     lo, hi = qty_bounds(o)
-    if o.qty_max is not None and hi > lo:
+    if (o.qty_max is not None and hi > lo) or (o.qty_max is None and lo > 1 and seats_per_unit(o)):
+        whom = {"nodes": "узлов", "users": "пользователей"}.get(o.band_unit or "", "шт.")
         what = {"nodes": "узел", "users": "пользователя"}.get(o.band_unit or "", "шт.")
-        return f"Цена за {what} в диапазоне {lo}-{hi}, {qty} шт."
+        rng = f"{lo}-{hi}" if o.qty_max is not None else f"от {lo}"
+        return f"Диапазон {rng} {whom}, цена за {what}, {qty} шт."
     if covers is None and (o.product_type == "hardware" or o.delivery == "physical"):
         return f"Цена за 1 шт., {qty} шт."
     if covers is None:
@@ -640,7 +669,21 @@ def _pick_choice(cat: "Catalog", line, rem: list[Offer], fits: dict, q_eff, note
     return priced(best, qty, cov, explain_head=", ".join(head) + ".", note=note)
 
 
-def pick_offer(cat: "Catalog", line_id: str, *, quantity: int | None = None, family: bool = True, **slots) -> PickResult:
+def platform_filter(offers: list[Offer], platform: list[str] | None) -> tuple[list[Offer], int]:
+    """Offers for the client's platform words: drop offers whose platforms are known and none is hinted; keep those
+    that name a hinted platform, else those with no platform data. Return (offers, best fit: 2 named, 1 unknown, 0 none)."""
+    from .names import platform_fit, platform_hint
+
+    want = platform_hint(platform)
+    if not want:
+        return offers, 1
+    scored = [(platform_fit(o.platforms, want), o) for o in offers]
+    top = max((f for f, _ in scored), default=0)
+    return ([o for f, o in scored if f == top] if top else []), top
+
+
+def pick_offer(cat: "Catalog", line_id: str, *, quantity: int | None = None, family: bool = True,
+               platform: list[str] | None = None, **slots) -> PickResult:
     """Exact offer for the slots and the quantity (seats or pieces). family=True: when the line has no
     offer with these values, the sibling lines of the same family are tried; line_id of the result names
     the line that holds the offer."""
@@ -652,7 +695,16 @@ def pick_offer(cat: "Catalog", line_id: str, *, quantity: int | None = None, fam
     if "edition" in slots:
         slots = {**slots, "edition": resolve_edition(cat, line, slots["edition"])}
     sibs = product_siblings(cat, line_id, slots) if family else []
-    res = _pick_in(cat, line, pool_offers(cat, [line_id, *sibs]), quantity, slots)
+    pool = pool_offers(cat, [line_id, *sibs])
+    pool, pfit = platform_filter(pool, platform)
+    if not pool:
+        have = sorted({p for o in pool_offers(cat, [line_id, *sibs]) for p in o.platforms})
+        return PickResult(status="no_match", line_id=line_id, nearest={"platforms": have},
+                          explain=(f"«{line.title}» в фиде только для платформ: {', '.join(have)}; "
+                                   f"для {', '.join(platform or [])} позиций нет."))
+    res = _pick_in(cat, line, pool, quantity, slots)
+    if platform and pfit == 1 and res.status != "no_match":
+        res.explain = f"{res.explain} Платформа в фиде не указана: уточните, что продукт подходит для {', '.join(platform)}.".strip()
     if res.offer is not None and res.offer.line_id != line_id:
         sl = cat.get_line(res.offer.line_id)
         res.line_id = res.offer.line_id
