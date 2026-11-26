@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ("README.md", "docs/FORM.md", "docs/ECONOMICS.md", "docs/PILOT.md", "docs/MODEL_CHOICE.md",
         "docs/DEPLOY.md", "docs/WEBIM.md")
 # Placeholders that stay until the submit day (links that exist only then). Everything else in {{...}} is a miss.
-ALLOWED_PLACEHOLDERS = {"COST_SHEET_URL", "REPO_URL", "STAND_URL", "MANAGER_TOKEN_FOR_JURY", "VIDEO_URL"}
+ALLOWED_PLACEHOLDERS = {"COST_SHEET_URL", "REPO_URL", "STAND_URL", "MANAGER_TOKEN_FOR_JURY", "VIDEO_URL", "STAND_MODEL"}
 
 # (pattern, why). Numbers of old runs and notes that must not reach a juror.
 STALE = [
@@ -45,6 +45,11 @@ STALE = [
     (r"(?i)в корзину", "the card links to the product page, not to the cart"),
     (r"(?i)WebIM[^.\n]{0,40}\(не сделано\)", "the Webim adapter is built (emulator-tested)"),
     (r"(?i)интеграци[яи] с WebIM[^.\n]{0,20}не сделан", "the Webim adapter is built (emulator-tested)"),
+    (r"до 8 шагов на реплику", "old loop limit: the code default is TURN_MAX_CALLS model calls per turn"),
+    (r"Инструменты \(10\)", "old tool count: app/agent/tools.py has 11 tools"),
+    (r"показывает НДС внутри цены", "the КП never computes VAT: the cell says «уточнит менеджер» (app/kp/kp.py)"),
+    (r"(?i)на том же eval", "the model rows are separate runs on separate commits, not the same eval"),
+    (r"<!-- KP_REQUISITES", "unfilled КП requisites placeholder"),
 ]
 UNTESTED_RE = re.compile(r"(?i)не\s+тестировал|not tested")
 NOT_ON_EVAL_RE = re.compile(r"(?i)не\s+прогонял|not run on (?:the )?eval|без замера на eval")

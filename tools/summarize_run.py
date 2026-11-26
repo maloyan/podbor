@@ -17,6 +17,10 @@ What a summary holds: model, provider, date, commit, suite sizes, pass counts pe
 check, fact counts, latency p50 / p90, model calls per dialog and per turn, tokens in / out, cost per dialog in RUB
 and USD with the rate, the outcomes of the real client requests, hand-off counts by reason code, the КП share, the
 failed case ids with the names of the failed checks, and the split of model calls by step for the cost sheet.
+Per turn (since 2026-11-27): how many turns used 0 / 1 / 2+ model calls (`turns_by_model_calls`), the answer path
+of each turn as eval/run.py logs it (`turns_by_path`: fast_* = rule by code, no model; one_call; multi), the turns
+where code ran a tool before the first model call (`turns_with_prefetch`), and the input tokens read from the
+provider's prompt cache (`totals.tokens_cached`).
 What it never holds: client messages, agent answers, product names, fail reasons in words.
 
 Rules (same as eval/run.py and tools/runs.py):
@@ -151,6 +155,7 @@ def summarize(recs: list[dict], *, run_id: str, provider: str | None, model: str
         kp += bool(((rec.get("result") or {}).get("observed") or {}).get("kp"))
     real = runs.real_outcomes(recs)
     cost_mean = _mean(cost)
+    per_turn = turn_calls(recs)
     return {
         "schema": SCHEMA,
         "id": run_id,
@@ -175,7 +180,10 @@ def summarize(recs: list[dict], *, run_id: str, provider: str | None, model: str
                        "llm_calls_mean": _mean(calls), "turns_mean": _mean(turns)},
         "llm_calls_per_turn": round(sum(calls) / sum(turns), 4) if sum(turns) else None,
         "totals": {"tokens_in": sum(tin), "tokens_out": sum(tout), "cost_rub": round(sum(cost), 4),
-                   "llm_calls": sum(calls)},
+                   "llm_calls": sum(calls), "tokens_cached": per_turn["tokens_cached"]},
+        "turns_by_model_calls": per_turn["by_calls"],
+        "turns_by_path": per_turn["by_path"],
+        "turns_with_prefetch": per_turn["prefetch"],
         "cost_per_dialog": {"rub": cost_mean, "usd": (round(cost_mean / eval_usd_rub, 6)
                                                       if cost_mean is not None and eval_usd_rub else None),
                             "usd_rub": eval_usd_rub},
@@ -191,6 +199,28 @@ def summarize(recs: list[dict], *, run_id: str, provider: str | None, model: str
                    for r in res if not r.get("passed")],
         "step_split": split,
     }
+
+
+def turn_calls(recs: list[dict]) -> dict:
+    """Per client turn: model calls (0 / 1 / 2+), the answer path, code prefetch, cached input tokens."""
+    by_calls = {"0": 0, "1": 0, "2+": 0}
+    by_path: dict[str, int] = {}
+    prefetch = cached = 0
+    logged = False  # runs before the code prefetch did not log `path` and `prefetch`: then both stay None
+    for rec in recs:
+        for t in rec.get("transcript") or []:
+            d = t.get("done") or {}
+            u = d.get("usage") or {}
+            k = int(u.get("calls") or 0)
+            by_calls["0" if k == 0 else "1" if k == 1 else "2+"] += 1
+            logged = logged or "path" in d
+            path = str(d.get("path") or ("no_model" if k == 0 else "one_call" if k == 1 else "multi"))
+            by_path[path] = by_path.get(path, 0) + 1
+            prefetch += bool(d.get("prefetch"))
+            cached += int(u.get("tokens_cached") or 0)
+    return {"by_calls": by_calls, "by_path": dict(sorted(by_path.items())) if logged else None,
+            "prefetch": prefetch if logged else None,
+            "tokens_cached": cached}
 
 
 def leaks(obj, path: str = "") -> list[str]:
@@ -229,7 +259,11 @@ def build(a: argparse.Namespace) -> dict:
     if rate is None:
         import cost_sheet as cs  # noqa: PLC0415
         rate = cs.env_usd_rub()
-    split = step_split(recs, Path(a.dialogs_db) if a.dialogs_db else None)
+    if a.keep_split:
+        old = Path(a.out)
+        split = json.loads(old.read_text()).get("step_split") if old.exists() else None
+    else:
+        split = step_split(recs, Path(a.dialogs_db) if a.dialogs_db else None)
     out = summarize(recs, run_id=a.id or jsonl.stem, provider=a.provider, model=(model or "").strip() or None,
                     date=date, commit=commit, eval_usd_rub=rate, source=jsonl.name, split=split)
     bad = leaks(out)
@@ -257,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="RUB per USD that the app used for cost_rub during the run (default: USD_RUB of the env)")
     ap.add_argument("--dialogs-db", default=str(ROOT / "var" / "dialogs.sqlite"),
                     help="dialogs database with the `steps` table, for the split by step (optional)")
+    ap.add_argument("--keep-split", action="store_true",
+                    help="reuse `step_split` of the existing --out file (the dialogs database of that run may be gone)")
     ap.add_argument("--check", action="store_true", help="do not write; exit 1 if --out differs")
     a = ap.parse_args(argv)
     text = dump(build(a))

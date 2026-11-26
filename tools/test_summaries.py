@@ -131,3 +131,25 @@ def test_changed_summary_number_fails_the_docs_check(tmp_path):
     r = subprocess.run([sys.executable, str(dst / "tools" / "update_readme.py"), "--check", *ARGS],
                        capture_output=True, text=True, cwd=dst, env={"PATH": "/usr/bin:/bin"})
     assert r.returncode == 1 and "out of date" in r.stdout
+
+
+def test_turn_calls_split_and_unlogged_runs():
+    recs = [{"transcript": [
+        {"done": {"usage": {"calls": 0, "tokens_in": 0}, "path": "fast_refuse", "prefetch": []}},
+        {"done": {"usage": {"calls": 1, "tokens_in": 10, "tokens_cached": 8}, "path": "one_call",
+                  "prefetch": ["catalog_search"]}},
+        {"done": {"usage": {"calls": 3, "tokens_in": 30, "tokens_cached": 20}, "path": "multi", "prefetch": []}}]}]
+    t = sr.turn_calls(recs)
+    assert t["by_calls"] == {"0": 1, "1": 1, "2+": 1}
+    assert t["by_path"] == {"fast_refuse": 1, "multi": 1, "one_call": 1}
+    assert t["prefetch"] == 1 and t["tokens_cached"] == 28
+    old = sr.turn_calls([{"transcript": [{"done": {"usage": {"calls": 2}}}]}])
+    assert old["by_calls"]["2+"] == 1 and old["prefetch"] is None and old["by_path"] is None
+
+
+def test_repository_summaries_have_turn_fields():
+    for p in SUMMARIES:
+        s = json.loads(p.read_text())
+        b = s["turns_by_model_calls"]
+        assert sum(b.values()) == s["time_s"]["n_turns"], p.name
+        assert "tokens_cached" in s["totals"]

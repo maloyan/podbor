@@ -261,8 +261,16 @@
   "tokens_in": 4108845,
   "tokens_out": 20507,
   "cost_rub": 256.1644,
-  "llm_calls": 326
+  "llm_calls": 326,
+  "tokens_cached": 3735253
  },
+ "turns_by_model_calls": {
+  "0": 2,
+  "1": 24,
+  "2+": 92
+ },
+ "turns_by_path": null,
+ "turns_with_prefetch": null,
  "cost_per_dialog": {
   "rub": 3.8813,
   "usd": 0.047153,

@@ -5,6 +5,9 @@
 - Model: anthropic/claude-haiku-5.5; mode auto; wiring {'catalog': 'real', 'kb': 'real', 'kp': 'real', 'pages': 'real'}
 - Dialogs: 69, passed 66 (95.7 %)
 - Closed with no manager: 72.5 %
+<!-- REPORT_REAL -->
+- Closed with no manager, the definition of the docs (README, docs/ECONOMICS.md): real client requests only, an offer card or a knowledge-base answer; a question or a hand-off is not closed: 26 of 40 = 65.0 % (95 % Wilson 50-78 %). The line above (72.5 %) is the eval/run.py share: all 69 dialogs, control probes included, any answer with no hand-off (a question too). Both come from the same run; the docs use the first one.
+<!-- /REPORT_REAL -->
 - Agent safe fallbacks (checker gave up): 0
 
 ## Facts (cards and money in text, checked against data/feed.xml)

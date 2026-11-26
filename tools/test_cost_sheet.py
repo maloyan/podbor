@@ -228,7 +228,7 @@ def test_loads_table_and_form(tmp_path):
     assert md.count("\n|") >= 10 and "токены" in md.lower() and "в год" in md and "Полная стоимость" in md
     assert "первый шаг агента виден клиенту через 1,8 с" in md
     f = cs.form_section4(c, _args())
-    assert 700 < len(f) < 1400
+    assert 700 < len(f) < 1900
     assert "{{" not in f and "500 × 30 минут = 250 часов" in f
 
 
@@ -241,3 +241,42 @@ def test_form_chars_skips_comments():
     import update_readme as ur  # noqa: PLC0415
     text = "x\n<!-- FORM -->\n## 1\nабв <!-- CHECK: y -->\n<!-- /FORM -->\nтут нет"
     assert ur.form_chars(text) == len("## 1\nабв")
+
+
+def test_cache_rows_show_list_price_and_keep_the_total(tmp_path):
+    run = _run(tmp_path)
+    tot = run["totals"]
+    # billed = new input and output at list + cached input at 0.1 × list, in eval RUB (rate 80)
+    cached = int(tot["tokens_in"] * 0.8)
+    pin, pout = MODELS["presets"][next(iter(MODELS["presets"]))]["price_in"], None
+    c0 = cs.compute(run, MODELS, 80.0)
+    pin, pout = c0["price_in_list"], c0["price_out_list"]
+    usd = ((tot["tokens_in"] - cached) * pin + cached * pin * 0.1 + tot["tokens_out"] * pout) / 1e6
+    run = {**run, "totals": {**tot, "cost_rub": usd * 80.0},
+           "per_dialog": {**run["per_dialog"], "cost_rub_mean": usd * 80.0 / run["n_dialogs"]}}
+    c = cs.compute(run, MODELS, 80.0, eval_usd_rub=80.0, tokens_cached=cached)
+    assert c["cache_rows"] and len(c["sheet"]) == 2
+    assert c["sheet"][0]["price_in"] == pin and c["sheet"][1]["price_in_formula"] == "=F9*0.1"
+    assert c["sheet_rub"] == pytest.approx(c["measured_rub"], rel=1e-6)
+    out = tmp_path / "out.xlsx"
+    cs.fill_template(_template(tmp_path), out, c)
+    assert cs.sheet_total_from_xlsx(out) == pytest.approx(c["measured_rub"], rel=1e-4)
+    cs.recalc_xml(out, 80.0)
+    assert cs.cached_total(out) == pytest.approx(c["measured_rub"], rel=1e-4)
+
+
+def test_gpus_needed_formula():
+    q = cs.gpus_needed(15000, 6.33)
+    assert q["per_hour"] == pytest.approx(100.0)
+    assert q["load"] == pytest.approx(100 * 6.33 * cs.GPU_S_PER_CALL / 3600)
+    assert q["n"] == 2 and q["rho"] <= cs.RHO_TARGET
+    assert cs.gpus_needed(83, 6.33)["n"] == 1
+
+
+def test_rf_and_capacity_tables(tmp_path):
+    c = cs.compute(_run(tmp_path), MODELS, 80.0)
+    c["alts"] = []
+    md = cs.rf_md(c, _args())
+    assert "Чистый эффект" in md and "Окупаемость" in md and "Вывод по нагрузкам" in md
+    cap = cs.capacity_md(c)
+    assert "закон Литтла" in cap and cap.count("\n|") >= 2

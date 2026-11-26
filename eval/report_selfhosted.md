@@ -5,6 +5,9 @@
 - Model: /models/Qwen3.8-27B-UD-Q4_K_XL.gguf; mode auto; wiring {'catalog': 'real', 'kb': 'real', 'kp': 'real', 'pages': 'real'}
 - Dialogs: 69, passed 65 (94.2 %)
 - Closed with no manager: 49.3 %
+<!-- REPORT_REAL -->
+- Closed with no manager, the definition of the docs (README, docs/ECONOMICS.md): real client requests only, an offer card or a knowledge-base answer; a question or a hand-off is not closed: 16 of 40 = 40.0 % (95 % Wilson 26-55 %). The line above (49.3 %) is the eval/run.py share: all 69 dialogs, control probes included, any answer with no hand-off (a question too). Both come from the same run; the docs use the first one.
+<!-- /REPORT_REAL -->
 - Agent safe fallbacks (checker gave up): 1
 
 ## Facts (cards and money in text, checked against data/feed.xml)

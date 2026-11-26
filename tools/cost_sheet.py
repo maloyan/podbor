@@ -28,9 +28,13 @@ Sources (nothing is hard-coded except the assumptions below, each with a flag):
   model contours (made from their JSONL; the reports eval/report_gigachat.md, eval/report_selfhosted.md hold the
   same numbers).
 
-The template formula is C*(D*F+E*G)/1e6*rate, with no cache term. The tool writes the EFFECTIVE input price
-(billed cost minus output at list price, divided by input tokens), so the sheet reproduces the measured cost per
-dialog within 5 %. After the fill, LibreOffice (headless) recalculates the formulas, so the file carries cached
+The template formula is C*(D*F+E*G)/1e6*rate, with no cache term. When the run summary holds the cached input
+tokens (`totals.tokens_cached`, the provider's own counter) and the sheet has one total row, the tool writes TWO rows:
+row 9 = new input tokens and output at the LIST price, row 10 = input read from the prompt cache, price cell
+`=F9*0.1` (cache read = 0.1 × input price, CACHE_READ_FACTOR). So the price cells show the list price and the cache
+discount is a visible factor; the sum still reproduces the billed cost per dialog (checked within 5 %). With no
+cached count (an old summary), or with a split by step, the tool writes the EFFECTIVE input price instead (billed
+cost minus output at list price, divided by input tokens). After the fill, LibreOffice (headless) recalculates the formulas, so the file carries cached
 values; without LibreOffice the tool writes the cached values into the sheet XML itself (`--recalc xml`).
 """
 from __future__ import annotations
@@ -72,7 +76,7 @@ ORG_MODEL_OK_HALF_YEAR = (5000.0, 7000.0)
 DAYS_MONTH = 30.0
 OWNER_REQUESTS, OWNER_MIN = 500, 30.0  # the owner's baseline at the kick-off: «сокращаем 500 умножить на 30»
 TEAM = (6, 8)                          # support team, also serves mail (owner at the kick-off)
-CACHE_READ_FACTOR = 0.1  # Anthropic prompt-cache read price = 0.1 × input price; used only for the implied share
+CACHE_READ_FACTOR = 0.1  # Anthropic prompt-cache read price = 0.1 × input price (the cache row of the sheet)
 
 # Assumptions (docs/ECONOMICS.md names the source of each; CLI flags change them).
 SERVER_RUB_MONTH = 5480.0      # Timeweb Cloud MSK Ultra 50: 2 vCPU, 4 GB, 50 GB NVMe (timeweb.cloud, 2026-11-26)
@@ -85,6 +89,16 @@ OPS_HOURS_MONTH = 8.0          # monitoring, feed checks, model and prompt updat
 # Own contour, one RTX 3090 (docs/MODEL_CHOICE.md, estimates): used card + share of a server 150 000 ₽ / 36 months,
 # idle power 100 W 24/7 at 9 ₽/kWh, about 21 s of GPU at 0.45 kW per dialog.
 OWN_HW_RUB_MONTH, OWN_IDLE_RUB_MONTH, OWN_RUB_PER_DIALOG = 4200.0, 650.0, 0.03
+# Own contour, rented: a GPU server in an RF cloud (public price page, read 2026-11-26; VAT not stated there).
+GPU_RENT_RUB_MONTH = 50932.80
+GPU_RENT_SRC = ("immers.cloud (свой ЦОД в Москве), конфигурация rtx3090-1.8.32.160: 8 vCPU, 32 ГБ, 160 ГБ, "
+                "1 × RTX 3090; 70,74 ₽ в час, 50 932,80 ₽ в месяц; https://immers.cloud/gpu/3090/, прочитано "
+                "26.11.2026; НДС на странице не указан")
+# Queue estimate for the own contour: one GPU serves ONE dialog turn at a time (llama.cpp, docs/MODEL_CHOICE.md).
+GPU_S_PER_CALL = 3.3     # server time per model call, p50 over 471 calls (measured, docs/MODEL_CHOICE.md)
+WORK_HOURS_DAY = 10.0    # dialogs come in 10 hours of a day (assumption)
+PEAK_FACTOR = 2.0        # the busiest hour has 2 × the mean hourly flow (assumption)
+RHO_TARGET = 0.5         # target GPU load in the busiest hour; at 0.5 the mean wait in a queue ≈ one service time
 
 ALT_RUNS = (
     {"key": "gigachat", "label": "GigaChat-2-Max", "contour": "облако в РФ (Сбер)",
@@ -218,16 +232,19 @@ def alt_runs(loads: tuple[int, ...], own: tuple[float, float, float] = (OWN_HW_R
         r = {"cost_rub": s["per_dialog"]["cost_rub_mean"]}
         real = real_from_summary(s)
         if a["cost"] == "own":
-            fixed = own[0] + own[1]
-            rub = {L: own[2] + fixed / L for L in loads}
-            month = {L: fixed + own[2] * L for L in loads}
+            # cards by the queue estimate (gpus_needed): one card at A and B, more at C
+            ncard = {L: gpus_needed(L, s["per_dialog"]["llm_calls_mean"])["n"] for L in loads}
+            month = {L: ncard[L] * (own[0] + own[1]) + own[2] * L for L in loads}
+            rub = {L: month[L] / L for L in loads}
         else:
             rub = {L: r["cost_rub"] for L in loads}
             month = {L: r["cost_rub"] * L for L in loads}
         out.append({**a, "commit": s.get("commit"), "date": s.get("date"),
                     "n": s["n_dialogs"], "passed": s["passed"], "facts": s.get("facts") or {},
                     "p50": s["time_s"]["answer_p50"], "p90": s["time_s"]["answer_p90"], "rub": rub, "month": month,
-                    "tokens_in": s["per_dialog"]["tokens_in_mean"], "real": real})
+                    "tokens_in": s["per_dialog"]["tokens_in_mean"], "real": real,
+                    "calls": s["per_dialog"]["llm_calls_mean"], "turns": s["per_dialog"]["turns_mean"],
+                    "turn_calls": s.get("turns_by_model_calls"), "n_turns": s["time_s"].get("n_turns")})
     return out
 
 
@@ -238,7 +255,7 @@ def compute(run: dict, models: dict, usd_rub: float, *, eval_usd_rub: float | No
             extra: list[dict] | None = None, server_rub: float = SERVER_RUB_MONTH,
             skip: tuple[str, ...] = (), real: dict | None = None,
             loads: tuple[int, ...] = LOADS, days_month: float = DAYS_MONTH,
-            split: tuple[list[dict], str] | None = None) -> dict:
+            split: tuple[list[dict], str] | None = None, tokens_cached: int | None = None) -> dict:
     n = run["n_dialogs"]
     name, preset = preset_for(models, run["model"])
     eval_rate = eval_usd_rub or run.get("usd_rub") or env_usd_rub() or models.get("usd_rub_default", 80.0)
@@ -258,6 +275,17 @@ def compute(run: dict, models: dict, usd_rub: float, *, eval_usd_rub: float | No
                       "tokens_in": r["tokens_in"] / r["calls"], "tokens_out": r["tokens_out"] / r["calls"],
                       "price_in": eff_in, "price_out": pout, "currency": cur,
                       "measured_rub": r["cost_rub"] * to_cur * to_rub / n})
+    cache_rows = bool(tokens_cached) and len(rows) == 1 and 0 < tokens_cached <= tot["tokens_in"]
+    if cache_rows:
+        calls = tot["llm_calls"]
+        sheet = [{"step": "Все вызовы модели: новые токены входа и выход (прайс)", "model": run["model"],
+                  "calls": calls / n, "tokens_in": (tot["tokens_in"] - tokens_cached) / calls,
+                  "tokens_out": tot["tokens_out"] / calls, "price_in": pin, "price_out": pout, "currency": cur},
+                 {"step": f"Те же вызовы: вход из кэша промпта (цена = {fmt(CACHE_READ_FACTOR, 1)} × прайс)",
+                  "model": run["model"], "calls": calls / n, "tokens_in": tokens_cached / calls, "tokens_out": 0,
+                  "price_in": pin * CACHE_READ_FACTOR, "price_out": pout, "currency": cur,
+                  "price_in_formula": f"=F9*{CACHE_READ_FACTOR}"}]
+        note += f"; cache rows: {tokens_cached} of {tot['tokens_in']} input tokens from the prompt cache"
     sheet_rub = sum(row_rub(s, usd_rub) for s in sheet)
     measured_rub = run["per_dialog"]["cost_rub_mean"] * to_cur * to_rub
     list_rub = (tot["tokens_in"] * pin + tot["tokens_out"] * pout) / 1e6 / n * to_rub
@@ -293,7 +321,8 @@ def compute(run: dict, models: dict, usd_rub: float, *, eval_usd_rub: float | No
         "calls_per_dialog": tot["llm_calls"] / n, "turns_per_dialog": run["per_dialog"].get("turns_mean"),
         "cost_p90_rub": run["per_dialog"].get("cost_rub_p90", 0) * to_cur * to_rub,
         "price_in_list": pin, "price_out_list": pout, "price_in_effective": eff_in,
-        "implied_cache_share": implied_cache,
+        "implied_cache_share": implied_cache, "cache_rows": cache_rows,
+        "cached_share": (tokens_cached / tot["tokens_in"]) if tokens_cached else None,
         "sheet": sheet, "split_note": note,
         "sheet_rub": sheet_rub, "measured_rub": measured_rub, "list_rub": list_rub,
         "check_ok": abs(sheet_rub - measured_rub) <= 0.05 * measured_rub if measured_rub else sheet_rub == 0,
@@ -436,7 +465,7 @@ def closed_line(c: dict) -> str:
 
 def comment_lines(c: dict) -> list[str]:
     own = next((a for a in c.get("alts") or [] if a["key"] == "own"), None)
-    own_txt = (f"Свой контур: Qwen3.8-27B на 1 RTX 3090, {own['passed']}/{own['n']} на том же eval, около "
+    own_txt = (f"Свой контур: Qwen3.8-27B на 1 RTX 3090, {own['passed']}/{own['n']} на eval (commit {own['commit']}), около "
                f"{fmt(own['month'][c['loads'][0]], 0)} ₽/мес (оборудование + электричество, оценка), данные не "
                f"покидают контур." if own else "Свой контур: docs/MODEL_CHOICE.md.")
     return [
@@ -444,8 +473,13 @@ def comment_lines(c: dict) -> list[str]:
          f"{OWNER_REQUESTS} обращений за полгода ({ORG_SRC}), модель {rub(c['measured_rub'] * OWNER_REQUESTS)} за "
          f"полгода; карточка и слайд: масштаб. Прогон eval {c['date'][:10]}, commit {c['commit']}, "
          f"{c['n_dialogs']} диалогов, {c['model']}."),
+        (f"Цены в F и G: прайс OpenRouter {fmt(c['price_in_list'], 2)} $ вход и {fmt(c['price_out_list'], 2)} $ выход "
+         f"за 1 млн (openrouter.ai/api/v1/models, 26.11.2026). Строка 10: вход из кэша промпта, {pct(c['cached_share'], 0)} "
+         f"токенов входа, цена F10 = F9 × {fmt(CACHE_READ_FACTOR, 1)}. Токены и кэш: счётчик usage, который API "
+         f"провайдера возвращает на каждый вызов, сумма по прогону. Курс: ЦБ РФ на 26.11.2026. Сервер 2 vCPU/4 ГБ "
+         f"{fmt(c['server_rub_month'], 0)} ₽/мес отдельно.") if c.get("cache_rows") else
         (f"Цена входа эффективная: {fmt(c['price_in_effective'], 4)} $ за 1 млн при замеренной доле кэша промпта "
-         f"≈{c['implied_cache_share'] * 100:.0f} % (счёт провайдера usage.cost); по прайсу без кэша "
+         f"≈{c['implied_cache_share'] * 100:.0f} % (счётчик usage провайдера); по прайсу без кэша "
          f"({fmt(c['list_rub'], 2)} ₽ за диалог). Сервер 2 vCPU/4 ГБ {fmt(c['server_rub_month'], 0)} ₽/мес отдельно."),
         own_txt + " Токены в день, люди, окупаемость: docs/ECONOMICS.md.",
     ]
@@ -467,13 +501,24 @@ def fill_template(template: Path, out: Path, c: dict) -> None:
         ws[f"C{i}"] = round(s["calls"], 4)
         ws[f"D{i}"] = round(s["tokens_in"])
         ws[f"E{i}"] = round(s["tokens_out"])
-        ws[f"F{i}"] = round(s["price_in"], 6)
+        ws[f"F{i}"] = s.get("price_in_formula") or round(s["price_in"], 6)
         ws[f"G{i}"] = s["price_out"]
         ws[f"H{i}"] = "$" if s["currency"] == "USD" else "₽"
     for i, line in enumerate(comment_lines(c), start=17):
         ws[f"A{i}"] = line
     out.parent.mkdir(parents=True, exist_ok=True)
     wb.save(out)
+
+
+def _num(ws, ref: str) -> float:
+    """Cell value as a number; a price cell may hold the cache formula `=F<row>*<factor>`."""
+    v = ws[ref].value
+    if isinstance(v, str):
+        m = re.fullmatch(r"=F(\d+)\*([0-9.]+)", v.strip())
+        if not m:
+            raise SystemExit(f"{ref}: unexpected formula {v!r}")
+        return float(ws[f"F{m.group(1)}"].value) * float(m.group(2))
+    return float(v)
 
 
 def sheet_total_from_xlsx(path: Path) -> float:
@@ -486,7 +531,7 @@ def sheet_total_from_xlsx(path: Path) -> float:
         if ws[f"C{i}"].value in (None, ""):
             continue
         s = {"calls": ws[f"C{i}"].value, "tokens_in": ws[f"D{i}"].value, "tokens_out": ws[f"E{i}"].value,
-             "price_in": ws[f"F{i}"].value, "price_out": ws[f"G{i}"].value,
+             "price_in": _num(ws, f"F{i}"), "price_out": ws[f"G{i}"].value,
              "currency": "USD" if ws[f"H{i}"].value == "$" else "RUB"}
         total += row_rub(s, rate)
     return total
@@ -523,9 +568,10 @@ def recalc_soffice(path: Path, soffice: str) -> None:
 
 
 def recalc_xml(path: Path, usd_rub: float) -> None:
-    """No LibreOffice: compute I8:I13 by the template formula and write them as cached <v> values in the sheet XML.
+    """No LibreOffice: compute I8:I13 (and a formula price cell) by the template formula and write them as cached
+    <v> values in the sheet XML.
 
-    Only the <c> elements of I8..I13 change; styles, merges and validation stay byte for byte."""
+    Only the <c> elements of I8..I13 and of a formula price cell change; styles, merges and validation stay byte for byte."""
     import openpyxl  # noqa: PLC0415
     ws = openpyxl.load_workbook(path)["Расчёт"]
     vals: dict[str, float | str] = {}
@@ -535,8 +581,10 @@ def recalc_xml(path: Path, usd_rub: float) -> None:
             vals[f"I{i}"] = ""
             continue
         s = {"calls": ws[f"C{i}"].value, "tokens_in": ws[f"D{i}"].value, "tokens_out": ws[f"E{i}"].value,
-             "price_in": ws[f"F{i}"].value, "price_out": ws[f"G{i}"].value,
+             "price_in": _num(ws, f"F{i}"), "price_out": ws[f"G{i}"].value,
              "currency": "USD" if ws[f"H{i}"].value == "$" else "RUB"}
+        if isinstance(ws[f"F{i}"].value, str):
+            vals[f"F{i}"] = s["price_in"]
         vals[f"I{i}"] = row_rub(s, usd_rub)
         if i >= 9:
             total += vals[f"I{i}"]
@@ -625,15 +673,16 @@ def models_md(c: dict) -> str:
     Ls = c["loads"]
     head = " | ".join(f"₽ в месяц, {LOAD_NAMES[i]}" for i in range(len(Ls)))
     out = [f"| Модель и контур | Прошли проверки | Неверных фактов | Закрыто на реальных запросах (95 % интервал) "
-           f"| Ответ p50 / p90 | ₽ за диалог | {head} | Прогон |",
-           "|---|---|---|---|---|---|" + "---|" * len(Ls) + "---|"]
+           f"| Ответ p50 / p90 (эта модель) | ₽ за диалог | {head} | Прогон: дата, commit | Случаев eval |",
+           "|---|---|---|---|---|---|" + "---|" * len(Ls) + "---|---|"]
     r = c.get("real")
     real_txt = f"{pct(r['closed_share'], 0)} ({pct_range(r['ci_low'], r['ci_high'])})" if r else "н/д"
     t = c["time_s"]
     out.append(f"| {c['model'].split('/')[-1]}, облако за рубежом (по умолчанию) | {c['passed']}/{c['n_dialogs']} | "
                f"{(c['facts'] or {}).get('wrong', 0)} из {(c['facts'] or {}).get('stated', 0)} | {real_txt} | "
                f"{fmt(t.get('answer_p50', 0), 1)} / {fmt(t.get('answer_p90', 0), 1)} с | {fmt(c['measured_rub'], 2)} | "
-               + " | ".join(fmt(c["measured_rub"] * L, 0) for L in Ls) + f" | {c['date'][:10]}, `{c['commit']}` |")
+               + " | ".join(fmt(c["measured_rub"] * L, 0) for L in Ls) + f" | {c['date'][:10]}, `{c['commit']}` | "
+               f"{c['n_dialogs']} |")
     for a in c.get("alts") or []:
         ar = a.get("real")
         ar_txt = f"{pct(ar['closed_share'], 0)} ({pct_range(ar['ci_low'], ar['ci_high'])})" if ar else "н/д"
@@ -642,16 +691,30 @@ def models_md(c: dict) -> str:
         out.append(f"| {a['label']}, {a['contour']} | {a['passed']}/{a['n']} | {a['facts'].get('wrong', 0)} из "
                    f"{a['facts'].get('stated', 0)} | {ar_txt} | {fmt(a['p50'], 1)} / {fmt(a['p90'], 1)} с | {per} | "
                    + " | ".join(fmt(a["month"][L], 0) for L in Ls)
-                   + f" | {(a.get('date') or '')[:10]}, `{a.get('commit') or 'н/д'}` |")
+                   + f" | {(a.get('date') or '')[:10]}, `{a.get('commit') or 'н/д'}` | {a['n']} |")
     out.append("")
-    out.append(f"Цена: по умолчанию счёт провайдера с кэшем промпта; GigaChat {ALT_RUNS[0]['price']}; своя модель: "
+    out.append(runs_note(c))
+    out.append(f"Цена: по умолчанию счётчик usage провайдера (стоимость каждого вызова в ответе API) с кэшем промпта; GigaChat {ALT_RUNS[0]['price']}; своя модель: "
                f"оборудование {fmt(OWN_HW_RUB_MONTH, 0)} ₽ и простой {fmt(OWN_IDLE_RUB_MONTH, 0)} ₽ в месяц плюс "
                f"{fmt(OWN_RUB_PER_DIALOG, 2)} ₽ электричества на диалог (оценка, docs/MODEL_CHOICE.md). Сервер "
                f"приложения {fmt(c['server_rub_month'], 0)} ₽ в месяц нужен во всех трёх вариантах и в таблицу не входит. "
                f"«Закрыто» = карточка или ответ из базы знаний на реальных запросах; вопрос клиенту не считается. "
-               f"Одна RTX 3090 безопасно ведёт 1 диалог за раз, 2 максимум (замер, docs/MODEL_CHOICE.md); для "
-               f"пиков нагрузки C нужна очередь или вторая карта.")
+               f"Одна RTX 3090 безопасно ведёт 1 диалог за раз, 2 максимум (замер, docs/MODEL_CHOICE.md); число карт "
+               f"при каждой нагрузке — по оценке очереди, раздел I docs/ECONOMICS.md.")
     return "\n".join(out)
+
+
+def runs_note(c: dict) -> str:
+    """One sentence: the rows are separate runs on separate commits; which run has fewer cases and which ones."""
+    alts = c.get("alts") or []
+    commits = {c["commit"], *(a.get("commit") for a in alts)}
+    short = [a for a in alts if a["n"] != c["n_dialogs"]]
+    txt = (f"Строки — {1 + len(alts)} отдельных прогона на {len(commits)} разных commit, а не один прогон: код агента "
+           f"менялся между ними.")
+    for a in short:
+        txt += (f" В прогоне {a['label'].split(',')[0]} {a['n']} случаев, а не {c['n_dialogs']}: в нём нет "
+                f"{c['n_dialogs'] - a['n']} контрольных проб о карточке товара (`c-page-*`), их добавили позже.")
+    return txt
 
 
 def outcomes_md(c: dict) -> str:
@@ -730,14 +793,18 @@ def loads_md(c: dict, args) -> str:
     out.append("")
     out.append(f"Токены = токены на диалог из прогона ({fmt(c['tokens_in_per_dialog'], 0)} вход, "
                f"{fmt(c['tokens_out_per_dialog'], 0)} выход) × диалогов в день, месяц = {c['days_month']:.0f} дней. "
-               f"Модель = счёт провайдера, {fmt(c['measured_rub'], 2)} ₽ за диалог. Сервер "
+               f"Модель = счётчик usage провайдера, {fmt(c['measured_rub'], 2)} ₽ за диалог. Сервер "
                f"{fmt(c['server_rub_month'], 0)} ₽ в месяц при всех нагрузках. Час человека с взносами "
                f"{fmt(lo['hourly'], 0)}-{fmt(hi['hourly'], 0)} ₽: наше допущение. Низкий сценарий: 15 минут и нижняя "
                f"ставка, высокий: 30 минут и верхняя.")
     if t.get("first_work_event_p50") is not None and t.get("answer_p50") is not None:
         out.append("")
-        out.append(f"Скорость: первый шаг агента виден клиенту через {fmt(t['first_work_event_p50'], 1)} с (p50), "
+        alt_t = "; ".join(f"{a['label'].split(',')[0]}: p50 {fmt(a['p50'], 1)} с, p90 {fmt(a['p90'], 1)} с"
+                          for a in c.get("alts") or [])
+        out.append(f"Скорость модели по умолчанию ({c['model'].split('/')[-1]}): первый шаг агента виден клиенту через "
+                   f"{fmt(t['first_work_event_p50'], 1)} с (p50), "
                    f"полный ответ через {fmt(t['answer_p50'], 1)} с (p50), {fmt(t.get('answer_p90', 0), 1)} с (p90). "
+                   + (f"Полный ответ других контуров: {alt_t}. " if alt_t else "") +
                    f"Сейчас менеджер отвечает в чате примерно через 2 минуты (кик-офф 26.11.2026). Колонка A — "
                    f"основной случай, B и C — масштаб.")
     return "\n".join(out)
@@ -759,7 +826,7 @@ def headline_md(c: dict) -> str:
     g, o = alts.get("gigachat"), alts.get("own")
     t = c.get("time_s") or {}
     parts = [f"Нагрузка: {OWNER_REQUESTS} обращений за полгода, около {fmt(c['loads'][0], 0)} в месяц ({ORG_SRC}). "
-             f"Модель по умолчанию стоит {fmt(c['measured_rub'], 2)} ₽ за диалог (счёт провайдера), то есть "
+             f"Модель по умолчанию стоит {fmt(c['measured_rub'], 2)} ₽ за диалог (счётчик usage провайдера), то есть "
              f"{rub(hy['default'])} за полгода. Организатор на вопрос участника о цене модели ответил «5-7 тыс на "
              f"полгода — OK» ({ORG_SRC}); наш расход в {fmt(lo_ok / hy['default'], 0)} раз ниже нижней границы."]
     if g:
@@ -793,7 +860,7 @@ def economics_md(c: dict, args) -> str:
                     f"{fmt(c['turns_per_dialog'] or 0, 2)} / {fmt(c['calls_per_dialog'], 2)}"),
                    ("Токены на диалог, вход / выход",
                     f"{fmt(c['tokens_in_per_dialog'], 0)} / {fmt(c['tokens_out_per_dialog'], 0)}"),
-                   ("Модель на диалог, среднее / p90 (счёт провайдера, с кэшем)",
+                   ("Модель на диалог, среднее / p90 (счётчик usage провайдера, с кэшем)",
                     f"{fmt(c['measured_rub'], 2)} ₽ / {fmt(c['cost_p90_rub'], 2)} ₽"),
                    ("То же по прайсу без кэша (расчёт)", f"{fmt(c['list_rub'], 2)} ₽"),
                    ("Факты в ответах: названо / неверно / выдумано",
@@ -844,48 +911,241 @@ def economics_md(c: dict, args) -> str:
     s.append(models_md(c))
     s.append("\n### H. Другие модели по прайсу (на eval не прогонялись)\n")
     s.append(cost_table_md(c))
+    s.append("\n### I. Контуры с данными в РФ рядом с моделью по умолчанию: три нагрузки\n")
+    s.append(rf_md(c, args))
     s.append(f"\nКоманда: `make docs`. Своя ставка заказчика: `uv run python tools/cost_sheet.py --usd-rub "
              f"{c['usd_rub']} --rate <₽ в час с взносами> --economics`.")
     return "\n".join(s)
 
 
-def form_section4(c: dict, args) -> str:
-    """Section 4 of docs/FORM.md (about 1 100-1 400 characters), every number from this run."""
+# ---------- contours that keep the data in Russia ----------
+
+def gpus_needed(L: float, calls_per_dialog: float, days: float = DAYS_MONTH) -> dict:
+    """Queue estimate for the own contour: GPUs so that the busiest hour loads each GPU to at most RHO_TARGET."""
+    service = calls_per_dialog * GPU_S_PER_CALL                     # GPU seconds per dialog
+    per_hour = L / days / WORK_HOURS_DAY * PEAK_FACTOR              # dialogs in the busiest hour
+    load = per_hour * service / 3600                                # GPU-hours per hour (Erlang)
+    n = max(1, -(-load // RHO_TARGET)) if load > 0 else 1
+    n = int(n)
+    return {"service_s": service, "per_hour": per_hour, "load": load, "n": n, "rho": load / n}
+
+
+def contours(c: dict, args) -> list[dict]:
+    """Four ways to run the model, each with its measured closed share and its monthly model cost per load."""
+    alts = {a["key"]: a for a in c.get("alts") or []}
     Ls = c["loads"]
+    out = [{"key": "default", "label": f"{c['model'].split('/')[-1]}, облако за рубежом (демо)", "real": c.get("real"),
+            "per_dialog": {L: c["measured_rub"] for L in Ls}, "month": {L: c["measured_rub"] * L for L in Ls},
+            "p50": (c.get("time_s") or {}).get("answer_p50"), "p90": (c.get("time_s") or {}).get("answer_p90"),
+            "note": "счётчик usage провайдера, с кэшем промпта"}]
+    g = alts.get("gigachat")
+    if g:
+        out.append({"key": "gigachat", "label": "GigaChat-2-Max, облако Сбера в РФ", "real": g.get("real"),
+                    "per_dialog": dict(g["rub"]), "month": {L: g["rub"][L] * L for L in Ls},
+                    "p50": g["p50"], "p90": g["p90"],
+                    "note": "токены прогона × 650 ₽ за 1 млн с НДС; токены из кэша не оплачиваются"})
+    o = alts.get("own")
+    if o:
+        q = {L: gpus_needed(L, o["calls"], c["days_month"]) for L in Ls}
+        hw = {L: q[L]["n"] * (OWN_HW_RUB_MONTH + OWN_IDLE_RUB_MONTH) + OWN_RUB_PER_DIALOG * L for L in Ls}
+        rent = {L: q[L]["n"] * GPU_RENT_RUB_MONTH for L in Ls}
+        base = {"real": o.get("real"), "p50": o["p50"], "p90": o["p90"], "gpus": q}
+        out.append({"key": "own_hw", "label": "Qwen3.8-27B, своя RTX 3090, амортизация", **base,
+                    "per_dialog": {L: hw[L] / L for L in Ls}, "month": hw,
+                    "note": "карта и доля сервера 150 000 ₽ / 36 мес + простой 650 ₽ + 0,03 ₽ на диалог (оценка)"})
+        out.append({"key": "own_rent", "label": "Qwen3.8-27B, аренда GPU в облаке РФ", **base,
+                    "per_dialog": {L: rent[L] / L for L in Ls}, "month": rent,
+                    "note": "аренда 1 × RTX 3090 в РФ, прайс; электричество внутри"})
     h = human(c, **_hkw(args))
-    k = {L: load_costs(c, L) for L in Ls}
+    for x in out:
+        share = (x["real"] or {}).get("closed_share", 0.0)
+        x["share"] = share
+        for tag in ("low", "high"):
+            hh = h[tag]
+            res = {}
+            for L in Ls:
+                full = x["month"][L] + c["server_rub_month"] + hh["people"]
+                hours = share * hh["minutes"] / 60 * L
+                saving = hours * hh["hourly"]
+                res[L] = {"full": full, "hours": hours, "saving": saving, "net": saving - full,
+                          "break_even": full / (L * hh["minutes"] / 60 * hh["hourly"])}
+            x[tag] = res
+    return out
+
+
+def rf_md(c: dict, args) -> str:
+    """Section I of docs/ECONOMICS.md: the default model next to the two contours that keep the data in Russia."""
+    Ls = c["loads"]
+    cs_ = contours(c, args)
+    h = human(c, **_hkw(args))
     lo, hi = h["low"], h["high"]
-    r = c.get("real")
-    closed_txt = (f"{pct(r['closed_share'], 0)} реальных запросов ({r['closed']} из {r['n']}, 95 % интервал "
-                  f"{pct_range(r['ci_low'], r['ci_high'])})" if r else f"{pct(c['closed_share'], 0)} диалогов")
+    head = "| Контур | Показатель | " + " | ".join(load_head(c, i) for i in range(len(Ls))) + " |"
+    out = [head, "|---|---|" + "---|" * len(Ls)]
+    for x in cs_:
+        r = x["real"] or {}
+        sh = (f"{r.get('closed', 0)} из {r.get('n', 0)} = {pct(x['share'], 0)} "
+              f"({pct_range(r['ci_low'], r['ci_high'])})") if r else "н/д"
+        rows = [("Модель, ₽ за диалог", lambda L: fmt(x["per_dialog"][L], 2)),
+                ("Модель, ₽ в месяц", lambda L: fmt(x["month"][L], 0))]
+        if x.get("gpus"):
+            rows.append(("GPU по оценке очереди (1 реплика за раз на карту)",
+                         lambda L: f"{x['gpus'][L]['n']} (загрузка в пик {pct(x['gpus'][L]['rho'], 0)})"))
+        rows += [("Полная стоимость в месяц (модель + сервер + люди), низкий / высокий",
+                  lambda L: f"{rub(x['low'][L]['full'])} / {rub(x['high'][L]['full'])}"),
+                 ("Закрыто без менеджера (замер, реальные запросы, 95 % интервал)", lambda L: sh),
+                 ("Освобождено часов менеджера в месяц", lambda L: f"{fmt(x['low'][L]['hours'], 0)}-"
+                                                                    f"{fmt(x['high'][L]['hours'], 0)}"),
+                 ("Окупаемость: нужная доля закрытых, низкий / высокий",
+                  lambda L: f"{share_needed(x['low'][L]['break_even'])} / {share_needed(x['high'][L]['break_even'])}"),
+                 ("**Чистый эффект в месяц, низкий / высокий**",
+                  lambda L: f"**{rub(x['low'][L]['net'])} / {rub(x['high'][L]['net'])}**")]
+        for i, (label, f) in enumerate(rows):
+            name = f"**{x['label']}**" if i == 0 else ""
+            out.append(f"| {name} | {label} | " + " | ".join(f(L) for L in Ls) + " |")
+    o = next((x for x in cs_ if x.get("gpus")), None)
     own = next((a for a in c.get("alts") or [] if a["key"] == "own"), None)
-    g = next((a for a in c.get("alts") or [] if a["key"] == "gigachat"), None)
-    C = Ls[-1]
-    be_b = h["low"][Ls[1]]["break_even_closed"]
+    out.append("")
+    out.append("Формулы (все суммы в месяц, L = диалогов в месяц, m = 15 или 30 минут, ч = час человека с взносами "
+               f"{fmt(lo['hourly'], 0)} или {fmt(hi['hourly'], 0)} ₽):")
+    out.append("")
+    out.append(f"- полная стоимость = модель + сервер приложения {fmt(c['server_rub_month'], 0)} ₽ + люди "
+               f"{fmt(lo['people_hours'], 1)} ч × ч;")
+    out.append("- освобождено часов = доля закрытых × L × m / 60; чистый эффект = освобождено часов × ч − полная "
+               "стоимость;")
+    out.append("- окупаемость = полная стоимость / (L × m / 60 × ч): доля закрытых, при которой эффект равен нулю.")
+    if o and own:
+        g0 = o["gpus"][Ls[0]]
+        out.append(f"- GPU своего контура: время GPU на диалог = {fmt(own['calls'], 2)} вызова модели (замер прогона "
+                   f"`{own['commit']}`) × {fmt(GPU_S_PER_CALL, 1)} с на вызов (p50, замер llama.cpp) = "
+                   f"{fmt(g0['service_s'], 0)} с; диалогов в пиковый час = L / {fmt(c['days_month'], 0)} / "
+                   f"{fmt(WORK_HOURS_DAY, 0)} ч × {fmt(PEAK_FACTOR, 0)} (допущения); карт = вверх(диалогов в час × "
+                   f"время / 3600 / {fmt(RHO_TARGET, 1)}). При C: {fmt(o['gpus'][Ls[-1]]['per_hour'], 0)} диалогов в "
+                   f"час × {fmt(g0['service_s'], 0)} с = загрузка {fmt(o['gpus'][Ls[-1]]['load'], 2)}, значит "
+                   f"{o['gpus'][Ls[-1]]['n']} карты.")
+    out.append("")
+    out.append(f"Источники цен. GigaChat-2-Max: 0,65 ₽ за 1 000 токенов с НДС, тариф для юрлиц, "
+               f"https://developers.sber.ru/docs/ru/gigachat/tariffs/legal-tariffs, прочитано 26.11.2026; токены из "
+               f"кэша (`precached_prompt_tokens`) по той же странице не оплачиваются; та же страница пишет, что новые "
+               f"договоры юрлиц после 30.11.2026 идут через cloud.ru, его цены мы не проверяли. Аренда GPU: "
+               f"{GPU_RENT_SRC}. Своя карта: оценка, не счёт (docs/MODEL_CHOICE.md). Скорость своей модели: ответ "
+               f"p50 {fmt(o['p50'], 1) if o else 'н/д'} с, p90 {fmt(o['p90'], 1) if o else 'н/д'} с на одной карте, "
+               f"когда она ведёт 1 диалог.")
+    # conclusions per load
+    d = cs_[0]
+    A, B, C = Ls[0], Ls[1], Ls[-1]
+    rfs = [x for x in cs_ if x["key"] != "default"]
+    best_rf = min(rfs, key=lambda x: x["low"][C]["full"]) if rfs else None
+    out.append("")
+    out.append("Вывод по нагрузкам:")
+    out.append("")
+    def need(x, L):
+        return " / ".join(share_needed(x[tag][L]["break_even"]).replace("не окупается (нужно > 100 %)", "больше 100 %")
+                          for tag in ("low", "high"))
+    pos_a = [x for x in cs_ if x["high"][A]["net"] > 0]
+    rf_a = ", ".join(f"{x['label']}: {rub(x['low'][A]['net'])} / {rub(x['high'][A]['net'])}" for x in rfs)
+    out.append(f"- **A ({fmt(A, 0)} в месяц, основной случай): деньгами агент почти не окупается.** В низком сценарии "
+               f"чистый эффект отрицательный во всех контурах. В высоком плюс только у "
+               f"{', '.join(x['label'] for x in pos_a) or 'ни одного контура'}: "
+               f"{rub(d['high'][A]['net']) if pos_a else ''} в месяц. Контуры с данными в РФ: {rf_a} в месяц. Для "
+               f"окупаемости модели по умолчанию нужна доля закрытых {need(d, A)}, замер {pct(d['share'], 0)}. Главная "
+               f"часть стоимости при A — сервер и часы людей, не модель. Ценность при A: ответ за секунды вместо 2 "
+               f"минут, круглосуточно, без выдуманных цен, и {fmt(d['low'][A]['hours'], 0)}-"
+               f"{fmt(d['high'][A]['hours'], 0)} часов менеджера в месяц.")
+    if rfs:
+        out.append(f"- **B ({fmt(B, 0)} в месяц): окупаются все контуры.** Чистый эффект от "
+                   f"{rub(min(x['low'][B]['net'] for x in cs_))} до {rub(max(x['high'][B]['net'] for x in cs_))} в "
+                   f"месяц. Разницу между контурами задаёт доля закрытых, а не цена модели; аренда GPU съедает "
+                   f"большую часть эффекта в низком сценарии.")
+        gg = next((x for x in cs_ if x["key"] == "gigachat"), None)
+        out.append(f"- **C ({fmt(C, 0)} в месяц): цена модели заметна, но эффект в миллионах рублей.** "
+                   + (f"GigaChat-2-Max стоит {rub(gg['month'][C])} в месяц; " if gg else "")
+                   + (f"своей модели нужно {o['gpus'][C]['n']} карты. " if o else "")
+                   + f"Самый дешёвый контур с данными в РФ при C: {best_rf['label']} "
+                     f"({rub(best_rf['low'][C]['full'])} в месяц полной стоимости).")
+    return "\n".join(out)
+
+
+def capacity_md(c: dict) -> str:
+    """docs/PILOT.md: how many model calls run at once in the busiest hour, per load and contour (Little's law)."""
+    Ls = c["loads"]
+    alts = {a["key"]: a for a in c.get("alts") or []}
+    rows = [(f"{c['model'].split('/')[-1]}, облако за рубежом (демо)", c.get("turns_per_dialog") or 0,
+             (c.get("time_s") or {}).get("answer_p50") or 0, None,
+             "лимит провайдера (OpenRouter); своего ограничителя в приложении нет")]
+    if "gigachat" in alts:
+        g = alts["gigachat"]
+        rows.append(("GigaChat-2-Max, облако в РФ", g["turns"], g["p50"], None,
+                     "`GIGACHAT_CONCURRENCY` потоков (1 на личном доступе, 10 у юрлица по умолчанию); лишние вызовы "
+                     "ждут в очереди клиента (семафор в `app/agent/llm_gigachat.py`)"))
+    if "own" in alts:
+        o = alts["own"]
+        rows.append(("Qwen3.8-27B, свой сервер llama.cpp", o["turns"], o["p50"], o["calls"],
+                     "1 реплика за раз на карту (`--parallel 1`); остальные ждут в очереди задач llama.cpp server"))
+    head = " | ".join(f"{LOAD_NAMES[i]}, {fmt(L, 0)} в месяц" for i, L in enumerate(Ls))
+    out = [f"| Контур | Что ограничивает параллельность | Реплик на диалог / ответ p50 | {head} |",
+           "|---|---|---|" + "---|" * len(Ls)]
+    for label, turns, p50, calls, lim in rows:
+        cells = []
+        for L in Ls:
+            per_hour = L / c["days_month"] / WORK_HOURS_DAY * PEAK_FACTOR
+            busy = per_hour * turns * p50 / 3600
+            cell = f"{fmt(per_hour, 1)} диалога в пиковый час, одновременно в среднем {fmt(busy, 2) if busy >= 0.01 else 'меньше 0,01'} реплики"
+            if calls is not None:
+                q = gpus_needed(L, calls, c["days_month"])
+                cell += f"; карт: {q['n']} (загрузка {pct(q['rho'], 0)})"
+            cells.append(cell)
+        out.append(f"| {label} | {lim} | {fmt(turns, 2)} / {fmt(p50, 1)} с | " + " | ".join(cells) + " |")
+    out.append("")
+    out.append(f"Формула: диалогов в пиковый час = диалогов в месяц / {fmt(c['days_month'], 0)} / "
+               f"{fmt(WORK_HOURS_DAY, 0)} ч × {fmt(PEAK_FACTOR, 0)} (допущения: поток идёт 10 часов в день, пиковый "
+               f"час вдвое выше среднего); одновременно занятых реплик = диалогов в час × реплик на диалог × ответ p50 "
+               f"/ 3600 (закон Литтла, среднее, не пик). Карты своего контура: вверх(диалогов в час × вызовов на "
+               f"диалог × {fmt(GPU_S_PER_CALL, 1)} с / 3600 / {fmt(RHO_TARGET, 1)}); при загрузке 0,5 средняя "
+               f"очередь перед картой равна одному времени обслуживания. Реплик на диалог и p50 — из сводок прогонов "
+               f"eval; это нагрузка eval, у живого чата число реплик на диалог может быть другим.")
+    return "\n".join(out)
+
+
+def form_section4(c: dict, args) -> str:
+    """Section 4 of docs/FORM.md (about 1 400-1 700 characters), every number from the run summaries."""
+    Ls = c["loads"]
+    A, B, C = Ls[0], Ls[1], Ls[-1]
+    k = {L: load_costs(c, L) for L in Ls}
+    cs_ = {x["key"]: x for x in contours(c, args)}
+    d, g, oh, orent = (cs_.get(x) for x in ("default", "gigachat", "own_hw", "own_rent"))
+    h = human(c, **_hkw(args))
     hy = half_year(c)
-    own_txt = (f" Своя Qwen на одной RTX 3090: {own['passed']}/{own['n']} на том же eval, около "
-               f"{rub(own['month'][Ls[0]])} в месяц, данные не покидают контур.") if own else ""
-    g_txt = f" GigaChat-2-Max в РФ: {rub(hy['gigachat'])} за полгода." if g else ""
+    r = c.get("real")
     t = c.get("time_s") or {}
-    return (
-        f"Основной случай: {OWNER_REQUESTS} обращений за полгода ({ORG_SRC}), около {fmt(Ls[0], 0)} в месяц. "
-        f"Единица: 1 диалог клиента. Модель {fmt(c['measured_rub'], 2)} ₽ за диалог по счёту провайдера с кэшем "
-        f"промпта (по прайсу {fmt(c['list_rub'], 2)} ₽), за полгода {rub(hy['default'])}. Организатор назвал "
-        f"допустимыми «5-7 тыс на полгода».{g_txt} Цена модели при этой нагрузке не решает; решают точность, "
-        f"скорость (ответ за {fmt(t.get('answer_p50', 0), 0)} с вместо 2 минут) и минуты менеджера. Прогон "
-        f"{c['date'][:10]}, commit {c['commit']}, {c['n_dialogs']} диалогов.\n\n"
-        f"Без менеджера закрыто {closed_txt}: карточка или ответ из базы знаний. Вопрос клиенту закрытым не "
-        f"считаем. База заказчика 500 × 30 минут = 250 часов за полгода, агент освобождает "
-        f"{fmt(125 * c['closed_share'], 0)}-{fmt(250 * c['closed_share'], 0)} из них. Менеджеры ведут и почту, "
-        f"поэтому экономию считаем в минутах на диалог, а не в людях.\n\n"
-        f"Масштаб: B {fmt(Ls[1], 0)} в месяц (карточка), C {fmt(C, 0)} (слайд, 500 в день). Токены в день A / B / C: "
-        f"{' / '.join(tok(k[L]['tin_day']) for L in Ls)}. Полная стоимость в месяц с сервером и людьми (база знаний "
-        f"{fmt(args.kb_hours_week, 0)} ч в неделю, сопровождение {fmt(args.ops_hours_month, 0)} ч в месяц): "
-        f"{' / '.join(rub_range(lo[L]['cost'], hi[L]['cost']) for L in Ls)}. При B агент окупается от "
-        f"{pct(be_b, 0)} закрытых; при C освобождает {fmt(lo[C]['hours'], 0)}-{fmt(hi[C]['hours'], 0)} часов в "
-        f"месяц.\n\n"
-        f"Час человека {fmt(lo['hourly'], 0)}-{fmt(hi['hourly'], 0)} ₽: наше допущение по вакансиям, заказчик "
-        f"подставит свою ставку (tools/cost_sheet.py --rate).{own_txt} Расчёт: docs/ECONOMICS.md.")
+    model = c["model"].split("/")[-1]
+    p1 = (f"Основной случай: {OWNER_REQUESTS} обращений за полгода ({ORG_SRC}), около {fmt(A, 0)} в месяц. Единица: "
+          f"1 диалог клиента. Модель {model}: {fmt(c['measured_rub'], 2)} ₽ за диалог по счётчику usage провайдера, "
+          f"с кэшем промпта (по прайсу {fmt(c['list_rub'], 2)} ₽), за полгода {rub(hy['default'])}; организатор назвал "
+          f"допустимыми «5-7 тыс на полгода».")
+    rf = []
+    if g:
+        rf.append(f"GigaChat-2-Max {fmt(g['per_dialog'][A], 2)} ₽ за диалог ({rub(hy['gigachat'])} за полгода)")
+    if oh and orent:
+        rf.append(f"своя Qwen3.8-27B на RTX 3090 {rub(oh['month'][A])} в месяц (амортизация) или "
+                  f"{rub(orent['month'][A])} (аренда GPU в РФ)")
+    if rf:
+        p1 += " Контуры с данными в РФ: " + "; ".join(rf) + "."
+    shares = ", ".join(f"{lab} {pct(x['share'], 0)}" for lab, x in (("GigaChat", g), ("Qwen", oh)) if x)
+    p2 = (f"Без менеджера закрыто {pct(r['closed_share'], 0)} реальных запросов ({r['closed']} из {r['n']}, "
+          f"интервал {pct_range(r['ci_low'], r['ci_high'])})" if r else f"Без менеджера закрыто {pct(c['closed_share'], 0)}")
+    p2 += (f"{'; ' + shares if shares else ''}. Полная стоимость при A с сервером и людьми "
+           f"{rub_range(d['low'][A]['full'], d['high'][A]['full'])} в месяц. База заказчика 500 × 30 минут = 250 "
+           f"часов за полгода, агент освобождает {fmt(125 * c['closed_share'], 0)}-{fmt(250 * c['closed_share'], 0)} "
+           f"из них. Деньгами при A "
+           f"он почти не окупается ({rub(d['low'][A]['net'])} / {rub(d['high'][A]['net'])} в месяц); его ценность — "
+           f"ответ за {fmt(t.get('answer_p50', 0), 0)} с ({model}, p50) вместо 2 минут и круглосуточно. При B "
+           f"({fmt(B, 0)} в месяц, карточка) окупаются все контуры, при C ({fmt(C, 0)}, слайд) эффект "
+           f"{rub(min(x['low'][C]['net'] for x in cs_.values()))} .. {rub(max(x['high'][C]['net'] for x in cs_.values()))} "
+           f"в месяц.")
+    p3 = (f"Токены в день A / B / C: {' / '.join(tok(k[L]['tin_day']) for L in Ls)}. Час человека "
+          f"{fmt(h['low']['hourly'], 0)}-{fmt(h['high']['hourly'], 0)} ₽: наше допущение по вакансиям, заказчик "
+          f"подставит свою ставку (tools/cost_sheet.py --rate). Формулы и источники цен: docs/ECONOMICS.md.")
+    return f"{p1}\n\n{p2}\n\n{p3}"
 
 
 def fetch_stats(url: str, token: str) -> dict:
@@ -926,7 +1186,8 @@ def build(args) -> dict:
     c = compute(run, models, args.usd_rub, eval_usd_rub=eval_rate, per=per, kp_share=kp_share,
                 db=Path(args.dialogs_db) if args.dialogs_db else None, extra=parse_extra(args.extra_price),
                 server_rub=args.server_rub_month, skip=tuple(args.skip_preset or ()), real=real,
-                loads=loads, days_month=args.days_month, split=split)
+                loads=loads, days_month=args.days_month, split=split,
+                tokens_cached=((summ or {}).get("totals") or {}).get("tokens_cached"))
     c["detail_source"] = src
     c["alts"] = [] if args.no_alts else alt_runs(loads)
     c["report"] = runs.find_report(run)
@@ -1029,7 +1290,8 @@ def main(argv: list[str] | None = None) -> int:
         print(c["split_note"])
         for s in c["sheet"]:
             print(f"  {s['step']}: calls {s['calls']:.3f}, in {s['tokens_in']:.0f}, out {s['tokens_out']:.0f}, "
-                  f"{row_rub(s, c['usd_rub']):.4f} RUB (measured {s['measured_rub']:.4f})")
+                  f"{row_rub(s, c['usd_rub']):.4f} RUB"
+                  + (f" (measured {s['measured_rub']:.4f})" if "measured_rub" in s else ""))
         print(f"price in: list {c['price_in_list']} -> effective {c['price_in_effective']:.5f} per 1M "
               f"(implied cache share {c['implied_cache_share'] * 100:.1f} %, estimate)")
         print("\n".join(comment_lines(c)))

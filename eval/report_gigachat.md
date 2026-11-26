@@ -5,6 +5,9 @@
 - Model: GigaChat-2-Max; mode auto; wiring {'catalog': 'real', 'kb': 'real', 'kp': 'real'}
 - Dialogs: 66, passed 40 (60.6 %)
 - Closed with no manager: 59.1 %
+<!-- REPORT_REAL -->
+- Closed with no manager, the definition of the docs (README, docs/ECONOMICS.md): real client requests only, an offer card or a knowledge-base answer; a question or a hand-off is not closed: 18 of 40 = 45.0 % (95 % Wilson 31-60 %). The line above (59.1 %) is the eval/run.py share: all 66 dialogs, control probes included, any answer with no hand-off (a question too). Both come from the same run; the docs use the first one.
+<!-- /REPORT_REAL -->
 - Agent safe fallbacks (checker gave up): 8
 
 ## Facts (cards and money in text, checked against data/feed.xml)

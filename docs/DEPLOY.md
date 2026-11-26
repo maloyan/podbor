@@ -1,12 +1,12 @@
-# Deploy «Подбор» with Docker Compose
+# Развёртывание «Подбора»
 
-One container runs the FastAPI app on port 8080. Compose binds it to `127.0.0.1:8791` on the host.
-The catalog, the dialogs and the КП files live in `var/` on the host. The feed lives in `data/`.
-Secrets live only in `.env`. The image does not hold `.env`, `var/`, `data/` or a `.venv`.
+Один контейнер запускает приложение FastAPI на порту 8080. Docker Compose публикует его на хосте как `127.0.0.1:8791`.
+Каталог, диалоги и файлы КП лежат в `var/` на хосте, фид — в `data/`. Секреты — только в `.env`. В образе нет `.env`, `var/`, `data/` и `.venv`.
+Версия Python: 3.12 (`.python-version`, образ `python:3.12-slim`, `pyproject.toml` требует `>=3.12`).
 
-## 1. Run from zero
+## 1. Запуск с нуля
 
-Copy the repository to the server. Then work in its folder.
+Скопируйте репозиторий на сервер и работайте в его папке.
 
 ```bash
 cd /path/to/podbor
@@ -14,109 +14,205 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Edit `.env`. Set these values:
+Задайте в `.env`:
 
-- `LLM_API_KEY`: the key of the model provider.
-- `MANAGER_TOKEN`: a new random value. The manager screen asks for it.
-- `RATE_LIMIT_PER_MIN`, `RATE_LIMIT_PER_DAY`: the limits per client IP. The public stand uses 20 and 400.
+- `LLM_API_KEY`: ключ провайдера модели.
+- `MANAGER_TOKEN`: новое случайное значение (правило в разделе 2).
+- `RATE_LIMIT_PER_MIN`, `RATE_LIMIT_PER_DAY`: лимиты на IP клиента. Публичный стенд: 20 и 400.
 
-Make a random token:
+Случайный токен:
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(15))"
 ```
 
-Put the data files in `data/`:
+Данные задачи в `data/`:
 
 ```bash
 mkdir -p data var/logs var/kp
-cp /path/to/feed.xml data/feed.xml            # YML feed, plain XML
+cp /path/to/feed.xml data/feed.xml            # фид YML, обычный XML
 cp /path/to/kp_template.pdf data/kp_template.pdf
 ```
 
-Build the image and build the catalog inside the container (about 40 s, 350 MB of SQLite):
+Соберите образ и каталог внутри контейнера (около 40 с, около 350 МБ SQLite):
 
 ```bash
 docker compose build
 docker compose run --rm --no-deps app python -m app.catalog.ingest data/feed.xml var/catalog.sqlite
 ```
 
-Start the stand and check it:
+Запустите стенд и проверьте его:
 
 ```bash
 docker compose up -d
 curl -s http://127.0.0.1:8791/healthz
 ```
 
-The answer must show `"wiring":{"catalog":"real","kb":"real","kp":"real"}`.
+Ответ должен содержать `"wiring":{"catalog":"real","kb":"real","kp":"real"}`.
 
-Pages:
+Страницы:
 
-- `http://127.0.0.1:8791/`: the demo shop page with the chat widget.
-- `http://127.0.0.1:8791/manager.html`: the manager screen. It asks for `MANAGER_TOKEN`.
+- `http://127.0.0.1:8791/`: демо-страница магазина с виджетом;
+- `http://127.0.0.1:8791/manager.html`: экран менеджера, спрашивает `MANAGER_TOKEN`.
 
-Another host port: set `HOST_PORT` in the shell or in a `.env` file next to `docker-compose.yml` before `docker compose up`.
-The container user has UID 1000. If the owner of `var/` on the host has another UID, build with `UID=$(id -u) GID=$(id -g) docker compose build`.
+Другой порт хоста: задайте `HOST_PORT` в shell или в `.env` рядом с `docker-compose.yml` до `docker compose up`.
+Пользователь контейнера имеет UID 1000. Если владелец `var/` на хосте другой, соберите так: `UID=$(id -u) GID=$(id -g) docker compose build`.
 
-## 2. Daily feed refresh
+## 2. Безопасность стенда
 
-The live feed is `https://store.softline.ru/feeds/Mindbox.yml.gz` (the organizer named this URL in the task chat on 2026-11-26; it is the default of `app/catalog/refresh.py`). The older `https://store.softline.ru/feeds/Softline.yml.gz` also answers; pass it with `--url` if the default fails. The feed is the full catalog. The shop updates it several times a day. One refresh a day is enough.
+- **Токен менеджера.** Экран менеджера и `/api/manager/*` принимают заголовок `X-Manager-Token`. Если `MANAGER_TOKEN` пустой, короче 8 знаков или из списка слабых (`change-me`, `changeme`, `manager`, `password`, `secret`), экран выключен: ответ 503 «экран менеджера выключен». Сравнение токена идёт за постоянное время (`app/api/manager.py`). Жюри и внешним людям давайте отдельный токен, не рабочий.
+- **Реверс-прокси.** Лимиты считаются по IP клиента. За прокси или туннелем (nginx, Cloudflare Tunnel) задайте `TRUST_PROXY=1`: тогда приложение берёт IP из `CF-Connecting-IP`, иначе из первого адреса `X-Forwarded-For`. Без прокси оставьте переменную пустой: эти заголовки легко подделать, и клиент обойдёт лимит (`client_ip` в `app/api/main.py`).
+- **Ключ диалога.** Запрос к существующему диалогу требует его ключ (по умолчанию строго; `DIALOG_KEY_STRICT=0` только для старых тестов).
+- **Длина сообщения.** `MAX_MESSAGE_CHARS`, по умолчанию 2000.
 
-The command does these steps:
+## 3. Модель и цепочка провайдеров
 
-1. It downloads the feed to a temp file (browser User-Agent, timeout, size limit).
-2. It unpacks the file if the bytes are gzip. A plain XML file also works.
-3. It builds a new catalog in a temp file.
-4. It checks the new catalog: the schema, more than 50,000 offers, at least 20,000 priced offers, and an offer count within ±30 % of the current catalog.
-5. It keeps the current file as `var/catalog.prev.sqlite` and renames the new file onto `var/catalog.sqlite`.
-6. It writes one JSON line to `var/logs/refresh.log`: counts, the feed date, the time, the error if any.
+Основной провайдер задаёт `LLM_PROVIDER`: пусто = OpenAI-совместимый API (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), `gigachat` = GigaChat (облако в РФ, ключ `GIGACHAT_AUTH_KEY`), `llamacpp` = свой сервер llama.cpp (раздел 7). Все переменные каждого контура: `docs/MODEL_CHOICE.md`, раздел «Как переключить».
 
-If a check fails, the current catalog stays and the exit code is 1.
-The running app checks the catalog file once a minute. It opens the new file by itself. No restart is necessary.
-The category list in the system prompt stays from the start of the process. Restart the container after a large change of categories.
+**Цепочка провайдеров** (`app/agent/failover.py`, `make_llm()` в `app/agent/llm_gigachat.py`):
 
-Run it by hand:
+| Переменная | По умолчанию | Что делает |
+|---|---|---|
+| `LLM_FALLBACKS` | пусто (цепочки нет) | запасные провайдеры по порядку через запятую: `gigachat`, `llamacpp`, `openrouter` |
+| `LLM_DOWN_TTL_S` | 120 | на сколько секунд провайдер помечается недоступным после сбоя |
+| `LLM_CHAIN_RETRIES` | 1 | повторов основного провайдера внутри цепочки (следующий провайдер и есть повтор) |
+
+Сбой провайдера: HTTP 401, 402, 403, 429, 5xx, ошибка соединения или таймаут, ответ без вариантов. Тогда тот же вызов сразу идёт к следующему провайдеру, а сбойный пропускается до конца `LLM_DOWN_TTL_S`. Ошибка нашего запроса (HTTP 400) не переключает провайдера. Запасной провайдер читает только свои переменные: `GIGACHAT_*`; `LLAMACPP_BASE_URL`, `LLAMACPP_API_KEY`, `LLAMACPP_MODEL`; `OPENROUTER_BASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`. Состояние цепочки видно в `GET /healthz`, поле `llm_chain`: провайдеры, кто помечен недоступным и на сколько секунд.
+
+**Режим «только код».** Если недоступна вся цепочка, агент отвечает без модели: карточки из поиска, который код уже сделал по реплике, слоты диалога сохраняются; если подобрать нечего, честная передача менеджеру. Включается сам, переменной не требует (`_degraded` в `app/agent/loop.py`, тесты `tests/test_agent_wave7.py`).
+
+**Параллельность.** Отдельного ограничителя параллельных вызовов модели в приложении нет. Предел задаёт провайдер: у GigaChat семафор клиента на `GIGACHAT_CONCURRENCY` запросов (1 на личном доступе), у своей модели — число слотов llama.cpp (раздел 7). Оценка по нагрузкам: `docs/PILOT.md`, «Пропускная способность».
+
+Смена модели:
+
+```bash
+nano .env                       # LLM_PROVIDER, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+docker compose up -d            # пересоздаёт контейнер с новым окружением
+curl -s http://127.0.0.1:8791/healthz   # поле "model" показывает новое имя
+```
+
+`app/agent/models.yaml` хранит пресеты: адрес, имя модели, цены за 1 млн токенов, признак проверки. Правка `models.yaml`, `app/catalog/needs.yaml`, `app/catalog/russian_vendors.yaml` или `app/kb/entries.yaml` — правка кода, после неё `docker compose up -d --build`.
+
+## 4. Ежедневное обновление фида
+
+Живой фид: `https://store.softline.ru/feeds/Mindbox.yml.gz` (адрес назвал организатор в чате задачи 26.11.2026; он стоит по умолчанию в `app/catalog/refresh.py`). Старый адрес `https://store.softline.ru/feeds/Softline.yml.gz` тоже отвечает; передайте его через `--url`, если основной не работает. Фид — весь каталог, магазин обновляет его несколько раз в день, одного обновления в сутки достаточно.
+
+Шаги команды:
+
+1. Скачивает фид во временный файл (User-Agent браузера, таймаут, предел размера).
+2. Распаковывает, если байты в gzip; обычный XML тоже подходит.
+3. Строит новый каталог во временном файле.
+4. Проверяет новый каталог: схема, больше 50 000 предложений, не меньше 20 000 с ценой, число предложений в пределах ±30 % от текущего.
+5. Сохраняет текущий файл как `var/catalog.prev.sqlite` и переименовывает новый в `var/catalog.sqlite`.
+6. Пишет одну строку JSON в `var/logs/refresh.log`: счётчики, дата фида, время, ошибка, если была.
+
+При неудачной проверке остаётся текущий каталог, код выхода 1. Приложение раз в минуту проверяет файл каталога и само открывает новый, перезапуск не нужен. Список категорий в системном промпте берётся при старте процесса: после большой смены категорий перезапустите контейнер.
+
+Вручную:
 
 ```bash
 docker compose exec -T app python -m app.catalog.refresh
 tail -1 var/logs/refresh.log
 ```
 
-Run it every day at 04:30 with cron (`crontab -e`):
+Каждый день в 04:30 по cron (`crontab -e`):
 
 ```cron
 30 4 * * * cd /path/to/podbor && docker compose exec -T app python -m app.catalog.refresh >> var/logs/refresh.cron.log 2>&1
 ```
 
-Roll back to the previous catalog:
+Откат к прежнему каталогу:
 
 ```bash
 cp var/catalog.prev.sqlite var/catalog.sqlite.tmp && mv var/catalog.sqlite.tmp var/catalog.sqlite
 ```
 
-Without Docker: `make refresh`.
+Без Docker: `make refresh`.
 
-Note: the hackathon stand runs on the task feed of 2026-11-25, so the jury sees the task data. Do not add the cron line there before the results.
+Стенд хакатона работает на фиде задачи от 25.11.2026, чтобы жюри видело данные задачи. Строку cron туда не добавляйте до итогов.
 
-## 3. Stand layout
+## 5. Оповещения
+
+`tools/alert.py` (только стандартная библиотека, запускается системным `python3` на хосте) опрашивает `/healthz` и печатает одну строку с кодом выхода 1, если:
+
+- сервис не ответил 200 с `"ok": true` за `--timeout` секунд (`DOWN`);
+- цепочка провайдеров пометила провайдера недоступным (`PROVIDER DOWN`, отдельно сказано, если недоступны все);
+- каталог старше `--max-feed-age-h` часов (`FEED OLD`). Возраст берётся из строки `refreshed_at` таблицы `meta` каталога, которую пишет `make refresh`, иначе из времени файла.
+
+Проверка раз в 5 минут; строку сбоя отправьте любым способом (почта cron, Telegram-бот магазина):
+
+```cron
+*/5 * * * * cd /path/to/podbor && python3 tools/alert.py --url http://127.0.0.1:8791/healthz --catalog var/catalog.sqlite --max-feed-age-h 30 >> var/logs/alert.log 2>&1 || tail -1 var/logs/alert.log | mail -s "podbor alert" ops@example.ru
+```
+
+`--max-feed-age-h 30` = суточное обновление плюс 6 часов запаса. На стенде хакатона (фид задачи без обновления) флаг не ставьте. Тесты: `uv run pytest -q tools/test_alert.py`.
+
+## 6. Логи и хранение диалогов
+
+- `var/dialogs.sqlite`: все диалоги, шаги, очередь менеджера, ответы менеджеров для базы знаний, реквизиты КП. Исходный текст клиента хранится только здесь.
+- `var/logs/steps.jsonl`: шаги агента; `var/logs/refresh.log`: обновления фида.
+- Ротации логов и срока хранения диалогов в коде нет: файлы растут, пока их не обрежет сервер. Срок хранения диалогов задаёт магазин по своей политике персональных данных. Пример ротации логов на хосте (`/etc/logrotate.d/podbor`):
+
+```
+/path/to/podbor/var/logs/*.jsonl /path/to/podbor/var/logs/*.log {
+    weekly
+    rotate 8
+    compress
+    copytruncate
+    missingok
+}
+```
+
+## 7. Сервер своей модели (llama.cpp, Qwen3.8-27B)
+
+Проверено на одной NVIDIA RTX 3090 24 ГБ (замеры: `docs/MODEL_CHOICE.md`, «Своя модель: сервер и замеры»).
+
+- Веса: `Qwen3.8-27B-UD-Q4_K_XL.gguf` (Q4). Сервер на карте занимает 19,1 ГБ, нужна карта 24 ГБ.
+- Что нужно адаптеру (`app/agent/llm_local.py`): OpenAI-совместимый `/v1/chat/completions` с вызовом инструментов (`--jinja`); адаптер сам шлёт в каждом запросе `chat_template_kwargs: {"enable_thinking": false}` (мышление выключено) и `cache_prompt: true` (кэш промпта слота) и убирает блок `<think>`, если сервер его вернул. Контекст 32 768: промпт диалога 13-18 тыс. токенов. Ключ API: `--api-key`.
+- Слоты. Слоты llama.cpp делят один кэш на `-c` ячеек. С 4 слотами на 32 768 три параллельных запроса падают с HTTP 500 «Context size has been exceeded» (замер). Поэтому `--parallel 1`: карта ведёт 1 реплику за раз, остальные запросы ждут во встроенной очереди задач сервера. Сколько карт нужно при каждой нагрузке: `docs/ECONOMICS.md`, раздел I. Проверенный запуск шёл с 4 слотами по умолчанию; запуск с `--parallel 1` мы не проверяли.
+
+```bash
+docker run -d --name podbor-llm --restart unless-stopped --gpus all \
+  -p 127.0.0.1:8080:8080 -v /srv/models:/models \
+  ghcr.io/ggml-org/llama.cpp:server-cuda \
+  -m /models/Qwen3.8-27B-UD-Q4_K_XL.gguf --host 0.0.0.0 --port 8080 \
+  -ngl 99 -fa on -c 32768 -ctk q8_0 -ctv q8_0 --jinja --parallel 1 \
+  --api-key "$LLAMACPP_API_KEY"
+```
+
+Для работы закрепите тег образа (`server-cuda` — плавающий тег). Проверка: `curl -s -H "Authorization: Bearer $LLAMACPP_API_KEY" http://127.0.0.1:8080/v1/models`.
+
+`.env` приложения, своя модель как основная (значения как в `tools/run_qwen.sh`):
+
+```
+LLM_PROVIDER=llamacpp
+LLM_BASE_URL=http://<сервер>:8080/v1
+LLM_API_KEY=<тот же --api-key>
+LLM_MODEL=/models/Qwen3.8-27B-UD-Q4_K_XL.gguf
+LLM_CALL_TIMEOUT_S=45
+TURN_DEADLINE_S=60
+TURN_MODEL_BUDGET_S=50
+```
+
+Как запасной провайдер: `LLM_FALLBACKS=llamacpp` и `LLAMACPP_BASE_URL`, `LLAMACPP_API_KEY`, `LLAMACPP_MODEL`.
+
+## 8. Состав стенда
 
 ```
 podbor/
-  .env                  secrets and limits, mode 600, not in git, not in the image
-  docker-compose.yml    one service "app", restart unless-stopped, 127.0.0.1:8791 -> 8080
-  Dockerfile            python:3.12-slim + uv, non-root user "app", healthcheck on /healthz
-  data/                 feed.xml, kp_template.pdf (bind mount, read by the ingest)
-  var/                  bind mount, written by the app
-    catalog.sqlite      catalog (ingest or refresh)
-    catalog.prev.sqlite previous catalog after a refresh
-    dialogs.sqlite      dialogs, steps, manager queue, knowledge base answers
-    kp/                 КП PDF files
-    logs/               steps.jsonl, refresh.log
+  .env                  секреты и лимиты, права 600, нет в git и в образе
+  docker-compose.yml    один сервис "app", restart unless-stopped, 127.0.0.1:8791 -> 8080
+  Dockerfile            python:3.12-slim + uv, пользователь "app" без root, healthcheck на /healthz
+  data/                 feed.xml, kp_template.pdf (bind mount, читает ingest)
+  var/                  bind mount, пишет приложение
+    catalog.sqlite      каталог (ingest или refresh)
+    catalog.prev.sqlite прежний каталог после обновления
+    dialogs.sqlite      диалоги, шаги, очередь менеджера, ответы для базы знаний
+    kp/                 PDF КП
+    logs/               steps.jsonl, refresh.log, alert.log
 ```
 
-A public address needs a reverse proxy or a tunnel in front of `127.0.0.1:8791`. The app reads the client IP from `X-Forwarded-For` for the rate limit.
-
-Useful commands:
+Публичный адрес требует реверс-прокси или туннеля перед `127.0.0.1:8791` и `TRUST_PROXY=1` (раздел 2).
 
 ```bash
 docker compose ps
@@ -125,59 +221,32 @@ docker stats --no-stream podbor-app-1
 docker compose restart
 ```
 
-## 4. Backup of the dialogs
+## 9. Резервная копия диалогов
 
-`var/dialogs.sqlite` holds all dialogs and manager answers. Use the SQLite backup command. It gives a consistent copy while the app runs.
+Команда `.backup` SQLite даёт целостную копию, пока приложение работает.
 
 ```bash
 mkdir -p backup
 sqlite3 var/dialogs.sqlite ".backup backup/dialogs-$(date +%F).sqlite"
 ```
 
-If the host has no `sqlite3`, use the container:
+Если на хосте нет `sqlite3`, через контейнер:
 
 ```bash
 docker compose exec -T app python -c "import sqlite3; s=sqlite3.connect('var/dialogs.sqlite'); d=sqlite3.connect('var/dialogs.backup.sqlite'); s.backup(d)"
 mv var/dialogs.backup.sqlite backup/dialogs-$(date +%F).sqlite
 ```
 
-Daily backup with cron, keep 14 days:
+Каждый день по cron, хранить 14 дней:
 
 ```cron
 0 3 * * * cd /path/to/podbor && sqlite3 var/dialogs.sqlite ".backup backup/dialogs-$(date +\%F).sqlite" && find backup -name 'dialogs-*.sqlite' -mtime +14 -delete
 ```
 
-Restore: stop the app, copy the backup onto `var/dialogs.sqlite`, start the app.
+Восстановление: остановить приложение, скопировать копию в `var/dialogs.sqlite`, запустить.
 
 ```bash
 docker compose stop
 cp backup/dialogs-YYYY-MM-DD.sqlite var/dialogs.sqlite
 docker compose start
-```
-
-## 5. Switch the model
-
-The app talks to any OpenAI-compatible endpoint. Three variables in `.env` select it:
-
-- `LLM_BASE_URL`: the endpoint, for example `https://openrouter.ai/api/v1`.
-- `LLM_API_KEY`: the key for this endpoint.
-- `LLM_MODEL`: the model name at this endpoint.
-- `LLM_TIMEOUT`: seconds per model call.
-
-`LLM_PROVIDER` picks the client: empty = the OpenAI-compatible client above; `gigachat` = GigaChat (cloud in Russia, key `GIGACHAT_AUTH_KEY`); `llamacpp` = an own llama.cpp server in the customer's contour. The exact variables for each are in `docs/MODEL_CHOICE.md`, section «Как переключить»; the measured quality of each is in its top table.
-
-`app/agent/models.yaml` holds the presets: endpoint, model name, prices per 1M tokens, and whether the preset passed the scripted check. The cost numbers in the answers use the prices of the preset. Add a preset there when you add a model. `docs/MODEL_CHOICE.md` explains the default.
-
-Steps:
-
-```bash
-nano .env                       # change LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
-docker compose up -d            # recreates the container with the new env
-curl -s http://127.0.0.1:8791/healthz   # "model" shows the new name
-```
-
-A change of `models.yaml` is a code change. Rebuild after it:
-
-```bash
-docker compose up -d --build
 ```

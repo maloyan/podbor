@@ -26,9 +26,9 @@ docs: cost-sheet
 	uv run python tools/update_readme.py --usd-rub $(USD_RUB) $(RUN_ARGS) $(COST_ARGS)
 	uv run python tools/check_docs.py --markers
 summaries:
-	uv run python tools/summarize_run.py eval/runs/wave5_2026-11-26.jsonl --summary eval/last_run.json \
+	uv run python tools/summarize_run.py eval/runs/wave5_2026-11-26.jsonl --keep-split --summary eval/last_run.json \
 		--eval-usd-rub $(USD_RUB) --out eval/summaries/wave5_2026-11-26.json
-	uv run python tools/summarize_run.py eval/runs/gigachat_2026-11-26_v2.jsonl --report eval/report_gigachat.md \
+	uv run python tools/summarize_run.py eval/runs/gigachat_2026-11-26_v2.jsonl --keep-split --report eval/report_gigachat.md \
 		--provider gigachat --eval-usd-rub $(USD_RUB) --out eval/summaries/gigachat_2026-11-26_v2.json
-	uv run python tools/summarize_run.py eval/runs/selfhosted_2026-11-26.jsonl --report eval/report_selfhosted.md \
+	uv run python tools/summarize_run.py eval/runs/selfhosted_2026-11-26.jsonl --keep-split --report eval/report_selfhosted.md \
 		--provider llamacpp --commit 79b612b --eval-usd-rub $(USD_RUB) --out eval/summaries/selfhosted_2026-11-26.json
