@@ -1,0 +1,181 @@
+"""Tests for tools/cost_sheet.py on a tiny fake run. Run: uv run pytest tools/"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cost_sheet as cs  # noqa: E402
+
+openpyxl = pytest.importorskip("openpyxl")
+
+MODELS = {
+    "usd_rub_default": 80.0,
+    "presets": {
+        "main": {"model": "vendor/main", "price_in": 0.10, "price_out": 0.50, "currency": "USD", "tested": True},
+        "alt": {"model": "vendor/alt", "price_in": 0.05, "price_out": 0.25, "currency": "USD", "tested": False},
+        "ru": {"model": "ru-model", "price_in": 200.0, "price_out": 200.0, "currency": "RUB", "tested": False},
+        "free": {"model": "vendor/free", "price_in": 0.0, "price_out": 0.0, "currency": "USD", "tested": True},
+    },
+}
+
+# Two dialogs. d1: 3 calls = 1 tool call + 1 rejected answer + 1 final. d2: 1 call = final only (no steps).
+# Cost in RUB at the eval rate 80; list price would give more, because of the prompt cache.
+D1 = {"calls": 3, "tokens_in": 30000, "tokens_out": 600, "cost_rub": 0.12}
+D2 = {"calls": 1, "tokens_in": 10000, "tokens_out": 200, "cost_rub": 0.04}
+
+
+def _run(tmp: Path) -> dict:
+    lines = [
+        {"case": {"id": "a"}, "result": {"observed": {"kp": True}},
+         "transcript": [{"done": {"dialog_id": "d1", "usage": {"calls": 2, "tokens_in": 20000, "tokens_out": 400,
+                                                               "cost_rub": 0.08}}},
+                        {"done": {"dialog_id": "d1", "usage": {"calls": 1, "tokens_in": 10000, "tokens_out": 200,
+                                                               "cost_rub": 0.04}}}]},
+        {"case": {"id": "b"}, "result": {"observed": {"kp": False}},
+         "transcript": [{"done": {"dialog_id": "d2", "usage": D2}}]},
+    ]
+    (tmp / "run.jsonl").write_text("\n".join(json.dumps(x) for x in lines))
+    run = {"date": "2026-11-26T09:00:00+00:00", "commit": "abc123", "model": "vendor/main", "n_dialogs": 2,
+           "pass_rate": 0.5, "closed_without_manager_share": 0.5, "jsonl": str(tmp / "run.jsonl"),
+           "per_dialog": {"cost_rub_mean": 0.08, "cost_rub_p90": 0.12, "turns_mean": 1.5},
+           "totals": {"tokens_in": 40000, "tokens_out": 800, "cost_rub": 0.16, "llm_calls": 4},
+           "facts": {"stated": 3, "correct": 3, "wrong": 0, "invented": 0},
+           "time_s": {"answer_p50": 5.0, "answer_p90": 9.0}}
+    (tmp / "last_run.json").write_text(json.dumps(run))
+    return run
+
+
+def _db(tmp: Path) -> Path:
+    p = tmp / "dialogs.sqlite"
+    con = sqlite3.connect(p)
+    con.execute("CREATE TABLE steps (dialog_id TEXT, tool TEXT, tokens_in INT, tokens_out INT, cost_rub REAL)")
+    con.executemany("INSERT INTO steps VALUES (?,?,?,?,?)", [
+        ("d1", "catalog_search", 10000, 100, 0.03),
+        ("d1", "line_variants", 0, 0, 0.0),        # second tool of the same batch: no tokens
+        ("d1", "checker", 10000, 300, 0.05),
+    ])
+    con.commit()
+    con.close()
+    return p
+
+
+def _template(tmp: Path) -> Path:
+    """A copy of the organizer's layout: yellow inputs, the formula in I9:I12, the total in I13."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Расчёт"
+    for i in range(9, 13):
+        ws[f"I{i}"] = (f'=IF(C{i}="","",IF(AND(H{i}="$",$I$3=""),"впишите курс $",'
+                       f'C{i}*(D{i}*F{i}+E{i}*G{i})/1000000*IF(H{i}="$",$I$3,1)))')
+    ws["I13"] = "=SUM(I9:I12)"
+    p = tmp / "template.xlsx"
+    wb.save(p)
+    return p
+
+
+def test_split_rows_sum_to_totals(tmp_path):
+    run = _run(tmp_path)
+    per, kp = cs.dialog_usage(tmp_path / "run.jsonl")
+    rows, note = cs.split_rows(run, per, _db(tmp_path))
+    by = {r["step"][:5]: r for r in rows}
+    assert "steps table" in note
+    assert sum(r["calls"] for r in rows) == 4
+    assert sum(r["tokens_in"] for r in rows) == 40000
+    assert by["Выбор"]["calls"] == 1 and by["Ответ"]["calls"] == 1 and by["Финал"]["calls"] == 2
+    assert kp == 0.5
+
+
+def test_no_db_gives_one_total_row(tmp_path):
+    run = _run(tmp_path)
+    per, _ = cs.dialog_usage(tmp_path / "run.jsonl")
+    rows, note = cs.split_rows(run, per, tmp_path / "missing.sqlite")
+    assert len(rows) == 1 and rows[0]["calls"] == 4 and "one row" in note
+
+
+def test_mismatched_log_falls_back(tmp_path):
+    run = _run(tmp_path)
+    per, _ = cs.dialog_usage(tmp_path / "run.jsonl")
+    db = _db(tmp_path)
+    con = sqlite3.connect(db)
+    con.executemany("INSERT INTO steps VALUES (?,?,?,?,?)", [("d2", "pick_offer", 99999, 1, 1.0)] * 3)
+    con.commit()
+    con.close()
+    rows, note = cs.split_rows(run, per, db)
+    assert len(rows) == 1 and "does not match" in note
+
+
+def test_effective_price_reproduces_measured_cost(tmp_path):
+    run = _run(tmp_path)
+    per, kp = cs.dialog_usage(tmp_path / "run.jsonl")
+    c = cs.compute(run, MODELS, 90.0, per=per, kp_share=kp, db=_db(tmp_path))
+    # billed USD = 0.16 / 80 = 0.002; output at list = 800 * 0.5 / 1e6 = 0.0004; effective in = 0.0016 / 0.04M
+    assert c["price_in_effective"] == pytest.approx(0.04)
+    assert c["measured_rub"] == pytest.approx(0.08 / 80 * 90)
+    assert c["sheet_rub"] == pytest.approx(c["measured_rub"], rel=0.05)
+    assert c["check_ok"]
+    assert c["list_rub"] > c["measured_rub"]
+    assert 0 < c["implied_cache_share"] < 1
+
+
+def test_model_table_marks_and_skips(tmp_path):
+    run = _run(tmp_path)
+    c = cs.compute(run, MODELS, 80.0)
+    names = [t["name"] for t in c["models"]]
+    assert not any(n.startswith("free") for n in names)
+    alt = next(t for t in c["models"] if t["name"] == "alt")
+    assert "не замер" in alt["status"] and "не тестировалась" in alt["status"]
+    ru = next(t for t in c["models"] if t["name"] == "ru")
+    assert ru["rub"] == pytest.approx((20000 * 200 + 400 * 200) / 1e6)  # RUB price, no rate
+    assert alt["month"][15000] == pytest.approx(alt["rub"] * 15000)
+
+
+def test_fill_template_keeps_formulas(tmp_path):
+    run = _run(tmp_path)
+    per, kp = cs.dialog_usage(tmp_path / "run.jsonl")
+    c = cs.compute(run, MODELS, 80.0, per=per, kp_share=kp, db=_db(tmp_path))
+    out = tmp_path / "out.xlsx"
+    cs.fill_template(_template(tmp_path), out, c)
+    ws = openpyxl.load_workbook(out)["Расчёт"]
+    assert ws["I3"].value == 80.0
+    assert ws["I9"].value.startswith("=IF(C9")
+    assert ws["I13"].value == "=SUM(I9:I12)"
+    assert ws["H9"].value == "$" and ws["C12"].value is None
+    assert all(ws[f"A{i}"].value for i in (17, 18, 19))
+    assert cs.sheet_total_from_xlsx(out) == pytest.approx(c["measured_rub"], rel=0.05)
+
+
+def test_cli_and_markdown(tmp_path, capsys):
+    _run(tmp_path)
+    rc = cs.main(["--usd-rub", "80", "--run", str(tmp_path / "last_run.json"), "--dialogs-db",
+                  str(_db(tmp_path)), "--template", str(_template(tmp_path)), "--out", str(tmp_path / "o.xlsx"),
+                  "--models", str(_models(tmp_path)), "--markdown"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "| Модель |" in out and "15 000" in out
+
+
+def test_economics_runs(tmp_path, capsys):
+    _run(tmp_path)
+    rc = cs.main(["--usd-rub", "80", "--run", str(tmp_path / "last_run.json"), "--no-xlsx",
+                  "--models", str(_models(tmp_path)), "--economics"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    for head in ("### A.", "### B.", "### C.", "### D.", "### E.", "### F."):
+        assert head in out
+
+
+def test_usd_rub_required():
+    with pytest.raises(SystemExit):
+        cs.parser().parse_args([])
+
+
+def _models(tmp: Path) -> Path:
+    import yaml  # noqa: PLC0415
+    p = tmp / "models.yaml"
+    p.write_text(yaml.safe_dump(MODELS))
+    return p

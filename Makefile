@@ -13,3 +13,5 @@ run:
 	uv run uvicorn app.api.main:app --host 0.0.0.0 --port 8080
 eval:
 	uv run python -m eval.run
+
+include tools/Makefile.inc
