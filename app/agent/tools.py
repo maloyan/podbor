@@ -491,7 +491,8 @@ def _priced_view(pr: dict, ctx: ToolContext, slots: dict | None = None) -> dict:
             data["hint"] = ("Код применил значения по умолчанию (defaults_applied): назови их клиенту одной короткой "
                             "фразой, например «новая лицензия на 12 месяцев для коммерческой организации».")
     elif status == "no_price":
-        data["hint"] = "Цены нет в каталоге (цена по запросу). Покажи карточку и передай запрос менеджеру (handoff)."
+        data["hint"] = ("Цены нет в каталоге (цена по запросу): цену даст менеджер. Покажи карточку и поставь handoff=true, "
+                        "handoff_code=no_price в ответе.")
     elif status in ("no_match", "quantity_out_of_band"):
         data["hint"] = ("Такого значения нет. В ЭТОМ ответе прямо скажи клиенту, чего нет (слово «нет»), и назови "
                         "реальные варианты из nearest. Ничего не придумывай.")
@@ -518,7 +519,7 @@ def _priced_view(pr: dict, ctx: ToolContext, slots: dict | None = None) -> dict:
             ctx.over_band = {"quantity": int(g(pr, "quantity")), "max": top}
             data.pop("candidates", None)  # other products at this quantity are not an answer
             data["hint"] = (f"Количество {ctx.over_band['quantity']} больше самого большого диапазона каталога "
-                            f"(до {top}): цену на такой объём даёт менеджер. Вызови handoff со сводкой, не "
+                            f"(до {top}): цену на такой объём даёт менеджер. Поставь handoff=true в ответе, не "
                             f"предлагай меньший диапазон или другой продукт.")
     elif status == "ambiguous":
         sp = _split(pr)
@@ -793,7 +794,7 @@ def _line_variants(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     if g(vm, "n_offers") and not g(vm, "n_priced"):
         ctx.statuses.append("no_price_line")
         data["hint"] = ("У этой линейки в каталоге нет ни одной цены (цена по запросу): не уточняй редакцию, "
-                        "передай запрос менеджеру (handoff) со сводкой.")
+                        "поставь handoff=true, handoff_code=no_price в ответе.")
     ctx.slot_updates.update({"line_id": str(lid), **slots})
     return data, f"{data['n_offers']} предложений, открыто: {', '.join(map(str, data['open_slots'])) or 'нет'}"
 

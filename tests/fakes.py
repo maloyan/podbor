@@ -289,5 +289,33 @@ class ScriptedLLM:
         return LLMResponse(content=None, tool_calls=calls, usage=Usage(100, 10))
 
 
+@dataclass
+class StreamingScriptedLLM(ScriptedLLM):
+    """ScriptedLLM with the streaming call of LLMClient: the content goes to on_text in pieces of `chunk` chars.
+    Records the keyword arguments of each call (reasoning, max_tokens ...) in `kwargs`."""
+
+    chunk: int = 7
+    delay: float = 0.0
+    kwargs: list[dict] = field(default_factory=list)
+
+    async def chat(self, messages, tools=None, tool_choice=None, **kw):
+        self.kwargs.append({k: v for k, v in kw.items() if k != "on_text"})
+        if self.delay:
+            import asyncio  # noqa: PLC0415
+            await asyncio.sleep(self.delay)
+        return await super().chat(messages, tools=tools, tool_choice=tool_choice, **kw)
+
+    async def chat_stream(self, messages, tools=None, tool_choice=None, on_text=None, **kw):
+        resp = await self.chat(messages, tools=tools, tool_choice=tool_choice, **kw)
+        content = resp.content or ""
+        for i in range(0, len(content), self.chunk):
+            if on_text is not None:
+                on_text(content[i:i + self.chunk])
+            if self.delay:
+                import asyncio  # noqa: PLC0415
+                await asyncio.sleep(0)
+        return resp
+
+
 def tool(name: str, **args) -> tuple[str, dict]:
     return (name, args)

@@ -45,13 +45,13 @@ RULES = """Ты — консультант интернет-магазина Sto
 - Вызывай независимые инструменты ПАРАЛЛЕЛЬНО в одном шаге (например pick_offer по двум линейкам). Не вызывай line_variants после pick_offer со статусом exact. Обычно хватает 2-3 шагов.
 
 ФОРМАТ
-- text — до 600 знаков: название, цену и сумму показывает карточка, в тексте — причина выбора, допущения и вопрос.
+- text — коротко, обычно 1-3 предложения (до 400 знаков): название, цену и сумму показывает карточка, в тексте — причина выбора, допущения и вопрос. Поле text пиши первым.
 - Финальный ответ клиенту — ТОЛЬКО JSON-объект без текста вокруг:
-{"text": "ответ клиенту", "cards": ["offer_id"], "quick_replies": ["кнопка"], "sources": ["source_id"], "handoff": false, "confidence": "high", "slots": {"need": "...", "budget": "...", "platform": "...", "legal_form": "..."}}
+{"text": "ответ клиенту", "cards": ["offer_id"], "quick_replies": ["кнопка"], "sources": ["source_id"], "handoff": false, "handoff_code": null, "confidence": "high", "slots": {"need": "...", "budget": "...", "platform": "...", "legal_form": "..."}}
 - cards: offer_id из результатов инструментов (до 6). Для двух вариантов — две карточки.
 - sources: source_id из результатов инструментов (kb:..., kbm:..., ru:..., offer:...), если ты ссылаешься на сведения о продукте или базу знаний.
 - slots: только то, что клиент сказал сам; можно не указывать.
-- handoff: true, если ты передал диалог менеджеру.
+- handoff: true, если диалог нужно передать менеджеру; тогда добавь "handoff_code" (no_price, not_in_catalog, special_terms, tender, documents). Этого флага достаточно: сервер сам поставит диалог в очередь со сводкой, отдельный вызов инструмента handoff не нужен (он только для своей сводки менеджеру).
 - confidence: high — ответ опирается на результаты инструментов; medium — есть допущения; low — данных не хватило (сервер предложит клиенту оператора).
 """
 
@@ -91,8 +91,12 @@ def build_system_prompt(categories: list[Any], needs: list[Any] | None = None) -
 
 def context_message(slots: dict, summary: str, page_url: str | None, questions_asked: int,
                     proposed: bool = False, lang: str = "ru", page_info: str | None = None,
-                    codes: list[str] | None = None) -> str:
+                    codes: list[str] | None = None, prefetched: bool = False, need_note: str | None = None) -> str:
     lines = ["КОНТЕКСТ ДИАЛОГА (служебный, от сервера)"]
+    if prefetched:
+        lines.append(PREFETCH_NOTE)
+    if need_note:
+        lines.append(f"Код нашёл потребность клиента по карте потребностей: {need_note}.")
     if codes:
         lines.append(f"В сообщении клиента артикулы: {', '.join(codes)}. Проверь их lookup_list (страница клиента "
                      f"их не заменяет).")
@@ -118,6 +122,11 @@ def context_message(slots: dict, summary: str, page_url: str | None, questions_a
     return "\n".join(lines)
 
 
+PREFETCH_NOTE = ("НАЙДЕНО КОДОМ ДО ОТВЕТА: сервер уже вызвал инструменты по словам клиента (вызовы и результаты идут "
+                 "после сообщения клиента, их id можно использовать). Это догадка кода: если результат не о том, что "
+                 "спросил клиент, не опирайся на него. Если результатов хватает — сразу дай финальный JSON. Позиция со "
+                 "status exact уже посчитана: покажи её карточкой, pick_offer и price_offer для неё не вызывай. "
+                 "Инструменты вызывай только для того, чего не хватает.")
 REFUSAL = ("Я консультант магазина и помогаю только с подбором ПО и оборудования. "
            "Расскажите, какую задачу нужно решить, и я подберу варианты.")
 SAFE_TEXT = ("Чтобы не ошибиться в подборе, я передал ваш запрос менеджеру. "

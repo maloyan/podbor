@@ -375,7 +375,18 @@ class DialogStore:
             "handoff_codes": {c: sum(1 for r in rows if (r["status"] == "handoff" or r["outcome"] == "handoff")
                                      and (r["handoff_code"] or "low_confidence") == c) for c in HANDOFF_CODES},
             "confidence": self.confidence_counts(),
+            "paths": self.path_counts(),
         }
+
+    def path_counts(self) -> dict:
+        """Agent answers by path: fast_* (rule, no model call), one_call, multi (model with steps), no_model."""
+        out: dict[str, int] = {}
+        for (meta,) in self._rows_raw("SELECT meta FROM messages WHERE role='assistant'"):
+            m = json.loads(meta or "{}") or {}
+            p = m.get("path") or ("fast_operator" if m.get("operator_request") else None)
+            if p:
+                out[p] = out.get(p, 0) + 1
+        return out
 
     def confidence_counts(self) -> dict:
         """Answers by confidence level (from the meta of each agent answer)."""

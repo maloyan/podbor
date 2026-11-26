@@ -158,6 +158,8 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         return FileResponse(kp["path"], media_type="application/pdf", filename=f"KP_{kp_id}.pdf")
 
     app.include_router(manager.router)
+    from app.webim.adapter import router as webim_router  # noqa: PLC0415  (Webim external bot, docs/WEBIM.md)
+    app.include_router(webim_router)
     web = Path(web_dir)
     web.mkdir(parents=True, exist_ok=True)
     app.mount("/", StaticFiles(directory=str(web), html=True), name="web")

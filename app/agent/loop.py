@@ -23,9 +23,12 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from app.agent import prompts
-from app.agent.checker import (COMMON_LATIN, EN_COMMON, PH_RE, SENT_RE, STRONG_NEG_RE, apply_soft_fix, check_answer,
-                               norm_tokens, vocab_of)
+from app.agent.checker import (COMMON_LATIN, EN_COMMON, PH_RE, SENT_RE, STRONG_NEG_RE, _check_text, apply_soft_fix,
+                               check_answer, norm_tokens, vocab_of, CLIENT_VER_RE, _stem)
 from app.agent import policy
+from app.agent import prefetch as pf
+from app.agent.repair import repair as code_repair
+from app.agent.stream import TextStreamer
 from app.agent.llm import LLMError, to_rub
 from app.agent.notify import TelegramNotifier
 from app.agent.pii import mask_pii
@@ -77,6 +80,29 @@ KIND_LABELS = {"new": "Новая", "renewal": "Продление", "upgrade": 
                "support": "Техподдержка", "subscription": "Подписка", "other": "Другое"}
 ORG_LABELS = {"commercial": "Коммерческая", "academic": "Академическая", "government": "Государственная",
               "nonprofit": "Некоммерческая", "home": "Для дома"}
+# fast paths with no model call (each has a confidence test and falls back to the model)
+KB_FAST_SCORE = float(os.getenv("KB_FAST_SCORE", "0.75"))
+FAST_BLOCK_RE = re.compile(r"\bкп\b|коммерческ\w*\s+предлож|сч[её]т\w*|договор|оформ|подготов|скидк|отсрочк|тендер|"
+                           r"госзакуп|аналог|физ\w*\s*лиц|частн\w+\s+лиц|для\s+дома|домашн|\bquote\b|invoice",
+                           re.IGNORECASE)
+FAST_LOOKUP_TEXT = ("Нашёл позицию по вашему {what}: цена и сумма на ваше количество — в карточке ниже. "
+                    "Купить её можно на сайте сейчас, по кнопке в карточке.")
+FAST_LOOKUP_TEXT_EN = ("I found the position for your {what}: the price and the total for your quantity are in the "
+                       "card below. You can buy it on the site now with the button in the card.")
+STREAM_PROMISE_RE = re.compile(r"менеджер|оператор|специалист|коллег|manager|operator", re.IGNORECASE)
+
+
+def env_on(name: str, default: str = "1") -> bool:
+    return os.getenv(name, default).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def _accepts(fn: Any, name: str) -> bool:
+    import inspect  # noqa: PLC0415
+    try:
+        ps = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in ps or any(p.kind == p.VAR_KEYWORD for p in ps.values())
 
 
 @dataclass
@@ -283,12 +309,19 @@ class Agent:
 
     # ------------------------------------------------------------------ model calls
 
-    async def _chat(self, messages: list[dict], usage: dict, t0: float, tools: Any = None, **kw) -> Any:
+    async def _chat(self, messages: list[dict], usage: dict, t0: float, tools: Any = None, reasoning: str | None = None,
+                    on_text: Any = None, **kw) -> Any:
         remaining = self.turn_deadline - (time.monotonic() - t0)
         if remaining <= 0.5:
             raise TimeoutError("turn deadline")
+        stream_fn = getattr(self.llm, "chat_stream", None) if on_text is not None else None
+        fn = stream_fn if callable(stream_fn) else self.llm.chat
+        if reasoning and _accepts(fn, "reasoning"):
+            kw["reasoning"] = reasoning
+        if fn is stream_fn:
+            kw["on_text"] = on_text
         try:
-            resp = await asyncio.wait_for(self.llm.chat(messages, tools=tools, **kw),
+            resp = await asyncio.wait_for(fn(messages, tools=tools, **kw),
                                           timeout=min(self.call_timeout, remaining))
         except asyncio.TimeoutError as e:
             raise TimeoutError("model call timeout") from e
@@ -316,6 +349,217 @@ class Agent:
                 self.store.set_summary(dialog_id, summary[:1500], len(old))
         except (LLMError, TimeoutError, Exception) as e:  # noqa: BLE001  the code fallback covers it
             log.warning("summary call failed dialog=%s: %s", dialog_id, e)
+
+    # ------------------------------------------------------------------ streaming of one model call
+
+    def _sentence_check(self, ctx: ToolContext, masked: str, lang: str):
+        """The incremental checker of one streamed sentence: it passes only text with no money, no article, no unseen
+        name or version, no placeholder, and nothing that the server rewrites later (a promise of a person, terms)."""
+        client_vocab = {_stem(t) for t in norm_tokens(masked)} | set(norm_tokens(masked))
+        client_versions = {m.group(0).replace(",", ".") for m in CLIENT_VER_RE.finditer(masked or "")}
+
+        def ok(sent: str) -> bool:
+            if "{{" in sent or "}}" in sent or PH_RE.search(sent):
+                return False
+            if PROMISE_RE.search(sent) or STREAM_PROMISE_RE.search(sent) or TERMS_SENT_RE.search(sent):
+                return False
+            if policy.PERCENT_RE.search(sent) or re.search(r"\d{4,}|\d[\d\s]*[.,]\d{2}\b", sent):
+                return False
+            return not _check_text(sent, ctx.seen, client_vocab, "text", self._base_vocab, 0, lang, client_versions,
+                                   None)
+        return ok
+
+    async def _call(self, messages: list[dict], usage: dict, t0: float, holder: dict, tools: Any = None,
+                    streamer: TextStreamer | None = None, reasoning: str | None = None) -> AsyncIterator[Event]:
+        """One model call. With a streamer, each checked sentence of the answer text goes out as a `delta` event
+        while the model writes; the response lands in holder["resp"]."""
+        if streamer is None:
+            holder["resp"] = await self._chat(messages, usage, t0, tools=tools, reasoning=reasoning)
+            return
+        q: asyncio.Queue = asyncio.Queue()
+
+        def on_text(piece: str) -> None:
+            for sent in streamer.feed(piece):
+                q.put_nowait(Event("delta", {"text": sent, "i": len(streamer.sent) - 1}))
+        task = asyncio.ensure_future(self._chat(messages, usage, t0, tools=tools, reasoning=reasoning,
+                                                on_text=on_text))
+        try:
+            while True:
+                getter = asyncio.ensure_future(q.get())
+                done, _ = await asyncio.wait({task, getter}, return_when=asyncio.FIRST_COMPLETED)
+                if getter in done:
+                    yield getter.result()
+                    continue
+                getter.cancel()
+                break
+            while not q.empty():
+                yield q.get_nowait()
+            holder["resp"] = task.result()
+        finally:
+            if not task.done():
+                task.cancel()
+
+    # ------------------------------------------------------------------ prefetch by code
+
+    async def _prefetch(self, ctx: ToolContext, masked: str, slots: dict, page_info: str | None, turn_no: int,
+                        url: str | None, pre: dict, state: dict) -> AsyncIterator[Event]:
+        """Speculative retrieval before the first model call (app/agent/prefetch.py). Each call is a real tool call
+        with the same handler; it is a `step` event with by="code"; its result goes to the model as a tool result."""
+        try:
+            from app.catalog.search import cyr2lat  # noqa: PLC0415
+        except Exception:  # module A not importable
+            cyr2lat = None
+        need_hits: list[dict] = []
+        if not slots.get("proposed") and not slots.get("need"):
+            try:
+                need_hits = [as_dict(h) for h in (self.catalog.need_categories(masked) or [])][:2]
+            except Exception:  # optional
+                need_hits = []
+        page_cached = False
+        if self.pages is not None and url:
+            task = getattr(self.pages, "tasks", {}).get(url)
+            page_cached = bool(task is not None and task.done() and not task.cancelled()
+                               and task.exception() is None and task.result() is not None)
+            if task is not None and not task.done():
+                try:  # a page fetch that is almost done: wait a little, never long
+                    await asyncio.wait_for(asyncio.shield(task), timeout=float(os.getenv("PREFETCH_PAGE_WAIT_S", "0.8")))
+                    page_cached = task.exception() is None and task.result() is not None
+                except Exception:  # noqa: BLE001  not ready: no page prefetch
+                    page_cached = False
+        try:
+            plan = pf.plan_first(masked, codes=article_codes(masked), page_info=page_info, slots=slots,
+                                 turn_no=turn_no, vendors=self.vendors(), translit=cyr2lat, need_hits=need_hits,
+                                 page_cached=page_cached, page_url=url)
+        except Exception as e:  # noqa: BLE001  the prefetch must never break the turn
+            log.warning("prefetch plan failed: %s", e)
+            return
+        pre["plan"] = plan
+        if plan.need_hits:
+            # a note for the model only: the need slot is set when the model itself searches (the need-mode guards
+            # of the first proposal follow the model's reading of the request, as before)
+            h = plan.need_hits[0]
+            pre["need_note"] = "; ".join(
+                f"{g(x, 'title', 'need')} (категории {g(x, 'category_ids', default=[])}; вопросы: "
+                f"{'; '.join((g(x, 'questions', default=[]) or [])[:3])})" for x in plan.need_hits)
+            yield self._code_step(ctx, state, "need_categories", {"text": masked[:120]},
+                                  f"потребность: {g(h, 'title', 'need')}", 0)
+        stages = [plan.calls]
+        for i, calls in enumerate(stages):
+            if not calls:
+                break
+            results = await asyncio.gather(*(self._prefetch_one(name, args, ctx) for name, args in calls))
+            for (name, args), res in zip(calls, results):
+                if res is None:
+                    continue
+                data = json.loads(res.content) if res.content.startswith("{") else {}
+                useful = res.ok and not (name == "catalog_search" and not data.get("lines")) \
+                    and not (name == "kb_search" and not data.get("entries")) \
+                    and not (name == "product_page" and data.get("status") != "ok")
+                if name == "catalog_search" and not data.get("lines"):
+                    ctx.search_empty = max(0, ctx.search_empty - 1)  # a code guess, not the model's search
+                    data.pop("similar", None)
+                if name == "kb_search" and not data.get("entries"):
+                    ctx.kb_miss = False  # the model decides on the knowledge base itself
+                yield self._code_step(ctx, state, name, args, res.summary, res.ms, len(res.content))
+                if useful:
+                    pre["calls"].append((name, args, res.content))
+                    self._prefetch_marks(name, data, ctx, pre)
+                if i == 0 and name == "catalog_search" and data.get("lines"):
+                    nxt = pf.plan_second(data, plan)
+                    # two-way: every word of the top line title is in the client's message too (not «… Плюс»)
+                    if nxt and pf.title_matches(masked, str(data["lines"][0].get("title") or "")):
+                        stages.append(nxt)
+        if pre["calls"]:
+            ids = [f"pf_{i + 1}" for i in range(len(pre["calls"]))]
+            pre["msgs"] = [{"role": "assistant", "content": "", "tool_calls": [
+                {"id": cid, "type": "function", "function": {"name": n, "arguments": json.dumps(a, ensure_ascii=False)}}
+                for cid, (n, a, _) in zip(ids, pre["calls"])]}] + [
+                {"role": "tool", "tool_call_id": cid, "name": n, "content": c} for cid, (n, _, c) in zip(ids, pre["calls"])]
+
+    async def _prefetch_one(self, name: str, args: dict, ctx: ToolContext):
+        try:
+            if name == "product_page":
+                return await asyncio.wait_for(run_tool(name, args, ctx),
+                                              timeout=float(os.getenv("PREFETCH_PAGE_WAIT_S", "0.8")) + 0.4)
+            return await run_tool(name, args, ctx)
+        except Exception as e:  # noqa: BLE001  a failed guess is skipped; the model can still call the tool
+            log.info("prefetch %s failed: %s", name, e)
+            return None
+
+    def _prefetch_marks(self, name: str, data: dict, ctx: ToolContext, pre: dict) -> None:
+        """What the prefetch found: `enough` (the first call may answer at once), `cards` (exact priced positions)."""
+        if name in ("price_offer", "pick_offer"):
+            off = (data.get("offer") or {}).get("offer_id")
+            if data.get("status") == "exact" and off:
+                if off in ctx.picks:
+                    ctx.picks[off]["candidate"] = True  # shown only when the model (or a fast path) puts it in cards
+                pre["cards"].append(off)
+                pre["enough"] = True
+            elif data.get("status") in ("no_match", "quantity_out_of_band", "no_price"):
+                pre["enough"] = True  # the answer is «нет» or the manager: no more search needed
+        elif name == "lookup_list":
+            items = data.get("items") or []
+            if len(items) == 1 and items[0].get("status") == "priced" and not items[0].get("fuzzy"):
+                off = (items[0].get("offer") or {}).get("offer_id")
+                if off:
+                    pre["cards"].append(off)
+                    pre["lookup_exact"] = off
+                    pre["enough"] = True
+        elif name == "kb_search" and data.get("entries"):
+            pre["enough"] = True
+        elif name == "product_page" and data.get("status") == "ok":
+            pre["enough"] = True
+
+    def _code_step(self, ctx: ToolContext, state: dict, tool: str, args: dict, summary: str, ms: int,
+                   size: int = 0) -> Event:
+        state["steps"] = state.get("steps", 0) + 1
+        n = state["steps"]
+        self.store.add_step(ctx.dialog_id, state["turn_no"], n, tool, {**args, "_by": "code"}, summary, size, ms)
+        self._log({"dialog_id": ctx.dialog_id, "turn": state["turn_no"], "n": n, "tool": tool, "by": "code",
+                   "args": args, "size": size, "ms": ms})
+        return Event("step", {"n": n, "tool": tool, "args": args, "result_summary": summary, "ms": ms,
+                              "label": policy.step_label(tool, args), "by": "code"})
+
+    def _fast_answer(self, ctx: ToolContext, masked: str, slots: dict, pre: dict, lang: str,
+                     turn_no: int) -> tuple[str, dict] | None:
+        """A deterministic answer with no model call, or None. Each path has a confidence test."""
+        if not env_on("FAST_PATHS") or self.mode == "assist":
+            return None
+        if FAST_BLOCK_RE.search(masked) or discount_ask(masked) or PRIVATE_RE.search(masked) or ANALOG_RE.search(masked):
+            return None
+        plan = pre.get("plan")
+        names = [n for n, _, _ in pre["calls"]]
+        # 1. one exact priced position by the client's article or link, with the client's quantity
+        oid = pre.get("lookup_exact")
+        if (oid and names == ["lookup_list"] and plan is not None and plan.quantity and not slots.get("proposed")
+                and len(ctx.list_items) == 1 and pf.PRICE_ASK_RE.search(masked) and masked.count("?") <= 1):
+            pick = ctx.picks.get(oid) or {}
+            if str(pick.get("quantity")) in (str(plan.quantity), "1") or str(pick.get("covers")) == str(plan.quantity):
+                what = ("ссылке" if "http" in masked else "артикулу") if lang != "en" else \
+                    ("link" if "http" in masked else "article")
+                text = (FAST_LOOKUP_TEXT_EN if lang == "en" else FAST_LOOKUP_TEXT).format(what=what)
+                return "fast_exact", {"text": text, "cards": [oid], "quick_replies": [], "sources": [],
+                                      "handoff": False, "confidence": "high"}
+        # 2. a knowledge-base question with one strong curated entry
+        if names == ["kb_search"] and plan is not None and not plan.product_query and lang != "en":
+            try:
+                hits = [as_dict(h) for h in (self.kb.search(masked, k=3) or [])]
+            except Exception:  # noqa: BLE001
+                hits = []
+            top = hits[0] if hits else None
+            second = hits[1] if len(hits) > 1 else None
+            if (top and g(top, "kind", default="entry") == "entry" and not g(top, "handoff")
+                    and float(g(top, "score", default=0) or 0) >= KB_FAST_SCORE
+                    and (second is None or float(g(second, "score", default=0) or 0) < float(top["score"]))):
+                sid = f"kb:{g(top, 'id', 'entry_id', 'slug')}"
+                if sid in ctx.seen.sources:
+                    body = " ".join(str(g(top, "answer", "text", default="")).split())
+                    sents = [m.group(0).strip() for m in SENT_RE.finditer(body) if m.group(0).strip()]
+                    text = " ".join(sents[:3]) if sents else body[:400]
+                    if 20 <= len(text) <= 700:
+                        return "fast_kb", {"text": text, "cards": [], "quick_replies": [], "sources": [sid],
+                                           "handoff": False, "confidence": "high"}
+        return None
 
     # ------------------------------------------------------------------ the turn
 
@@ -359,13 +603,15 @@ class Agent:
             self.store.touch(dialog_id, add_ms=ms)
             state["usage_saved"] = True
             yield Event("answer", out)
-            yield Event("done", {"dialog_id": dialog_id, "usage": {**usage, "cost_rub": 0.0}, "ms": ms})
+            yield Event("done", {"dialog_id": dialog_id, "usage": {**usage, "cost_rub": 0.0}, "ms": ms,
+                                 "path": "fast_operator", "prefetch": [], "retries": 0, "repaired": 0})
             return
 
         if INJECTION_RE.search(message):
             answer = {"text": prompts.REFUSAL, "cards": [], "quick_replies": [], "sources": [], "handoff": False,
                       "_outcome": "refuse"}
             self.store.add_step(dialog_id, turn_no, 1, "guard", {}, "отказ: попытка сменить инструкции")
+            state["path"] = "fast_refuse"
             async for ev in self._finish(dialog_id, ctx, answer, usage, t0, dialog, masked, state):
                 yield ev
             return
@@ -378,6 +624,44 @@ class Agent:
         if url and page_info is None:  # resolved once per page by code: no model step for it
             page_info = await asyncio.to_thread(page_context, ctx, url)
             ctx.slot_updates.update({"page_checked": url, "page_info": page_info})
+        pre: dict = {"calls": [], "msgs": [], "cards": [], "enough": False, "plan": None, "need_note": None}
+        state["steps"] = 0
+        if env_on("PREFETCH"):
+            async for ev in self._prefetch(ctx, masked, slots, page_info, turn_no, url, pre, state):
+                yield ev
+            n = state["steps"]
+            state["prefetch"] = [c[0] for c in pre["calls"]]
+            fast = None
+            try:
+                fast = self._fast_answer(ctx, masked, slots, pre, lang, turn_no)
+            except Exception as e:  # noqa: BLE001  a fast path never breaks the turn: the model answers
+                log.warning("fast path failed: %s", e)
+            if fast is not None:
+                path, cand = fast
+                check = check_answer(cand, ctx.seen, client_text=masked, base_vocab=self._base_vocab, picks=ctx.picks,
+                                     lang=lang)
+                if check.ok:
+                    errors, fix, now = self._guards(check.answer, ctx, dialog, masked)
+                    if not errors:
+                        state["path"] = path
+                        n += 1
+                        state["steps"] = n
+                        self.store.add_step(dialog_id, turn_no, n, path, {"_by": "code"}, "ответ по правилу, без модели")
+                        yield Event("step", {"n": n, "tool": path, "args": {}, "by": "code", "ms": 0,
+                                             "result_summary": "ответ по правилу, без модели",
+                                             "label": "Готовлю ответ"})
+                        async for ev in self._finish(dialog_id, ctx, {**check.answer, **{k: v for k, v in cand.items()
+                                                                                         if k == "confidence"}},
+                                                     usage, t0, dialog, masked, state):
+                            yield ev
+                        return
+            if pre["cards"] and env_on("EARLY_CARDS"):
+                # exact priced positions found by code: rendered from the catalog, no model check needed
+                early = [c for c in (render_card(self.catalog, oid, ctx.picks, None, slots.get("coupon"))
+                                     for oid in list(dict.fromkeys(pre["cards"]))[:2]) if c and c.get("price")]
+                if early:
+                    state["early_cards"] = [c["offer_id"] for c in early]
+                    yield Event("cards", {"cards": early, "final": False})
         try:
             await self._ensure_summary(dialog_id, usage, t0)
             summary, recent = self.store.history_for_model(dialog_id)
@@ -387,16 +671,33 @@ class Agent:
                     {**slots, **{k: v for k, v in ctx.slot_updates.items() if v}}, summary,
                     page_url or dialog["page_url"], int(slots.get("questions_asked", 0)),
                     proposed=bool(slots.get("proposed")), lang=lang, page_info=page_info,
-                    codes=article_codes(masked))},
+                    codes=article_codes(masked), prefetched=bool(pre["msgs"]), need_note=pre.get("need_note"))},
                 *recent,
+                *pre["msgs"],
             ]
             retries = 0
             checker_retries = 0
+            stream_ok = env_on("STREAM_TEXT") and self.mode != "assist"
+            # the reasoning router by code signals: short reasoning when code already found an exact answer (and, with
+            # REASONING_ROUTER=wide, whenever the prefetch found anything); the model default on a hard turn and after
+            # a rejected answer
+            wide = os.getenv("REASONING_ROUTER", "enough").strip().lower() == "wide"
+            fast_reasoning = os.getenv("REASONING_FAST", "low").strip().lower() \
+                if (pre["enough"] or (wide and pre["calls"])) else ""
             for step in range(self.max_steps + 1):
                 forced = step == self.max_steps
                 if forced:
                     messages.append({"role": "user", "content": prompts.LIMIT_TEXT})
-                resp = await self._chat(messages, usage, t0, tools=None if forced else TOOL_SCHEMAS)
+                streamer = TextStreamer(self._sentence_check(ctx, masked, lang)) if stream_ok else None
+                holder: dict = {}
+                async for ev in self._call(messages, usage, t0, holder, tools=None if forced else TOOL_SCHEMAS,
+                                           streamer=streamer,
+                                           reasoning=(fast_reasoning or None)
+                                           if (step == 0 or (wide and not state.get("retries"))) else None):
+                    yield ev
+                resp = holder["resp"]
+                if streamer is not None and streamer.sent:
+                    state["streamed"] = state.get("streamed", "") + streamer.streamed
                 cost_rub = to_rub(resp.usage.cost, resp.usage.currency)
                 cached = int(getattr(resp.usage, "cached", 0) or 0)
                 if resp.tool_calls and not forced:
@@ -426,7 +727,7 @@ class Agent:
                                    "cost_rub": cost_rub if first else 0.0, "llm_ms": resp.ms if first else 0})
                         first = False
                         yield Event("step", {"n": n, "tool": call.name, "args": call.arguments,
-                                             "result_summary": res.summary, "ms": res.ms,
+                                             "result_summary": res.summary, "ms": res.ms, "by": "model",
                                              "label": policy.step_label(call.name, call.arguments)})
                     for c in resp.tool_calls:
                         messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name,
@@ -443,6 +744,15 @@ class Agent:
                     # the server fixes them itself, no second model call
                     cand, errors, ok_now = apply_soft_fix(cand, check.soft_fix), [], True
                     self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "soft_fix", "errors": check.errors})
+                elif not check.ok and cand is not None and env_on("CODE_REPAIR"):
+                    fixed = self._repair(cand, check, ctx, masked, lang)
+                    if fixed is not None:
+                        # a mechanical fix that the checker passes on a second run: no second model call
+                        self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "code_repair",
+                                   "errors": check.errors})
+                        state["repaired"] = state.get("repaired", 0) + 1
+                        state["checker_fail"] = state.get("checker_fail", 0) + 1  # same confidence as a retry
+                        cand, errors, ok_now = fixed, [], True
                 if ok_now:
                     errors, fix, now = self._guards(cand, ctx, dialog, masked)
                     if errors and now:  # every failed guard has a safe server fix: apply it, no retry
@@ -482,6 +792,8 @@ class Agent:
                             reason = "ответ не прошёл проверку"
                     break
                 retries += 1
+                state["retries"] = state.get("retries", 0) + 1
+                stream_ok = False  # the next answer replaces the streamed one in the `answer` event
                 # a broken JSON answer does not use up the checker retry (the step limit still bounds it)
                 checker_retries += 0 if ok_now or check.answer is None else 1
                 messages.append({"role": "assistant", "content": resp.content or ""})
@@ -501,6 +813,29 @@ class Agent:
                       "_reason": reason, "_code": "checker_fallback"}
         async for ev in self._finish(dialog_id, ctx, answer, usage, t0, dialog, masked, state):
             yield ev
+
+    def _repair(self, cand: dict, check: Any, ctx: ToolContext, masked: str, lang: str) -> dict | None:
+        """app/agent/repair.py on the checked answer (after the soft fix), then the checker once more."""
+        base = apply_soft_fix(cand, check.soft_fix) if check.soft_fix else cand
+        hard = [e for e in check.errors if e not in check.soft]
+        prices = {}
+        for oid in base.get("cards") or []:
+            p = g(self._offer(oid), "price")
+            if p not in (None, ""):
+                try:
+                    prices[str(oid)] = Decimal(str(p))
+                except Exception:  # noqa: BLE001
+                    pass
+        fixed = code_repair(base, hard, ctx.picks, prices)
+        if fixed is None:
+            return None
+        again = check_answer(fixed, ctx.seen, client_text=masked, base_vocab=self._base_vocab, picks=ctx.picks,
+                             lang=lang)
+        if again.ok:
+            return again.answer | ({"confidence": fixed["confidence"]} if fixed.get("confidence") else {})
+        if again.answer is not None and set(again.errors) <= set(again.soft):
+            return apply_soft_fix(again.answer, again.soft_fix)
+        return None
 
     def _partial_answer(self, ctx: ToolContext, dialog: dict) -> dict:
         if ctx.kp_url:  # the КП is built: its rows are the answer
@@ -673,6 +1008,9 @@ class Agent:
                                   "вопросом, без карточки (назови реальные варианты словами)")
                     fix["cards"] = []
                     fix["_cards_cut"] = True
+                    if "?" in PH_RE.sub("", strip_priced_sentences(text)):
+                        now_ok.append(errors[-1])  # the text already asks: drop the cards and priced sentences
+                        fix["text"] = strip_priced_sentences(text)
                     break
         # 5. no claim of absence that the tools did not make
         if (ABSENCE_RE.search(text) and not ctx.absent
@@ -719,6 +1057,8 @@ class Agent:
             fix["_cards_cut"] = True
             fix["_reason"] = f"количество {ctx.over_band['quantity']} больше диапазонов каталога"
             fix["_code"] = "special_terms"
+            if not re.search(r"\{\{\s*(?:price|total)\s*:", text):
+                now_ok.append(errors[-1])  # hand-off flag, no cards, the owner's wording: a complete server fix
         # 7. a private person and a legal-only position
         if cards and self._is_private(ctx):
             legal = [c for c in cards if str(g(self._offer(c), "buyer", default="")) == "legal"]
@@ -898,7 +1238,7 @@ class Agent:
         card_ids = card_ids[:8]
         self._auto_price(ctx, card_ids, qty)
         handoff = bool(answer.get("handoff")) or ctx.handoff is not None
-        code = answer.get("_code") or (ctx.handoff or {}).get("code")
+        code = answer.get("_code") or (ctx.handoff or {}).get("code") or answer.get("handoff_code")
 
         # discounts and deferral (the shop owner): one 5 % coupon by code; more, or a volume price, goes to the operator
         ask = discount_ask(masked)
@@ -1040,9 +1380,17 @@ class Agent:
             out["handoff_code"] = code
         if coupon:
             out["coupon"] = {"code": coupon, "percent": int(policy.COUPON_PERCENT)}
+        path = state.get("path") or ("one_call" if usage["calls"] == 1 else "multi" if usage["calls"] > 1
+                                     else "no_model")
+        streamed = state.get("streamed", "")
+        if streamed:
+            # the widget replaces the streamed text with `text`; true = the final check changed what was streamed
+            out["stream_replaced"] = not " ".join(text.split()).startswith(" ".join(streamed.split()))
         meta = {"cards": [c["offer_id"] for c in cards], "sources": sources,
                 "quick_replies": quick, "kp_url": ctx.kp_url, "handoff": handoff, "outcome": outcome,
-                "confidence": level, "confidence_signals": signals, "handoff_code": code if handoff else None}
+                "confidence": level, "confidence_signals": signals, "handoff_code": code if handoff else None,
+                "path": path, "prefetch": state.get("prefetch", []), "retries": state.get("retries", 0),
+                "repaired": state.get("repaired", 0)}
         if self.mode == "assist":
             self.store.set_draft(dialog_id, {**out, "meta": meta})
             out = {"text": prompts.ASSIST_TEXT, "cards": [], "quick_replies": [], "sources": [],
@@ -1056,7 +1404,8 @@ class Agent:
         state["usage_saved"] = True
         yield Event("answer", out)
         yield Event("done", {"dialog_id": dialog_id, "usage": {**usage, "cost_rub": round(usage["cost_rub"], 5)},
-                             "ms": ms})
+                             "ms": ms, "path": path, "prefetch": state.get("prefetch", []),
+                             "retries": state.get("retries", 0), "repaired": state.get("repaired", 0)})
 
     def _how_to_buy(self, ctx: ToolContext, masked: str) -> tuple[str, str] | None:
         """(source id, short steps) from the knowledge base for a «how to buy / pay» question."""

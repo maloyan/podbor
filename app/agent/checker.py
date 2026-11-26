@@ -431,6 +431,9 @@ def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab:
     answer = {"text": text.strip(), "cards": list(dict.fromkeys(cards))[:6],
               "quick_replies": [q.strip() for q in qrs if q.strip()][:5],
               "sources": list(dict.fromkeys(sources)), "handoff": handoff, "slots": slots}
+    hc = str(d.get("handoff_code") or "").strip()
+    if hc in ("no_price", "not_in_catalog", "special_terms", "tender", "documents", "client_request"):
+        answer["handoff_code"] = hc  # the model's reason code of a JSON hand-off (no handoff tool call needed)
     conf = str(d.get("confidence") or "").strip().lower()
     if conf in ("high", "medium", "low"):
         answer["confidence"] = conf
