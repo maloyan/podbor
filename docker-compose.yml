@@ -1,0 +1,21 @@
+# One service. Before the first start: put data/feed.xml in place and run the ingest (docs/DEPLOY.md).
+services:
+  app:
+    build:
+      context: .
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    image: podbor:latest
+    env_file: .env
+    environment:
+      CATALOG_PATH: var/catalog.sqlite
+      DIALOGS_PATH: var/dialogs.sqlite
+      KP_DIR: var/kp
+    volumes:
+      - ./var:/app/var
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8791}:8080"
+    restart: unless-stopped
+    mem_limit: 2g

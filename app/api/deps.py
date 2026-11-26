@@ -34,9 +34,10 @@ def build_ports() -> tuple[Any, Any, Any]:
     catalog = kb = kp = None
     if not use_fakes:
         from app.catalog.store import Catalog  # noqa: PLC0415  (module A)
+        from app.api.catalog_reload import ReloadingCatalog  # noqa: PLC0415  (reopens after a feed refresh)
         if not Path(CATALOG_PATH).exists():
             raise RuntimeError(f"{CATALOG_PATH} missing: run `make ingest` or start with USE_FAKES=1")
-        catalog = Catalog(CATALOG_PATH)
+        catalog = ReloadingCatalog(CATALOG_PATH, Catalog)
         WIRING["catalog"] = "real"
     else:
         try:
