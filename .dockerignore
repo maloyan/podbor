@@ -12,7 +12,8 @@ data
 eval/*
 !eval/replay_summary.json
 !eval/attacks_summary.json
-docs
+docs/*
+!docs/GUARDS.md
 *.sqlite
 *.db
 .DS_Store
