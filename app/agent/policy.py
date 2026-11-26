@@ -321,8 +321,16 @@ def sub_questions(text: str) -> list[str]:
             out.append(m.group(2).strip())
         else:
             out.append(chunk.strip(" ,;"))
-    out = [q for q in out if q_keywords(q)]
+    out = [q for q in out if q_keywords(q) and not _COURTESY_Q.match(q)]
     return out if len(out) >= 2 else []
+
+
+# a polite tail is no question of its own («хочу купить касперский, поможете?», wave 9 r-102160)
+_COURTESY_Q = re.compile(r"^(?:а\s+|и\s+)?(?:вы\s+)?(?:поможете|подскажете|поможешь|подскажешь|помогите|подскажите|"
+                         r"(?:с|)можете\s+помочь|(?:с|)можете\s+подсказать|можно\s+помощь|ok|ок|как\w*\s+(?:из\s+них\s+)?выбрать|"
+                         r"что\s+выбрать|что\s+посоветуете|как\w*\s+посоветуете|что\s+подойд[её]т|как\w*\s+подойд[её]т)"
+                         r"(?:\s+пожалуйста)?\s*\??$",
+                         re.IGNORECASE)
 
 
 def q_keywords(q: str) -> list[str]:

@@ -319,6 +319,10 @@ _RX_PACK_NAME = re.compile(
     r"устройств\w*|почтов\w* ящик\w*|users?|mailbox\w*|workstations?)\b",
     re.I,
 )
+# A bundle of N seats or devices sold as ONE шт. (feed of 2026-11-25: AnyDesk «bundle of 100», Radmin «Пакет из 50
+# лицензий», Retrospect «10-Pack», TSFactory «25 Pack», Lingvo «пакет из 5 лицензий», ZBrush «пакет из 10 лицензий»).
+_RX_BUNDLE = re.compile(r"\bbundle of (\d+)\b|\bpack of (\d+)\b|пакет\w* из (\d+)\b|\b(\d+)[- ]?pack\b", re.I)
+_RX_PER_ONE = re.compile(r"цена за 1 (?:лиценз|шт)|price per (?:1 )?licen", re.I)
 _RX_PER_SEAT = re.compile(r"\bper user\b|цена за (?:1 )?пользовател", re.I)
 _RX_SEAT_MIN = re.compile(r"(?:minimum|from|от) (\d+) (?:users?|пользовател)", re.I)
 # Upper limit of the quantity input on a shop page when the feed gives no maximum.
@@ -347,9 +351,20 @@ def _ints(vals: list[str]) -> list[int]:
 
 
 def name_pack(name: str) -> int | None:
-    """Seats in the name: «на 10 ПК», «, 50 пользователей», «для 10 пользователей»."""
-    m = _RX_PACK_NAME.search(clean_name(name))
-    return int(m.group(1)) if m else None
+    """Seats in the name: «на 10 ПК», «, 50 пользователей», «для 10 пользователей»; or a bundle of N: «(bundle of
+    100)», «Пакет из 50 лицензий», «10-Pack», «25 Pack», «pack of 5» (wave 9: AnyDesk «Additional Managed Devices
+    (bundle of 100)» is ONE шт. = 100 devices, never a price per device). «цена за 1 лицензию» next to «10 Pack» means
+    a price per licence, so no pack."""
+    n = clean_name(name)
+    m = _RX_PACK_NAME.search(n)
+    if m:
+        return int(m.group(1))
+    if _RX_PER_ONE.search(n):
+        return None
+    m = _RX_BUNDLE.search(n)
+    if m:
+        return int(next(x for x in m.groups() if x))
+    return None
 
 
 def bands(name: str, params: dict[str, list[str]], sales_notes: str, description: str) -> Bands:

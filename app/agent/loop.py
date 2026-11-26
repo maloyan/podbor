@@ -69,7 +69,7 @@ EN_WORD_RE = re.compile(r"\b(i|we|need|want|the|for|price|prices|how|much|what|i
                         r"nodes?|users?|years?|new|buy|do|you|have|can|of|and|with|cost)\b", re.IGNORECASE)
 ANALOG_RE = re.compile(r"аналог|российск|отечествен|импортозамещ", re.IGNORECASE)
 PRIVATE_RE = re.compile(r"частн\w+\s+лиц|физ\.?\s*лиц|физическ\w+\s+лиц|домашн\w+\s+(?:компьютер|пк|ноутбук|"
-                        r"использ)|себе\s+лично|как\s+физ", re.IGNORECASE)
+                        r"использ)|себе\s+лично|как\s+физ|самозанят\w*", re.IGNORECASE)
 NOT_FOUND_RE = re.compile(r"нет\s+в\s+каталоге|в\s+каталоге\s+(?:\w+\s+)?нет|не\s+нашл|не\s+нашёл|не\s+найден|не\s+продаётся|не\s+продается|"
                           r"отсутству", re.IGNORECASE)
 ABSENCE_RE = re.compile(r"(редакц|лицензи|срок|верси|годов|подписк|бессрочн)\w*[^.?!]{0,50}\b(нет|отсутству\w*)\b"
@@ -109,6 +109,25 @@ QTY_Q_RE = re.compile(r"сколько\s+(?:вам\s+)?(?:нужно\s+)?(?:ли
                       r"устройств\w*|мест\w*|сотрудник\w*|рабочих)|количеств\w*", re.IGNORECASE)
 KEY_MISSING_RE = re.compile(r"(?:ключ\w*|лицензи\w*|код\w*\s+активац\w*)\s+(?:так\s+и\s+)?(?:не\s+(?:приш|получ|пришёл|пришел)|нет)|"
                             r"не\s+(?:приш\w+|получил\w*)\s+(?:\w+\s+)?ключ|ключа\s+нет|нет\s+ключа", re.IGNORECASE)
+NOT_FOUND_WORDING_RE = re.compile(r"в\s+каталоге\s+(?:магазина\s+)?(?:под\s+таким\s+названием\s+|ничего\s+)?не\s+(?:найден[аоы]?|нашл[аио]сь|нашёлся|нашелся)\b",
+                                  re.IGNORECASE)
+# a version year the client names («Office 2027»); «на 2026 год» is a date, not a version
+VERSION_YEAR_RE = re.compile(r"(?<!на\s)(?<!в\s)\b(20[12]\d)\b(?!\s*(?:г\b|год|года|году|г\.))", re.IGNORECASE)
+# the agent's own promise to pass the dialog on («Передам ваш запрос менеджеру», «Передаю вопрос оператору»)
+HANDOFF_PROMISE_RE = re.compile(r"\b(?:передам|передаю|передал[аи]?)\b[^.?!]{0,40}\b(?:менеджер\w*|оператор\w*|"
+                                r"специалист\w*|ему)\b", re.IGNORECASE)
+# words by which a client states who buys: a company, a private person, a school, a state body
+LEGAL_WORD_RE = re.compile(r"юр\.?\s*лиц|юрлиц|физ\.?\s*лиц|физлиц|физическ|частн\w*\s+лиц|\bип\b|самозанят|компани|организац|"
+                           r"предприят|фирм|\bооо\b|\bао\b|\bпао\b|бюджетн|госуд|муницип|школ|вуз|университет|колледж|"
+                           r"некоммерч|\bнко\b|для\s+дома|домашн|себе|лично|для\s+бизнеса|офис|сотрудник|commercial|"
+                           r"company|home|personal", re.IGNORECASE)
+# a question asked after the purchase (install, download, key, activation, delivery of the licence): a knowledge
+# base answer, never a product question, a card or a «нет цены» hand-off (wave 9, j-100859)
+AFTER_BUY_RE = re.compile(r"устанавлива\w*|установ(?:ить|ка|ки|ку)\b|скача\w*|дистрибутив\w*|откуда\s+(?:\w+\s+)?(?:брать|взять|"
+                          r"скачать|устанав\w*)|активир\w*|активац\w*|после\s+(?:покупки|оплаты)|\bкупил\w*|\bоплатил\w*|"
+                          r"приобрел\w*|приобрёл\w*|статус\w*\s+заказ|где\s+(?:мой\s+)?ключ|ключ\w*\s+не\s+приш", re.IGNORECASE)
+BUY_INTENT_RE = re.compile(r"сколько\s+(?:будет\s+)?сто\w*|стоимост\w*|\bцен[аыуе]\b|купить|приобрести|подбер\w*|подобра\w*|"
+                           r"хочу|хотим|нуж(?:ен|на|но|ны)\b|\bкп\b|коммерческ\w*|сч[её]т\b|\bprice\b|\bbuy\b", re.IGNORECASE)
 # a sentence that says a shown priced product cannot be bought (wave 7, item 16): never next to its priced card
 CONTRA_RE = re.compile(r"цен\w*\s+(?:\w+\s+){0,6}нет|нет\s+цен|без\s+цен|цена\s+по\s+запросу|нельзя\s+купить|"
                        r"купить\s+(?:\w+\s+){0,3}нельзя|не\s+купить|нет\s+в\s+каталоге|в\s+каталоге\s+(?:\w+\s+)?нет|"
@@ -843,7 +862,9 @@ class Agent:
         if pre.get("no_price") and names and set(names) <= {"catalog_search", "pick_offer", "price_offer", "lookup_list"}:
             return "fast_no_price", {**base, "text": prompts.FOUND_NO_PRICE_TEXT, "cards": [pre["no_price"]]}
         if (pre.get("search_empty") and not names and plan is not None and plan.product_query
-                and self._unknown_product(masked, ctx)):
+                and self._unknown_product(masked, ctx) and not self._named_vendor(masked)):
+            # a known vendor the client named (also by its site link) goes to the model: close products of that
+            # vendor or an honest hand-off, never «<phrase> в каталоге нет» by rule (wave 9, r-102413)
             return "fast_not_in_catalog", {**base, "handoff": True, "_code": "not_in_catalog",
                                            "_reason": f"нет в каталоге: {pre['search_empty']}"}
         return None
@@ -1853,20 +1874,31 @@ class Agent:
         codes = {c.lower() for c in article_codes(masked)}
         if any(i.get("status") not in ("not_found", None) for i in ctx.list_items):
             return False  # the client's article or link was found: the vendor is in the catalog
+        # a word the catalog reported as an absent edition («softorbits» of a video line) is still the client's word
+        absent = {str(x).split("=", 1)[1].lower() for x in getattr(ctx, "absent", []) or [] if "=" in str(x)}
         brands = [t for t in re.findall(r"[A-Za-z][A-Za-z0-9+]{4,}", masked)
-                  if t.lower() not in COMMON_LATIN and t.lower() not in EN_COMMON and t.lower() not in ctx.seen.vocab
+                  if t.lower() not in COMMON_LATIN and t.lower() not in EN_COMMON
+                  and (t.lower() not in ctx.seen.vocab or t.lower() in absent)
                   and t.lower() not in GENERIC_WORDS and t.lower() not in GENERIC_LATIN
-                  and not any(t.lower() in c for c in codes)]
+                  and t.lower() not in self.VENDOR_GENERIC and not any(t.lower() in c for c in codes)]
         fn = getattr(self.catalog, "vendor_known", None)
         if not brands or not callable(fn):
             return False
         try:
-            if fn(" ".join(self._client_msgs(ctx.dialog_id) + [masked])) is not None:
-                return False
+            hit = fn(" ".join(self._client_msgs(ctx.dialog_id) + [masked]))
+            if hit is not None and not self._generic_vendor_hit(as_dict(hit)):
+                return False  # a real vendor word; a generic product word («video» → ВидеоСофт) is no vendor (wave 9)
+            try:
+                from app.catalog.search import cyr2lat  # noqa: PLC0415
+            except Exception:  # noqa: BLE001
+                cyr2lat = None
             for b in brands[:2]:
                 hits = [as_dict(h) for h in (self.catalog.search_lines(b, limit=3) or [])]
-                if any(b.lower() in f"{g(h, 'title', default='')} {g(h, 'vendor', default='')}".lower() for h in hits):
-                    return False
+                for h in hits:
+                    t = f"{g(h, 'title', default='')} {g(h, 'vendor', default='')}".lower()
+                    # «Movavi» = «Мовавика» of the catalog (transliterated title, wave 9)
+                    if b.lower() in t or (cyr2lat and b.lower()[:5] in cyr2lat(t)):
+                        return False
         except Exception:  # noqa: BLE001
             return False
         return True
@@ -2284,7 +2316,8 @@ class Agent:
                     lines.append(prompts.UNIT_LINE_TEXT.format(name=g(o, "display_name", "name", default=oid),
                                                                label=g(o, "unit_label", default="единицу"), n=uq))
             if ctx.unit_ask and ctx.unit_ask.get("offer_id") == oid and not lines:
-                lines.append(prompts.UNIT_LINE_TEXT.format(name=g(o, "display_name", "name", default=oid),
+                lines.append((prompts.UNIT_UNKNOWN_LINE_TEXT if str(g(o, "unit_kind", default="")) in ("", "unknown")
+                              else prompts.UNIT_LINE_TEXT).format(name=g(o, "display_name", "name", default=oid),
                                                            label=g(o, "unit_label", default="единицу"),
                                                            n=(ctx.picks.get(oid) or {}).get("quantity") or 1))
             if ask or (ctx.unit_ask and ctx.unit_ask.get("offer_id") == oid):
@@ -2580,6 +2613,9 @@ class Agent:
                 if v is not None and k == "term_months" and re.search(r"год|лет|year", str((answer.get("slots") or {})
                                                                                          .get(k)), re.I):
                     v *= 12
+            if k in ("legal_form", "org_type") and v not in (None, "", "null") and not LEGAL_WORD_RE.search(
+                    " ".join(self._client_msgs(dialog_id) + [masked])):
+                continue  # the model's guess of the buyer type is never a slot (wave 9 r-102160: «юрлицо» for a home page)
             if v not in (None, "", "null"):
                 slot_upd[k] = v
         slots_now = dialog["slots"]
@@ -2628,9 +2664,36 @@ class Agent:
         if ctx.kp_offer_ids:  # the КП of this turn and the cards show the same rows
             card_ids = list(ctx.kp_offer_ids)
         card_ids = card_ids[:8]
+        post_sale = self._after_purchase(dialog_id, masked)
+        if post_sale:
+            # an after-purchase question: the knowledge base answers it; no card, no product question (wave 9)
+            if card_ids:
+                text = strip_priced_sentences(text, set(card_ids))
+            card_ids = []
+            answer["quick_replies"] = []
+            text = compose.drop_sentences(text, lambda x: x.rstrip().endswith("?") and not ORDER_Q_RE.search(x),
+                                          keep_if_empty=True)
+        card_ids = self._card_sanity(ctx, masked, card_ids, qty)
         self._auto_price(ctx, card_ids, qty)
         handoff = bool(answer.get("handoff")) or ctx.handoff is not None
         code = answer.get("_code") or (ctx.handoff or {}).get("code") or answer.get("handoff_code")
+        if (handoff and code == "not_in_catalog" and not self._missing_words(masked, ctx)
+                and self._vendor_priced_seen(ctx, masked)):
+            # the named vendor's priced offers were found in this dialog: the product is in the catalog, the doubt is
+            # about the fit (a licence for a private person): never «такого продукта нет» (wave 9, j-102972)
+            code = "low_confidence"
+            if ctx.handoff is not None:
+                ctx.handoff["code"] = code
+            text = compose.drop_sentences(text, lambda x: bool(NOT_FOUND_RE.search(x)), keep_if_empty=False)
+        if handoff and not was_handoff and post_sale and code in ("no_price", "not_in_catalog", "low_confidence", None):
+            # «нет цены» is valid only for a buy or price question (wave 9): an after-purchase question is served here
+            handoff, code, ctx.handoff = False, None, None
+            text = compose.drop_sentences(text, lambda x: bool(PROMISE_RE.search(x) or NO_PRICE_SENT_RE.search(x)
+                                                               or CONTRA_RE.search(x)), keep_if_empty=False)
+            if not text.strip():
+                text = prompts.AFTER_PURCHASE_TEXT
+                answer["sources"] = list(answer.get("sources") or []) + [s for s in ctx.seen.sources
+                                                                         if str(s).startswith(("kb:", "kbm:"))][:2]
         if (handoff and ctx.handoff is None and not was_handoff and not answer.get("_code")
                 and handoff_rejected(ctx, code)):
             # the model's flag with a reason the client never gave, or «нет цены» next to priced results of this
@@ -2747,6 +2810,15 @@ class Agent:
             adds.append(prompts.REQ_ASK_TEXT)  # the КП draft is built: the «Заказчик» row needs the requisites
         if ctx.handoff is not None:  # the handoff tool queued the dialog in this turn: the flag follows the tool
             handoff = True
+        if (not handoff and not refuse and not was_handoff and not cards and not post_sale
+                and HANDOFF_PROMISE_RE.search(PH_RE.sub("", text))):
+            # the text says «передам запрос менеджеру» and nothing is shown: the promise is kept, the dialog goes to
+            # the queue (wave 9, r-102960 and j-102972: the promise with no hand-off left the client waiting)
+            handoff = True
+            code = code if code in policy.HANDOFF_CODES else reason_code(text, masked)
+            if code in (None, "client_request"):
+                code = "low_confidence"
+            answer.setdefault("_reason", "агент пообещал передать запрос")
         reason = answer.get("_reason") or (ctx.handoff or {}).get("reason") or ""
         if handoff:
             code = code if code in policy.HANDOFF_CODES else reason_code(reason or text, masked)
@@ -2876,7 +2948,21 @@ class Agent:
         if cards and not handoff and not refuse:
             text = self._no_contradiction(text, cards, unknown_ok=bool(state.get("outside_product"))
                                           or self._unknown_brand(masked, ctx))
+        # (after _no_contradiction, which drops «нет» next to priced cards) a known vendor, a product word the catalog does not hold, and close real cards (wave 9, «Kaspersky Quantum
+        # Shield» answered with KES cards and no word that Quantum Shield is absent): the plain fact first
+        if (not handoff and not refuse and cards and not NOT_FOUND_RE.search(text) and not ctx.list_items
+                and not self._unknown_brand(masked, ctx)):
+            miss = self._missing_words(masked, ctx)
+            if miss and len(miss) < len(self._latin_words(masked)):  # the vendor word is known, the product word not
+                text = compose.compose(prompts.PRODUCT_ABSENT_CLOSE_TEXT.format(what=" ".join(miss)), [text])
         text = self._registry_words(text, [ctx.seen.sources.get(s) or {} for s in sources], cards)
+        if cards and not handoff and not refuse and not NOT_FOUND_RE.search(text):
+            years = [y for y in VERSION_YEAR_RE.findall(masked)
+                     if not any(y in str(c.get("name") or "") for c in cards)]
+            if years:  # wave 9 (c-version-2027): the client's version is absent, the cards are the nearest ones
+                text = compose.compose(prompts.VERSION_ABSENT_TEXT.format(ver=years[0]), [text])
+        # one wording for an absent product («… в каталоге не найден» → «… в каталоге нет»), as the owner reads it
+        text = NOT_FOUND_WORDING_RE.sub("в каталоге нет", text)
         # an ask written as an order («Подскажите, какой продукт нужен.»): the client must see a question
         if not cards and not handoff and not refuse and "?" not in text:
             last = (compose.split(text) or [None])[-1]
@@ -3119,7 +3205,12 @@ class Agent:
                 needs = []
             if needs:
                 adds.append(prompts.NEED_SECTIONS_TEXT.format(needs=", ".join(f"«{n}»" for n in needs)))
-            return compose.compose(prompts.PRODUCT_NOT_IN_CATALOG_TEXT.format(what=what), [body]), adds, False
+            keep: Any = False
+            if self._generic_vendor_hit(hit) and self._unknown_brand(masked, ctx):
+                # «softorbits video toolkit»: «video» matched ВидеоСофт, the client's brand is unknown: the operator
+                # answers (wave 9, r-102960), the vendor is never named
+                keep = ("unknown", prompts.UNKNOWN_VENDOR_HANDOFF)
+            return compose.compose(prompts.PRODUCT_NOT_IN_CATALOG_TEXT.format(what=what), [body]), adds, keep
         if not hit:
             if not self._unknown_brand(masked, ctx):
                 return text, [], True  # not surely an unknown vendor: the generic line, no vendor claim
@@ -3152,7 +3243,123 @@ class Agent:
         return body, adds, True
 
     VENDOR_GENERIC = {"backup", "replication", "total", "data", "mail", "antivirus", "office", "soft", "software",
-                      "pro", "protect", "protection", "desktop", "remote", "analytics", "studio", "team", "teams"}
+                      "pro", "protect", "protection", "desktop", "remote", "analytics", "studio", "team", "teams", "video", "audio",
+                      "media", "photo", "image", "toolkit", "tools", "suite"}
+
+    def _after_purchase(self, dialog_id: str, masked: str) -> bool:
+        """The dialog is about a product already bought (install, key, download) and no client message asks to buy or
+        price something (wave 9, j-100859: «когда и откуда устанавливать» ended as a «нет цены» hand-off)."""
+        msgs = self._client_msgs(dialog_id)
+        if not msgs or msgs[-1] != masked:
+            msgs = msgs + [masked]
+        return any(AFTER_BUY_RE.search(m) for m in msgs) and not any(BUY_INTENT_RE.search(m) for m in msgs)
+
+    def _card_sanity(self, ctx: ToolContext, masked: str, card_ids: list[str], qty: Any) -> list[str]:
+        """Last card check of every answer (wave 9). (1) An add-on of the base licence that the client did not ask for
+        («Additional Managed Devices (bundle of 100)») is never shown. (2) A private person or a self-employed client
+        who buys ONE licence never sees a card whose unit price is more than 20 times the cheapest priced new offer
+        of the line the client named (КриптоКлюч at 3 000 000 ₽ for «КриптоПро для физлица»): the cheapest fitting
+        licence of that line is shown instead."""
+        from app.agent.tools import addon_not_asked  # noqa: PLC0415
+        out = [c for c in card_ids if not addon_not_asked(str(g(self._offer(c), "display_name", "name", default="")),
+                                                          ctx)]
+        if not out and card_ids:
+            out = []  # only add-ons: no card; the model's text about them goes with the orphan prices
+        try:
+            q1 = qty in (None, "", 1, "1")
+        except Exception:  # noqa: BLE001
+            q1 = False
+        if not out or not q1 or not self._is_private(ctx):
+            return out
+        cheap = self._named_line_cheapest(ctx, masked)
+        if not cheap:
+            return out
+        floor = Decimal(str(cheap[1]))
+        keep = []
+        for c in out:
+            try:
+                p = Decimal(str(g(self._offer(c), "price") or 0))
+            except Exception:  # noqa: BLE001
+                keep.append(c)
+                continue
+            if p and p > floor * 20:
+                continue
+            keep.append(c)
+        if len(keep) < len(out) and not keep:
+            oid = cheap[0]
+            try:
+                pr = as_dict(self.catalog.price_offer(oid, quantity=1))
+                if g(pr, "status") == "exact":
+                    from app.agent.tools import _store_pick, _offer as tool_offer  # noqa: PLC0415
+                    _store_pick(ctx, pr, tool_offer(g(pr, "offer"), ctx))
+                    keep = [oid]
+            except Exception:  # noqa: BLE001
+                pass
+        return keep
+
+    def _named_line_cheapest(self, ctx: ToolContext, masked: str) -> tuple[str, Any] | None:
+        """(offer id, price) of the cheapest priced new licence of the vendor the client named, in the lines whose
+        title shares a word with the client's text; None when the client named no vendor."""
+        vendor = self._named_vendor(" ".join(self._client_msgs(ctx.dialog_id) + [masked]))
+        if not vendor:
+            return None
+        from app.catalog.variants import NEW_KINDS  # noqa: PLC0415
+        try:
+            hits = [as_dict(h) for h in (self.catalog.search_lines(masked, limit=8) or [])]
+        except Exception:  # noqa: BLE001
+            return None
+        best = None
+        for h in hits:
+            if str(g(h, "vendor", default="") or "") != vendor:
+                continue
+            try:
+                offers = self.catalog._offers_of(str(g(h, "line_id")))
+            except Exception:  # noqa: BLE001
+                continue
+            for o in offers:
+                d = as_dict(o)
+                if g(d, "price") in (None, "", 0) or str(g(d, "license_kind", default="") or "") not in NEW_KINDS:
+                    continue
+                if ADDON_NAME_RE.search(str(g(d, "name", default=""))):
+                    continue
+                p = Decimal(str(g(d, "price")))
+                if best is None or p < best[1]:
+                    best = (str(g(d, "id", "offer_id")), p)
+        return best
+
+    @staticmethod
+    def _latin_words(masked: str) -> list[str]:
+        text = re.sub(r"https?://\S+", " ", masked or "")
+        return [t for t in re.findall(r"[A-Za-z][A-Za-z0-9+]{3,}", text)
+                if t.lower() not in COMMON_LATIN and t.lower() not in EN_COMMON
+                and t.lower() not in GENERIC_LATIN and not any(ch.isdigit() for ch in t)]
+
+    def _missing_words(self, masked: str, ctx: ToolContext) -> list[str]:
+        """The client's Latin product words that no tool result of this dialog holds («Quantum Shield»)."""
+        codes = {c.lower() for c in article_codes(masked)}
+        return [t for t in self._latin_words(masked) if t.lower() not in ctx.seen.vocab
+                and _stem(t.lower()) not in ctx.seen.vocab and t.lower() not in codes][:3]
+
+    def _vendor_priced_seen(self, ctx: ToolContext, masked: str) -> bool:
+        """A priced offer of the vendor the client named is among the offers the tools returned in this dialog."""
+        vendor = self._named_vendor(" ".join(self._client_msgs(ctx.dialog_id) + [masked]))
+        if not vendor:
+            return False
+        ids = set(ctx.seen.offer_ids) | {s.split(":", 1)[1] for s in ctx.seen.sources if str(s).startswith("offer:")}
+        for oid in list(ids)[:60]:
+            o = self._offer(oid)
+            if o and str(g(o, "vendor", default="") or "") == vendor and g(o, "price") not in (None, "", 0, "0"):
+                return True
+        return False
+
+    def _generic_vendor_hit(self, hit: dict) -> bool:
+        """vendor_known() matched only generic product words («video», «backup»), not a brand."""
+        matched = str(g(hit, "matched", default="") or "").lower().strip()
+        if not matched:
+            return False
+        generic = GENERIC_WORDS | GENERIC_LATIN | self.VENDOR_GENERIC
+        mw = [w for w in norm_tokens(matched) if len(w) >= 2]
+        return not mw or all(w in generic for w in mw)
 
     def _client_vendor_word(self, hit: dict, masked: str) -> bool:
         """True when vendor_known() matched the client's OWN vendor word: not a generic product word, and the first
@@ -3164,6 +3371,12 @@ class Agent:
         mw = [w for w in norm_tokens(matched) if len(w) >= 2]
         if not mw or all(w in generic for w in mw):
             return False
+        hosts = " ".join(re.findall(r"https?://([^/\s]+)", masked or "")).lower()
+        if hosts and any(len(w) >= 4 and w in hosts for w in mw):
+            return True  # the client's link is the vendor's own site (kaspersky.ru, wave 9 r-102413)
+        toks = norm_tokens(masked)
+        if len(mw) >= 2 and any(toks[i:i + len(mw)] == mw for i in range(len(toks))):
+            return True  # a vendor of two words typed apart («крипто про» = КриптоПро, wave 9 j-102972)
         try:
             from app.catalog.search import cyr2lat  # noqa: PLC0415
         except Exception:  # noqa: BLE001

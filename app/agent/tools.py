@@ -68,6 +68,17 @@ ADDON_NAME_RE = re.compile(r"\badditional\b|дополнительн|\badd-?on\b
                            re.IGNORECASE)
 
 
+ADDON_ASK_RE = re.compile(r"\badditional\b|дополнительн|\badd-?on\b|докуп|дозакуп|расшир\w* (?:лиценз|пакет)|"
+                          r"ещё \d+|еще \d+|больше устройств|пакет\w* устройств|managed devices|управляем\w* устройств",
+                          re.IGNORECASE)
+
+
+def addon_not_asked(name: str, ctx: "ToolContext") -> bool:
+    """The offer is an add-on of a base licence («Additional Managed Devices (bundle of 100)», «Additional Concurrent
+    connection») and the client never asked for add-ons or more devices (wave 9, j-102770)."""
+    return bool(ADDON_NAME_RE.search(name or "")) and not ADDON_ASK_RE.search(" ".join(client_answers(ctx)))
+
+
 def unit_kind_of(word: str | None) -> str | None:
     """The licence unit a client word names («ПК» → workstation, «администратора» → admin), else None."""
     if not word:
@@ -855,6 +866,38 @@ def _holds_qty(o: dict, q: int) -> bool:
     return hi is None or q <= int(hi)
 
 
+_ART_TERM_RE = re.compile(r"(?<=-)(\d{1,2})M(?=-)", re.I)
+_CLIENT_TERM_RE = re.compile(r"на\s+(\d+|два|три|пять)\s+(год\w*|лет)\b|на\s+(\d+)\s+мес", re.I)
+_WORD_N = {"два": 2, "три": 3, "пять": 5}
+
+
+def _term_article(code: str, ctx: ToolContext) -> str:
+    """The article of the client's term when the client names another term than the article's («LBS-AC-12M-25-A3 …
+    на 2 года» → LBS-AC-24M-25-A3, wave 9 r-101456), when such an article exists; else the code as given."""
+    m = _ART_TERM_RE.search(code or "")
+    if not m:
+        return code
+    terms = []
+    for t in _CLIENT_TERM_RE.finditer(ctx.client_text or ""):
+        n = (t.group(3) or t.group(1)).lower()
+        v = int(n) if n.isdigit() else _WORD_N[n]
+        terms.append(v if t.group(3) else 12 * v)
+    # the client quotes the article's own term («… на 1 год») and asks another one («на 2 года»): the other one
+    other = [x for x in terms if x != int(m.group(1)) and 0 < x <= 60]
+    if not other:
+        return code
+    months = other[-1]
+    alt = code[:m.start(1)] + str(months) + code[m.end(1):]
+    try:
+        hit = as_dict((ctx.catalog.lookup([alt]) or [None])[0])
+    except Exception:  # noqa: BLE001  optional catalog method
+        return code
+    if g(hit, "status") == "found":
+        ctx.seen.add_words(alt)
+        return alt
+    return code
+
+
 def _lookup_list(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     raw_items = [x for x in (a.get("items") or []) if x not in (None, "")][:20]
     items = []
@@ -872,6 +915,7 @@ def _lookup_list(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     items = [i for i in items if i[0]]
     if not items:
         raise ToolArgError("items: нужен непустой список позиций")
+    items = [(_term_article(code, ctx), q, sl) for code, q, sl in items]
     res = []
     hits = ctx.catalog.lookup([c for c, _, _ in items])
     for (code, qty, slots), raw in zip(items, hits):
@@ -1272,6 +1316,17 @@ def _price_offer(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     if not oid:
         raise ToolArgError("offer_id обязателен")
     qty = _qty_arg(a)
+    off0 = as_dict(ctx.catalog.get_offer(oid)) if callable(getattr(ctx.catalog, "get_offer", None)) else None
+    if off0 and addon_not_asked(str(g(off0, "display_name", "name", default="")), ctx):
+        # wave 9 (AnyDesk «Additional Managed Devices (bundle of 100)» × 60 = 1.5 млн ₽): an add-on of the base licence
+        # is never priced for a client who did not ask for more devices, connections or modules
+        ctx.statuses.append("addon_not_asked")
+        return {"status": "addon_not_asked", "offer_id": oid,
+                "hint": ("Это дополнение к базовой лицензии (пакет устройств, подключений или модулей), не сам продукт. "
+                         "Клиент дополнений не просил: не показывай эту позицию и не считай её. Предложи базовую "
+                         "редакцию линейки × 1 (на число администраторов или пользователей). Если лимит управляемых "
+                         "устройств в каталоге не указан, скажи: «лимит управляемых устройств уточнит менеджер».")}, \
+            "addon_not_asked"
     pr = price_offer(ctx.catalog, oid, qty, quantity_unit(ctx, qty))
     data = _priced_view(pr, ctx)
     if qty:

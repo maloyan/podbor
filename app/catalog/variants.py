@@ -316,8 +316,9 @@ def with_coverage(res: PickResult, want: int | None) -> PickResult:
 
 
 def _rank(o: Offer):
-    # price presence = in stock (the shop owner, 2026-11-26); the feed's available flag does not rank
-    return (o.price is not None, o.vendor_code is not None)
+    # price presence = in stock (the shop owner, 2026-11-26); the feed's available flag does not rank. An add-on of the
+    # base licence («Additional Managed Devices (bundle of 100)») ranks below the base editions (wave 9).
+    return (o.price is not None, not ADDON.search(o.name or ""), o.vendor_code is not None)
 
 
 # ---------- default purchase (new licence, commercial organisation) ----------
@@ -333,7 +334,8 @@ def is_new_offer(o: Offer) -> bool:
     return o.license_kind in NEW_KINDS and o.org_type not in NEW_ORGS_EXCLUDED
 NOT_DEFAULT_ORGS = {"academic", "government", "nonprofit", "home"}
 # Add-ons to a base licence (extra disk, top-up to the end of a term, add-on modules): never the default answer.
-ADDON = re.compile(r"дополнительн\w* (?:дисков\w*|пространств\w*|модул\w*)|дозакуп|\badd-?on\b|общий диск", re.I)
+ADDON = re.compile(r"дополнительн\w* (?:дисков\w*|пространств\w*|модул\w*|пакет\w*|лиценз\w*|устройств\w*|подключ\w*)|"
+                   r"дозакуп|\badd-?on\b|общий диск|\badditional\b", re.I)
 
 
 def soft_defaults(offers: list[Offer], slots: dict) -> tuple[list[Offer], dict[str, str]]:

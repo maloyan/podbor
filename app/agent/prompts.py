@@ -186,6 +186,7 @@ MISMATCH_TEXT = "«{name}» не совпадает с запросом: {what}.
 BUNDLE_TEXT = "«{a}» и «{b}» вместе закрывают {covers}: итого {total}."
 ONLY_ONE_TEXT = "Все ваши задачи в каталоге закрывает только «{name}»."
 UNIT_LINE_TEXT = "Лицензия «{name}» считается на {label}: в карточке цена за {n} шт."
+UNIT_UNKNOWN_LINE_TEXT = "В каталоге не указано, на что считается лицензия «{name}»: в карточке цена за {n} шт."
 SLOT_QUESTIONS = {"band": "Сколько лицензий нужно?", "quantity": "Сколько лицензий нужно?",
                   "unit_count": "Сколько лицензий нужно?", "term_months": "На какой срок нужна лицензия?",
                   "license_kind": "Нужна новая лицензия или продление?", "org_type": "Для какой организации лицензия?",
@@ -212,6 +213,8 @@ REQ_BAD_TEXT = "Не смог принять реквизиты: {errs}. Про�
 OUTSIDE_CLASS_TEXT = ("«{product}» в каталоге магазина нет. В карточках ниже {note}{cls}. Если нужен именно "
                       "«{product}», нажмите «Позвать оператора».")
 PRODUCT_NOT_IN_CATALOG_TEXT = "«{what}» в каталоге магазина нет."
+VERSION_ABSENT_TEXT = "Версии {ver} в каталоге нет: в карточках ближайшие версии из каталога."
+PRODUCT_ABSENT_CLOSE_TEXT = "«{what}» в каталоге нет. Ниже близкие по задаче позиции из каталога."
 NEED_SECTIONS_TEXT = "По этой задаче в каталоге есть разделы {needs}: могу подобрать из них."
 CARD_NAMES_TEXT = "Подходит {names}: цена и сумма в карточке ниже."
 BUDGET_OVER_TEXT = "«{name}» выше бюджета на {diff}."
@@ -227,6 +230,9 @@ AI_DISCLAIMER_EN = "An AI assistant of the shop answers here. Need a person? Pre
 OPERATOR_TEXT = ("Передал диалог оператору. Он ответит здесь, в этом чате; всё, что мы уже обсудили, он видит.")
 OPERATOR_TEXT_EN = "I passed the dialog to an operator. They will answer here and see everything we discussed."
 OPERATOR_AGAIN_TEXT = "Диалог уже у оператора, он ответит здесь. Можете дописать вопрос, он его увидит."
+AFTER_PURCHASE_TEXT = ("Ключ и дистрибутив после оплаты приходят в личный кабинет lk.softline.ru, раздел «Дистрибутивы и "
+                       "ключи»: в строке продукта нажмите «К продукту». Устанавливать программу можно сразу, как "
+                       "лицензия появится в кабинете, придёт письмо «Ваша лицензия доставлена в личный кабинет Softline».")
 OPERATOR_OFFER = "Не уверен в точности ответа: могу сразу позвать оператора, он ответит здесь."
 OPERATOR_OFFER_EN = "I am not sure of this answer: I can call an operator, who will answer here."
 NO_DEFER_TEXT = "На сайте нет отсрочки и постоплаты."

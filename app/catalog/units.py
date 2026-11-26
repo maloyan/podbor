@@ -53,6 +53,10 @@ VENDOR_RULES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"rudesktop", re.I), "session"),
     (re.compile(r"компас|nanocad|нанокад|autocad|renga|t-flex|solidworks|revit|archicad|bricscad|zwcad", re.I), "workstation"),
     (re.compile(r"vmix|adobe|corel|pixso|movavi|affinity|davinci", re.I), "user"),
+    # desktop Windows and boxed Office: one licence = one computer (wave 9, r-101103 «Windows 11 Pro для 20 ПК»)
+    (re.compile(r"^(?!.*(?:server|сервер|\bcal\b|\brds\b|365)).*\bwindows (?:10|11)\b", re.I), "workstation"),
+    (re.compile(r"^(?!.*(?:server|сервер|\bcal\b|365)).*\boffice (?:20(?:16|19|21|24)|ltsc|home|для дома)", re.I),
+     "workstation"),
 ]
 
 
