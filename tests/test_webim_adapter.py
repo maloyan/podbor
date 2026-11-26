@@ -269,13 +269,13 @@ async def test_operator_answer_becomes_kb_draft_only_after_approval(tmp_path, mo
     assert rig.agent.store.kb_added() == []  # never auto-published
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=rig.app), base_url="http://bot.test") as c:
         assert (await c.get("/webim/kb-drafts")).status_code == 401
-        items = (await c.get("/webim/kb-drafts", headers={"X-Manager-Token": "mgr"})).json()["items"]
+        items = (await c.get("/webim/kb-drafts", headers={"X-Manager-Token": "mgr-token"})).json()["items"]
         assert len(items) == 1
         d = items[0]
         assert d["question"] == "дайте скидку 15 %" and d["answer"].startswith("Скидку 10 %")
         assert d["author"] == "Анна" and d["status"] == "draft"
         assert "Kaspersky" not in d["answer"] and "Кратко для оператора" not in d["answer"]  # bot texts excluded
-        r = await c.post(f"/webim/kb-drafts/{d['id']}/approve", headers={"X-Manager-Token": "mgr"})
+        r = await c.post(f"/webim/kb-drafts/{d['id']}/approve", headers={"X-Manager-Token": "mgr-token"})
         assert r.status_code == 200
     kb = rig.agent.store.kb_added()
     assert len(kb) == 1 and kb[0]["question"] == "дайте скидку 15 %"

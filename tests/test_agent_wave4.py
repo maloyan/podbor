@@ -73,7 +73,7 @@ async def test_operator_words_in_message_hand_off_with_no_model_call(tmp_path):
 
 
 def test_operator_endpoint_queues_dialog_with_summary_and_no_model_call(tmp_path, monkeypatch):
-    monkeypatch.setenv("MANAGER_TOKEN", "t")
+    monkeypatch.setenv("MANAGER_TOKEN", "t-manager")
     script = [[tool("pick_offer", line_id="kes-std", quantity=60, slots={"license_kind": "new"})],
               q("Подходит эта позиция.", cards=["1002"])]
     agent, llm = make_agent(tmp_path, script)
@@ -83,12 +83,14 @@ def test_operator_endpoint_queues_dialog_with_summary_and_no_model_call(tmp_path
     r = client.post("/api/chat", json={"message": "KES стандартный на 60 узлов"})
     did = [ln for ln in r.text.splitlines() if '"dialog_id"' in ln][0].split('"dialog_id": "')[1].split('"')[0]
     calls = len(llm.seen)
-    r = client.post(f"/api/dialogs/{did}/operator")
+    key = agent.store.dialog_key(did)
+    assert client.post(f"/api/dialogs/{did}/operator").status_code == 403  # wave 7: strict keys by default
+    r = client.post(f"/api/dialogs/{did}/operator", headers={"X-Dialog-Key": key})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["handoff"] is True and body["handoff_code"] == "client_request" and "оператору" in body["text"]
     assert len(llm.seen) == calls  # no model call
-    queue = client.get("/api/manager/queue", headers={"X-Manager-Token": "t"}).json()["dialogs"]
+    queue = client.get("/api/manager/queue", headers={"X-Manager-Token": "t-manager"}).json()["dialogs"]
     assert queue[0]["id"] == did and queue[0]["handoff_code"] == "client_request"
     summ = agent.store.get(did)["handoff_summary"]
     assert "159 000 ₽" in summ and "KES стандартный на 60 узлов" in summ  # offered position with total, last question

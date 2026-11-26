@@ -1,7 +1,9 @@
 """Mask personal data before any model call. The original text stays in the dialog store.
 
-Masks: e-mail [email], phone [тел], ИНН [инн], КПП [кпп], ОГРН/ОГРНИП [огрн], other long numbers [номер],
-company names with a legal form [компания], person names, signature lines and job titles [имя].
+Masks: e-mail [email] (also spelled out: «ivanov собака mail точка ru», «ivanov at mail dot ru»), phone [тел],
+passport series and number [паспорт], postal address [адрес] (index, city, street, house, flat), ИНН [инн], КПП [кпп],
+ОГРН/ОГРНИП [огрн], other long numbers [номер], company names with a legal form [компания], person names, signature
+lines and job titles [имя].
 Product and vendor names stay: an allow-list of brand words comes from the catalog vendors (table `lines`,
 column `vendor`, read once from CATALOG_PATH or var/catalog.sqlite) plus a small built-in list.
 The rules are conservative: a pair of capitalised words is a name only with a known first name or a surname ending.
@@ -21,6 +23,24 @@ KPP_RE = re.compile(r"(КПП\s*[:№]?\s*)\d{9}(?!\d)", re.I)
 INN_RE = re.compile(r"(ИНН\s*[:№]?\s*)(?:\d{12}|\d{10})(?!\d)", re.I)
 OGRN_RE = re.compile(r"(ОГРН(?:ИП)?\s*[:№]?\s*)(?:\d{15}|\d{13})(?!\d)", re.I)
 INN_KPP_RE = re.compile(r"(?<![\w.])(?:\d{12}|\d{10})\s*/\s*\d{9}(?!\d)")
+# an e-mail spelled out in words: «ivanov собака mail точка ru», «ivanov at mail dot ru», «petrov(at)yandex(dot)ru»
+SPELLED_EMAIL_RE = re.compile(
+    r"[\w.+-]{2,}\s*(?:\(at\)|\[at\]|\{at\}|\s(?:at|собака|собачка|эт)\s)\s*[\w-]{2,}"
+    r"(?:\s*(?:\(dot\)|\[dot\]|\{dot\}|\s(?:dot|точка)\s|\.)\s*[\w-]{2,})+", re.IGNORECASE)
+# passport: «паспорт 45 10 123456», «серия и номер 4510 123456», «Паспорт: 4510 № 123456», a bare «4510 123456»
+PASSPORT_RE = re.compile(
+    r"(?:паспорт\w*|серия(?:\s+и\s+номер)?|сер\.)\s*(?:рф\s*)?[:№-]?\s*(?:серия\s*)?"
+    r"(?<!\d)\d{2}\s?\d{2}\s*(?:№|номер|n)?\s*\d{6}(?!\d)"
+    r"|(?<![\d/])(?:\d{2}\s\d{2}|\d{4})(?:\s+|\s*№\s*)\d{6}(?![\d/])", re.IGNORECASE)
+_STREET = (r"(?:ул\.|улица|пр-т|пр\.|проспект|пер\.|переулок|ш\.|шоссе|наб\.|набережная|бул\.|бульвар|б-р|"
+           r"пл\.|площадь|мкр\.?|микрорайон|проезд|тупик|аллея)")
+# a postal address: [index,] [г. City,] street + name, house [, building] [, flat / office]
+ADDRESS_RE = re.compile(
+    r"(?:(?<!\d)\d{6}(?!\d)\s*,?\s*)?(?:(?:г\.|город)\s*[А-ЯЁ][\w-]+\s*,?\s*)?"
+    + _STREET + r"\s*[А-ЯЁA-Z0-9][\w .-]{0,40}?\s*,?\s*(?:д\.|дом)\s*\d+[а-яА-Я]?(?:/\d+)?"
+    r"(?:\s*,?\s*(?:корп\.|корпус|к\.|стр\.|строение)\s*\d+)?"
+    r"(?:\s*,?\s*(?:кв\.|квартира|оф\.|офис|пом\.|помещение)\s*\d+)?", re.IGNORECASE)
+INDEX_CITY_RE = re.compile(r"(?<!\d)\d{6}(?!\d)\s*,\s*(?:г\.|город)?\s*[А-ЯЁ][а-яё-]+", re.IGNORECASE)
 
 # ---------------------------------------------------------------- word lists
 _FIRST_NAMES = """
@@ -272,7 +292,7 @@ def _mask_signature(text: str) -> str:
             out.append(line[:len(line) - len(line.lstrip())] + "[имя]")
         elif _name_line(s):
             out.append(line[:len(line) - len(line.lstrip())] + "[имя]")
-        elif re.search(r"\[(?:тел|email|инн|кпп|огрн|номер|компания|имя)\]|https?://|www\.|тел|моб|e-?mail|почта",
+        elif re.search(r"\[(?:тел|email|инн|кпп|огрн|номер|компания|имя|адрес|паспорт)\]|https?://|www\.|тел|моб|e-?mail|почта",
                        s, re.I) or COMPANY_RE.search(s):
             out.append(line)
         else:
@@ -294,7 +314,11 @@ def _mask_names(text: str) -> str:
 
 def mask_pii(text: str) -> str:
     text = EMAIL_RE.sub("[email]", text or "")
+    text = SPELLED_EMAIL_RE.sub("[email]", text)
     text = PHONE_RE.sub("[тел]", text)
+    text = ADDRESS_RE.sub("[адрес]", text)
+    text = INDEX_CITY_RE.sub("[адрес]", text)
+    text = PASSPORT_RE.sub("[паспорт]", text)
     text = _mask_numbers(text)
     text = COMPANY_RE.sub(_company, text)
     return _mask_names(text)

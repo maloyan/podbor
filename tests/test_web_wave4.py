@@ -31,7 +31,7 @@ def test_operator_button_calls_the_real_endpoint():
 
 def test_header_subtitle_and_first_step_label():
     w = _t("widget.js")
-    assert "ИИ-ассистент · оператор на связи" in w
+    assert "Подбор, цены, ключи и документы" in w and "ИИ-ассистент магазина" in w
     i = w.index('if (d && d.tool === "start") {')
     assert "d.label" in w[i:i + 300]
 

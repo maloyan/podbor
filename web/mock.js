@@ -50,6 +50,8 @@
     offer_id: "4986", name: "Kaspersky Endpoint Security для бизнеса Стандартный базовая лицензия на 1 год. Количество узлов",
     article: "KL4863RAQFS", is_russian: true, price: "2715.30", unit: "за единицу", url: "https://store.softline.ru/kaspersky/kl4863laqfs-4986/",
     quantity: 50, total: "135765", covers: 50, covers_text: "для 50 узлов", buyer_note: LEGAL,
+    // card.why: the reason line under the card (the agent side adds it to the card data)
+    why: "защищает рабочие места и файловые серверы Windows, отдельная защита почты Exchange не входит",
     platform: "Windows", fit_text: "закрывает рабочие места и файлы"
   });
   var KES_ADV = card({
@@ -66,6 +68,7 @@
     offer_id: "229556", name: "Доктор Веб Комплексная защита + Центр управления на 1 год на 50 ПК",
     article: "LBW-BC-12M-50-A3", is_russian: true, price: "80818.40", unit: "за пакет на 50", url: "https://store.softline.ru/drweb/lbw-bc-12m-50-a3-229556/",
     quantity: 1, total: "80818.40", covers: 50, covers_text: "пакет на 50 ПК", buyer_note: LEGAL,
+    why: "закрывает и файлы, и почту: в комплект входит защита почтового сервера, российский вендор",
     platform: "Windows", fit_text: "закрывает почту, файлы и рабочие места"
   });
   var MDAEMON_30 = card({
@@ -91,7 +94,7 @@
   }
 
   var SRC_KASPERSKY = { id: "ru:kaspersky/kaspersky-endpoint-security-для-бизнеса-стандартный", title: "Kaspersky Endpoint Security для бизнеса Стандартный: Лаборатория Касперского, российский разработчик", url: "https://reestr.digital.gov.ru/reestr/?PROD_NAME=Kaspersky" };
-  var SRC_DRWEB = { id: "ru:drweb", title: "Доктор Веб: российский разработчик (проверка в реестре российского ПО)", url: "https://reestr.digital.gov.ru/reestr/" };
+  var SRC_DRWEB = { id: "ru:drweb", title: "Доктор Веб: российский вендор (по данным каталога)", url: "https://reestr.digital.gov.ru/reestr/" };
   var SRC_MYOFFICE = { id: "ru:ncloudtech/стандартный-3", title: "МойОфис Стандартный 3: раздел витрины «Российское офисное ПО»", url: "https://reestr.digital.gov.ru/reestr/" };
   var SRC_FEED_KES = { id: "offer:4986", title: KES_STD.name, url: KES_STD.url };
   var SRC_FEED_DRWEB = { id: "offer:229556", title: DRWEB_50.name, url: DRWEB_50.url };
@@ -135,7 +138,7 @@
     need3: {
       label: "Записал: срок 1 год", path: "one_call",
       steps: [{ tool: "line_variants", by: "model", args: { line_id: "kaspersky-kes-std", line_title: "Kaspersky Endpoint Security для бизнеса Стандартный", slots: { term_months: 12 } }, result_summary: "тип лицензии: новая, продление", ms: 23 }],
-      answer: ans({ text: "**3. Это новая покупка или продление?**\nДля продления менеджеру нужен номер текущей лицензии.", quick_replies: ["Новая покупка", "Продление"], confidence: "medium" })
+      answer: ans({ text: "Для продления менеджеру нужен номер текущей лицензии.\n**3. Это новая покупка или продление?**", quick_replies: ["Новая покупка", "Продление"], confidence: "medium" })
     },
     variants: {
       label: "Подбираю два варианта под Exchange и Windows", path: "multi", prefetch: ["need_variants"],
@@ -155,7 +158,7 @@
       label: "Проверяю: российский ли разработчик", path: "one_call",
       steps: [{ tool: "find_analogs", by: "model", args: { line_id: "kaspersky-kes-std", line_title: "KES для бизнеса Стандартный", russian_only: true }, result_summary: "Kaspersky и Доктор Веб: российские, источник: перечень поставщика", ms: 31 }],
       answer: ans({
-        text: "Оба варианта уже российские: разработчики «Лаборатория Касперского» и «Доктор Веб». Проверить запись можно в реестре российского ПО по ссылкам ниже.",
+        text: "Оба варианта уже российские: вендоры «Лаборатория Касперского» и «Доктор Веб», это признак каталога. Источники по ссылкам ниже.",
         sources: [SRC_KASPERSKY, SRC_DRWEB], quick_replies: ["Берём оба, подготовьте КП"]
       })
     },
@@ -520,7 +523,10 @@
       id: d.id, created: d.created, updated: d.updated, status: d.status, page_url: d.page_url || null,
       handoff_reason: d.handoff_reason || null, handoff_code: d.handoff_code || null, confidence: d.confidence || null,
       turns: d.messages.filter(function (m) { return m.role === "user"; }).length,
-      usage: d.usage, has_draft: false
+      usage: d.usage, has_draft: false,
+      // wave 8: claim and the time of the hand-off (app/api/manager.py with_claims)
+      claimed_by: d.claimed_by || null, claimed_at: d.claimed_at || null,
+      handoff_at: d.status === "handoff" ? d.updated : null
     };
   }
   function U(calls, cost) { return { calls: calls, tokens_in: calls * 18000, tokens_out: calls * 260, tokens_cached: calls * 16500, cost_rub: cost }; }
@@ -592,7 +598,7 @@
       slots: { need: "офисный пакет", quantity: 120, org_type: "государственная", russian_only: "да" },
       messages: [
         msg("user", 48, "Нужен российский офис на 120 мест для госучреждения, закупка по 44-ФЗ"),
-        msg("assistant", 47, AI_DISCLAIMER + "\nПодходит **МойОфис Стандартный**, он в реестре российского ПО. Закупку по 44-ФЗ магазин на сайте не проводит. " + OWNER_TAIL,
+        msg("assistant", 47, AI_DISCLAIMER + "\nПодходит **МойОфис Стандартный**, это российский вендор. Закупку по 44-ФЗ магазин на сайте не проводит. " + OWNER_TAIL,
             { cards: [MYOFFICE], sources: [SRC_MYOFFICE], handoff: true, handoff_code: "tender", confidence: "high" })
       ],
       steps: steps(1, SCENES.office.steps.concat([{ tool: "handoff", args: { code: "tender" }, result_summary: "в очереди", ms: 6 }]), 47)
@@ -666,6 +672,8 @@
   function manager(method, path, body) {
     var p = path.replace(/^\/api\/manager/, "");
     var m;
+    var qs = (/[?&]q=([^&]*)/.exec(p) || [])[1];
+    p = p.replace(/\?.*$/, "");
     if (p === "/stats") {
       // same keys as GET /api/manager/stats (app/agent/memory.py stats)
       var codes = { no_price: 7, not_in_catalog: 3, special_terms: 5, tender: 2, documents: 1, client_request: 4, low_confidence: 1, checker_fallback: 0 };
@@ -679,11 +687,26 @@
     }
     if (p === "/queue") {
       return {
-        dialogs: DIALOGS.filter(function (d) { return d.status === "handoff"; }).map(dialogRow),
-        kps: KPS.filter(function (k) { return k.status === "draft"; })
+        dialogs: DIALOGS.filter(function (d) { return d.status === "handoff"; })
+          .sort(function (a, b) { return a.updated - b.updated; }).map(dialogRow),
+        kps: KPS.filter(function (k) { return k.status === "draft"; }), now: now()
       };
     }
-    if (p === "/dialogs") return { dialogs: DIALOGS.slice().sort(function (a, b) { return b.updated - a.updated; }).map(dialogRow) };
+    if (p === "/dialogs") {
+      var needle = qs ? decodeURIComponent(qs.replace(/\+/g, " ")).toLowerCase() : "";
+      return { now: now(), dialogs: DIALOGS.filter(function (d) {
+        if (!needle) return true;
+        return (d.id + " " + d.messages.map(function (x) { return x.content || ""; }).join(" ")).toLowerCase().indexOf(needle) >= 0;
+      }).sort(function (a, b) { return b.updated - a.updated; }).map(dialogRow) };
+    }
+    if ((m = /^\/dialogs\/([^/]+)\/(claim|release)$/.exec(p)) && method === "POST") {
+      var dl = DIALOGS.filter(function (x) { return x.id === m[1]; })[0];
+      if (!dl) return null;
+      var who = body && body.name;
+      if (dl.claimed_by && dl.claimed_by !== who) return Promise.reject(Object.assign(new Error("диалог уже взял в работу менеджер " + dl.claimed_by), { status: 409 }));
+      if (m[2] === "claim") { dl.claimed_by = who; dl.claimed_at = now(); } else { dl.claimed_by = null; dl.claimed_at = null; }
+      return { dialog_id: dl.id, claimed_by: dl.claimed_by, claimed_at: dl.claimed_at };
+    }
     if (p === "/kb") return { items: kbItems() };
     if (p === "/notify-test" && method === "POST") return { ok: true, sent: true, channel: "telegram (мок)" };
     if (p === "/unanswered") {

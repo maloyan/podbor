@@ -39,7 +39,7 @@ def test_widget_manager_source_and_polling():
 def test_manager_learning_loop_and_stats():
     m = _t("manager.js")
     for needle in ("save_to_kb", "question", "author", "/api/manager/kb", "Сохранить ответ в базу знаний",
-                   "Вопрос клиента (как его задают)", "closed_without_manager_share", "tokens_cached",
+                   "Вопрос для базы знаний", "closed_without_manager_share", "tokens_cached",
                    "outcomes", "handoff_summary", "Открытый вопрос клиента", "Предложено"):
         assert needle in m, needle
     h = _t("manager.html")

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>var WEB_VERSION = "w7-20261126a"; /* bump on every change of web/: widget.js, widget.css, manager.js, mock.js load with ?v= */</script>
+<script>var WEB_VERSION = "w7-20261126b"; /* bump on every change of web/: widget.js, widget.css, manager.js, mock.js load with ?v= */</script>
 <title>Экран менеджера</title>
 <style>
   :root {
@@ -185,6 +185,45 @@
   .req-err:empty { display: none; }
   .req-act { display: flex; gap: 6px; align-self: end; padding-bottom: 1px; }
   @media (max-width: 760px) { .req-form { grid-template-columns: 1fr 1fr; } .req-company { grid-column: 1 / -1; } }
+  /* wave 8: name, settings, search, claim, waiting timer, КП line in the card, phone views, mock badge */
+  .tok input#mgr-name { width: 130px; }
+  .settings { position: relative; font-size: 13px; }
+  .settings summary { cursor: pointer; color: var(--muted); list-style: none; padding: 4px 8px; border-radius: 8px; }
+  .settings summary::-webkit-details-marker { display: none; }
+  .settings summary::after { content: " ▾"; }
+  .settings[open] summary { background: var(--surface-2); }
+  .settings .pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 280px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+  .settings .pop p { margin: 0 0 8px; color: var(--muted); }
+  .settings .pop p[hidden] { display: none; }
+  .search { padding: 8px 12px 0; }
+  .search input { width: 100%; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+  .wait { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 9px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .wait-ok { background: var(--surface-2); color: var(--muted); }
+  .wait-warn { background: var(--warn-soft); color: var(--warn); }
+  .wait-late { background: var(--err-soft); color: var(--err); }
+  .item.late { box-shadow: inset 3px 0 0 var(--err); }
+  .item.warn { box-shadow: inset 3px 0 0 var(--warn); }
+  .who-claim { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+  .who-claim.mine { background: var(--ok-soft); color: var(--ok); }
+  .claim-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; }
+  .claim-bar b { font-weight: 700; }
+  .kp-top { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin: -6px 0 14px; font-size: 13px; }
+  .kp-top .kp-ico { width: 26px; height: 28px; font-size: 9px; }
+  .kp-top .none { color: var(--muted); }
+  .kbsave .hint { grid-column: 1 / -1; font-size: 12px; color: var(--muted); margin: 0; }
+  .kbsave .hint.bad { color: var(--err); }
+  .mock-badge { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 99; background: #b42318; color: #fff; font-weight: 800; font-size: 12px; letter-spacing: .04em; padding: 5px 12px; border-radius: 8px; pointer-events: none; }
+  @media (max-width: 900px) {
+    /* phone: the list and the dialog are two views; the header numbers stay on the list view only */
+    body.has-detail .stats, body.has-detail .outcomes { display: none; }
+    .outcomes, .outcomes.reasons { display: none; }
+    .tok { flex-wrap: wrap; }
+    .tok input { min-width: 0; flex: 1 1 35%; }
+    .tok label { display: none; }
+    .back { position: sticky; top: 0; z-index: 5; }
+    .tok input#mgr-name { flex: 1; width: auto; }
+    .settings .pop { right: auto; left: 0; }
+  }
 </style>
 </head>
 <body>
@@ -194,10 +233,19 @@
     <form class="tok" id="tok-form">
       <label for="tok" class="status">Токен</label>
       <input id="tok" type="password" autocomplete="off" placeholder="X-Manager-Token">
+      <label for="mgr-name" class="status">Имя</label>
+      <input id="mgr-name" type="text" autocomplete="name" placeholder="Ваше имя" maxlength="80">
       <button class="btn ghost" type="submit">Войти</button>
     </form>
-    <button class="btn ghost" type="button" id="notify-test" hidden>Тест уведомления</button>
     <span class="status" id="status" aria-live="polite"></span>
+    <details class="settings" id="settings">
+      <summary>Настройки</summary>
+      <div class="pop">
+        <p>Проверка канала: бот пришлёт тестовое сообщение в чат менеджеров в Telegram.</p>
+        <button class="btn ghost sm" type="button" id="notify-test" hidden>Тест уведомления</button>
+        <p class="status" id="notify-off">Уведомления в Telegram на этом стенде не настроены.</p>
+      </div>
+    </details>
   </div>
   <div class="stats" id="stats" aria-label="Статистика">
     <div class="stat"><b id="s-dialogs">-</b><span>диалогов</span></div>
@@ -230,6 +278,7 @@
       <button class="tab" role="tab" data-tab="unanswered" aria-selected="false">Вопросы без ответа<span class="n" id="n-unanswered">0</span></button>
       <button class="tab" role="tab" data-tab="kb" aria-selected="false">База знаний: ответы менеджеров<span class="n" id="n-kb">0</span></button>
     </div>
+    <div class="search"><input id="search" type="search" placeholder="Поиск: слова клиента, продукт, номер диалога" aria-label="Поиск по диалогам"></div>
     <div class="filter" id="filter"><label for="reason-filter">Причина</label><select id="reason-filter"><option value="">Все причины</option></select></div>
     <div class="list" id="list" role="tabpanel"></div>
   </aside>

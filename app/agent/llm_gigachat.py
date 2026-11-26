@@ -425,20 +425,23 @@ def make_llm() -> Any:
     else:
         primary = LLMClient()
     names = [n.strip().lower() for n in os.getenv("LLM_FALLBACKS", "").split(",") if n.strip()]
+    from app.agent.gate import Gate, GatedLLM, max_parallel_for  # noqa: PLC0415
+    pname = provider or ("openrouter" if "openrouter.ai" in (os.getenv("LLM_BASE_URL") or "openrouter.ai") else "openai")
     if not names:
-        return primary  # no chain: today's behaviour
+        n = max_parallel_for(pname)
+        # no chain: today's client, behind a concurrency gate when one is set (the self-hosted model: 1 slot)
+        return GatedLLM(pname, primary, Gate(pname, n)) if n > 0 else primary
     from app.agent.failover import FailoverLLM  # noqa: PLC0415
 
     if hasattr(primary, "retries"):
         # in a chain the next provider is the retry: fail over fast (a dead host costs ~1 s, not 7 s of backoff)
         primary.retries = int(os.getenv("LLM_CHAIN_RETRIES", "1"))
 
-    pname = provider or ("openrouter" if "openrouter.ai" in (os.getenv("LLM_BASE_URL") or "openrouter.ai") else "openai")
-    chain = [(pname, primary)]
+    chain = [(pname, GatedLLM(pname, primary, Gate(pname, max_parallel_for(pname))))]
     for n in names:
         if n == pname or any(n == x for x, _ in chain):
             continue
-        chain.append((n, fallback_client(n)))
+        chain.append((n, GatedLLM(n, fallback_client(n), Gate(n, max_parallel_for(n)))))
     return FailoverLLM(chain)
 
 

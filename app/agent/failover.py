@@ -30,7 +30,11 @@ FAIL_RE = re.compile(r"^HTTP (?:401|402|403|429|5\d\d)\b|^(?:Connect|Read|Write|
 
 
 def is_provider_failure(e: BaseException) -> bool:
-    """True when the provider itself failed (no credit, bad key, rate limit, down, unreachable, timeout)."""
+    """True when the provider itself failed (no credit, bad key, rate limit, down, unreachable, timeout). A wait in
+    our own queue (app/agent/gate.py QueueTimeout) is not: the provider is busy, not down."""
+    from app.agent.gate import QueueTimeout  # noqa: PLC0415
+    if isinstance(e, QueueTimeout):
+        return False
     if isinstance(e, TimeoutError):
         return True
     if isinstance(e, LLMError):
@@ -47,7 +51,10 @@ def _accepts(fn: Any, name: str) -> bool:
 
 
 class FailoverLLM:
-    """Provider chain; the first entry is the primary."""
+    """Provider chain; the first entry is the primary. Each call goes through the provider's gate (app/agent/gate.py):
+    a GatedLLM entry has its own; a plain client gets the per-call timeout of the turn only."""
+
+    gated = True
 
     def __init__(self, providers: list[tuple[str, Any]], ttl: float | None = None,
                  clock: Callable[[], float] | None = None):
@@ -80,8 +87,10 @@ class FailoverLLM:
         provs = []
         for name, client in self.providers:
             down = self.is_down(name)
+            gate = getattr(client, "gate", None)
+            gs = gate.status() if gate is not None else {"in_flight": 0, "waiting": 0, "max_parallel": 0}
             provs.append({"name": name, "model": str(getattr(client, "model", "")), "down": down,
-                          "down_for_s": round(self.down_until[name] - now, 1) if down else 0})
+                          "down_for_s": round(self.down_until[name] - now, 1) if down else 0, **gs})
         return {"providers": provs, "down": [p["name"] for p in provs if p["down"]], "ttl_s": self.ttl}
 
     async def _run(self, method: str, messages: list[dict], kw: dict) -> LLMResponse:
@@ -98,8 +107,17 @@ class FailoverLLM:
             if not primary:
                 args.pop("model", None)  # a model id of the primary means nothing to another provider
             try:
-                resp = await fn(messages, **args)
+                if getattr(client, "gated", False):
+                    resp = await fn(messages, **args)
+                else:
+                    from app.agent.gate import gated_call  # noqa: PLC0415
+                    resp = await gated_call(None, fn, messages, **args)
             except BaseException as e:  # noqa: BLE001  classified below; anything else goes up unchanged
+                from app.agent.gate import QueueTimeout  # noqa: PLC0415
+                if isinstance(e, QueueTimeout):
+                    log.info("model provider %s busy (queue), trying the next one: %s", name, str(e)[:120])
+                    last = e
+                    continue  # busy is not down: no breaker mark
                 if not is_provider_failure(e):
                     raise
                 self.down_until[name] = self.clock() + self.ttl

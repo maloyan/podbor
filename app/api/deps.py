@@ -146,5 +146,10 @@ def build_pages() -> Any:
 def build_agent() -> Agent:
     catalog, kb, kp = build_ports()
     from app.agent.llm_gigachat import make_llm  # noqa: PLC0415  (LLM_PROVIDER=gigachat -> GigaChatClient)
-    return Agent(llm=make_llm(), catalog=catalog, kb=kb, kp_builder=kp, store=DialogStore(DIALOGS_PATH),
-                 pages=build_pages())
+    store = DialogStore(DIALOGS_PATH)
+    try:  # retention (DIALOG_RETENTION_DAYS, default 0 = keep): once at start; `python -m app.api.purge` for cron
+        from app.api.purge import purge  # noqa: PLC0415
+        purge(store)
+    except Exception as e:  # noqa: BLE001  retention never blocks the start
+        log.warning("retention purge failed: %s", e)
+    return Agent(llm=make_llm(), catalog=catalog, kb=kb, kp_builder=kp, store=store, pages=build_pages())

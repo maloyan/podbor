@@ -8,7 +8,7 @@ from app.agent.memory import DialogStore
 from app.api.main import create_app
 from tests.fakes import FakeCatalog, FakeKB, FakeKP, ScriptedLLM, tool
 
-TOKEN = "t0k"
+TOKEN = "t0k-manager"
 
 
 def parse_sse(body: str) -> list[tuple[str, dict]]:
@@ -42,6 +42,8 @@ def setup(tmp_path, monkeypatch):
 
 
 def chat(client, **body):
+    if body.get("dialog_id") and "dialog_key" not in body:  # wave 7: strict keys; the widget keeps the key
+        body["dialog_key"] = client.app.state.get_agent().store.dialog_key(body["dialog_id"])
     r = client.post("/api/chat", json=body)
     assert r.status_code == 200, r.text
     assert r.headers["content-type"].startswith("text/event-stream")
@@ -143,12 +145,13 @@ def test_kp_file_and_approve(setup):
     events = chat(client, message="да, оформите КП на KES 50 узлов")
     kp_url = dict(events)["answer"]["kp_url"]
     assert kp_url.startswith("/kp/")
-    assert client.get(kp_url).status_code == 200
-    kp_id = kp_url.split("/")[-1].removesuffix(".pdf")
+    assert client.get(kp_url).status_code == 200  # the signed link of the answer
+    assert client.get(kp_url.split("?")[0]).status_code == 403  # the bare path needs a key
+    kp_id = kp_url.split("/")[-1].split("?")[0].removesuffix(".pdf")
     h = {"X-Manager-Token": TOKEN}
     assert any(k["id"] == kp_id for k in client.get("/api/manager/queue", headers=h).json()["kps"])
     assert client.post(f"/api/manager/kp/{kp_id}/approve", headers=h).json()["status"] == "approved"
-    assert client.get("/kp/nope.pdf").status_code == 404
+    assert client.get("/kp/nope.pdf").status_code == 403
 
 
 def test_cors_open(setup):

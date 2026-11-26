@@ -23,12 +23,14 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from app.agent import choice
+from app.agent import codeflow
 from app.agent import compose
 from app.agent import prompts
 from app.agent.checker import (COMMON_LATIN, EN_COMMON, PH_RE, SENT_RE, STRONG_NEG_RE, _check_text, apply_soft_fix,
                                check_answer, norm_tokens, vocab_of, CLIENT_VER_RE, _stem)
 from app.agent import policy
 from app.agent import prefetch as pf
+from app.agent.gate import QUEUE_CTX, QueueCtx
 from app.agent.repair import repair as code_repair
 from app.agent.stream import TextStreamer
 from app.agent.llm import LLMError, to_rub
@@ -37,8 +39,8 @@ from app.agent.pii import mask_pii
 from app.agent.policy import OPERATOR_BUTTON, OPERATOR_BUTTON_EN, discount_ask, reason_code, wants_operator
 from app.agent.ports import as_dict
 from app.agent.render import render_card, render_sources
-from app.agent.tools import (TOOL_SCHEMAS, ToolContext, covers_text, dialog_kp, g, handoff_summary, page_context, price_offer,
-                             run_tool, shown_offer_ids)
+from app.agent.tools import (TOOL_SCHEMAS, ToolContext, covers_text, dialog_kp, g, handoff_summary, kp_link, page_context,
+                             price_offer, run_tool, shown_offer_ids)
 
 log = logging.getLogger("podbor.agent")
 
@@ -106,6 +108,16 @@ QTY_Q_RE = re.compile(r"сколько\s+(?:вам\s+)?(?:нужно\s+)?(?:ли
                       r"устройств\w*|мест\w*|сотрудник\w*|рабочих)|количеств\w*", re.IGNORECASE)
 KEY_MISSING_RE = re.compile(r"(?:ключ\w*|лицензи\w*|код\w*\s+активац\w*)\s+(?:так\s+и\s+)?(?:не\s+(?:приш|получ|пришёл|пришел)|нет)|"
                             r"не\s+(?:приш\w+|получил\w*)\s+(?:\w+\s+)?ключ|ключа\s+нет|нет\s+ключа", re.IGNORECASE)
+# a sentence that says a shown priced product cannot be bought (wave 7, item 16): never next to its priced card
+CONTRA_RE = re.compile(r"цен\w*\s+(?:\w+\s+){0,6}нет|нет\s+цен|без\s+цен|цена\s+по\s+запросу|нельзя\s+купить|"
+                       r"купить\s+(?:\w+\s+){0,3}нельзя|не\s+купить|нет\s+в\s+каталоге|в\s+каталоге\s+(?:\w+\s+)?нет|"
+                       r"нет\s+в\s+наличии|не\s+продаётся|не\s+продается|такого\s+(?:вендора|продукта)\b[^.!?]*\bнет",
+                       re.IGNORECASE)
+REESTR_RE = re.compile(r"(?:(?:есть|входит|состоит|включ\w*|внесен\w*|значится)\s+)?в\s+реестр\w*"
+                       r"(?:\s+(?:российского|отечественного)\s+(?:ПО|программного\s+обеспечения|софта))?", re.IGNORECASE)
+STRAY_DISCOUNT_RE = re.compile(r"скидк\w*\s+(?:больше|свыше|более|выше)\s+5|скидк\w*\s+согласу", re.IGNORECASE)
+COMPARE_RE = re.compile(r"\bнет\b|вместо|аналог|\bили\b|также|\bещё\b|\bеще\b|кроме|друг\w+|альтернатив|"
+                        r"\bне\s|отлича|в\s+отличие|vs\b", re.IGNORECASE)
 STREAM_PROMISE_RE = re.compile(r"менеджер|оператор|специалист|коллег|manager|operator", re.IGNORECASE)
 
 
@@ -303,22 +315,41 @@ class Agent:
                                      page_url=page_url if turn_no == 1 else None, codes=article_codes(masked),
                                      translit=cyr2lat)
 
+    def _step_logger(self) -> logging.Logger:
+        """The step log steps.jsonl, rotated by size (STEP_LOG_MAX_MB, default 20; STEP_LOG_BACKUPS, default 5)."""
+        lg = getattr(self, "_steps_lg", None)
+        if lg is not None:
+            return lg
+        import logging.handlers  # noqa: PLC0415
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        lg = logging.getLogger(f"podbor.steps.{id(self)}")
+        lg.propagate = False
+        lg.setLevel(logging.INFO)
+        h = logging.handlers.RotatingFileHandler(
+            self.log_dir / "steps.jsonl", encoding="utf-8",
+            maxBytes=int(float(os.getenv("STEP_LOG_MAX_MB", "20")) * 1024 * 1024),
+            backupCount=int(os.getenv("STEP_LOG_BACKUPS", "5")))
+        h.setFormatter(logging.Formatter("%(message)s"))
+        lg.addHandler(h)
+        self._steps_lg = lg
+        return lg
+
     def _log(self, record: dict) -> None:
         try:
-            self.log_dir.mkdir(parents=True, exist_ok=True)
-            with open(self.log_dir / "steps.jsonl", "a") as f:
-                f.write(json.dumps({"ts": time.time(), **record}, ensure_ascii=False, default=str) + "\n")
+            self._step_logger().info(json.dumps({"ts": time.time(), **record}, ensure_ascii=False, default=str))
         except OSError:
             log.warning("cannot write step log")
 
     async def run_turn(self, dialog_id: str | None, message: str, page_url: str | None = None
                        ) -> AsyncIterator[Event]:
         t0 = time.monotonic()
+        created = False
         if not dialog_id or self.store.get(dialog_id) is None:
             dialog_id = self.store.create(dialog_id, page_url)
+            created = True
         lock = self._locks.setdefault(dialog_id, asyncio.Lock())
         usage = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "tokens_cached": 0, "cost_rub": 0.0}
-        state = {"usage_saved": False, "turn_no": 0, "steps": 0}
+        state = {"usage_saved": False, "turn_no": 0, "steps": 0, "created": created}
         async with lock:
             gen = self._turn_body(dialog_id, message, page_url, t0, usage, state)
             try:
@@ -337,7 +368,7 @@ class Agent:
     # ------------------------------------------------------------------ model calls
 
     async def _chat(self, messages: list[dict], usage: dict, t0: float, tools: Any = None, reasoning: str | None = None,
-                    on_text: Any = None, **kw) -> Any:
+                    on_text: Any = None, on_queue: Any = None, **kw) -> Any:
         remaining = self.turn_deadline - (time.monotonic() - t0)
         if remaining <= 0.5:
             raise TimeoutError("turn deadline")
@@ -347,11 +378,22 @@ class Agent:
             kw["reasoning"] = reasoning
         if fn is stream_fn:
             kw["on_text"] = on_text
+        token = None
+        if getattr(self.llm, "gated", False):
+            # app/agent/gate.py: the wait for a model slot counts against the turn deadline, the per-call timeout
+            # starts when the slot is free
+            token = QUEUE_CTX.set(QueueCtx(deadline=t0 + self.turn_deadline, call_timeout=self.call_timeout,
+                                           on_wait=on_queue))
+            outer = remaining
+        else:
+            outer = min(self.call_timeout, remaining)
         try:
-            resp = await asyncio.wait_for(fn(messages, tools=tools, **kw),
-                                          timeout=min(self.call_timeout, remaining))
+            resp = await asyncio.wait_for(fn(messages, tools=tools, **kw), timeout=outer)
         except asyncio.TimeoutError as e:
             raise TimeoutError("model call timeout") from e
+        finally:
+            if token is not None:
+                QUEUE_CTX.reset(token)
         usage["calls"] += 1
         if getattr(resp, "provider", ""):
             usage["provider"] = resp.provider  # app/agent/failover.py: the provider of the chain that answered
@@ -405,16 +447,24 @@ class Agent:
         """One model call. With a streamer, each checked sentence of the answer text goes out as a `delta` event
         while the model writes; the response lands in holder["resp"]. model = a per-call model (FINAL_MODEL)."""
         extra = {"model": model} if model else {}
-        if streamer is None:
+        gated = getattr(self.llm, "gated", False)
+        if streamer is None and not gated:
             holder["resp"] = await self._chat(messages, usage, t0, tools=tools, reasoning=reasoning, **extra)
             return
         q: asyncio.Queue = asyncio.Queue()
 
+        def on_queue(ahead: int) -> None:  # the true number of model calls ahead of this one
+            label = f"В очереди к модели: перед вами {ahead}"
+            q.put_nowait(Event("step", {"n": 0, "tool": "queue", "args": {"ahead": ahead}, "by": "code", "ms": 0,
+                                        "result_summary": label, "label": label}))
+
         def on_text(piece: str) -> None:
             for sent in streamer.feed(piece):
                 q.put_nowait(Event("delta", {"text": sent, "i": len(streamer.sent) - 1}))
+        if streamer is not None:
+            extra["on_text"] = on_text
         task = asyncio.ensure_future(self._chat(messages, usage, t0, tools=tools, reasoning=reasoning,
-                                                on_text=on_text, **extra))
+                                                on_queue=on_queue if gated else None, **extra))
         try:
             while True:
                 getter = asyncio.ensure_future(q.get())
@@ -461,7 +511,7 @@ class Agent:
         try:
             plan = pf.plan_first(masked, codes=article_codes(masked), page_info=page_info, slots=slots,
                                  turn_no=turn_no, vendors=self.vendors(), translit=cyr2lat, need_hits=need_hits,
-                                 page_cached=page_cached, page_url=url)
+                                 page_cached=page_cached, page_url=url, no_product=bool(state.get("slot_answer")))
         except Exception as e:  # noqa: BLE001  the prefetch must never break the turn
             log.warning("prefetch plan failed: %s", e)
             return
@@ -575,7 +625,7 @@ class Agent:
             return None
         if (items and len(items) == 1 and str(items[0].get("offer_id")) == oid
                 and str(items[0].get("quantity")) == str(pick.get("quantity"))):
-            return f"/kp/{rows[0]['id']}.pdf"
+            return kp_link(self.store, rows[0]["id"])
         return None
 
     async def _fast_choice(self, ctx: ToolContext, masked: str, dialog: dict, lang: str,
@@ -618,6 +668,9 @@ class Agent:
         if n is not None:
             if not slots.get("proposed"):
                 return no  # no card was ever shown: «второй ключ» is not a choice of a variant
+            last = self._last_agent(dialog["id"]) or {}
+            if len(last_cards) >= 2 and "?" in (last.get("content") or ""):
+                proposal = last_cards  # the last answer showed 2+ cards and asked to choose: «второй» is ITS card
             if not proposal:
                 return ask(prompts.CHOICE_NO_PROPOSAL_EN if en else prompts.CHOICE_NO_PROPOSAL)
             if n > len(proposal):
@@ -799,7 +852,7 @@ class Agent:
         # the first reaction (customer's pain: 2 minutes for a manager): a human line by code, before any model call
         yield Event("step", {"n": 0, "tool": "start", "args": {}, "result_summary": label or "запрос принят",
                              "label": label or "Читаю ваш вопрос", "human": bool(label), "ms": 0,
-                             "dialog_id": dialog_id, "dialog_key": self._dialog_key(dialog_id)})
+                             "dialog_id": dialog_id, **self._key_out(state, dialog_id)})
         if self.pages is not None and turn_no == 1:
             self.pages.prefetch(page_url or dialog["page_url"])  # warm the product card in the background
         self.store.add_message(dialog_id, "user", message, masked=masked)
@@ -816,6 +869,12 @@ class Agent:
         lang = detect_lang(masked) or slots.get("lang") or "ru"
         if lang != slots.get("lang"):
             ctx.slot_updates["lang"] = lang
+        # a short answer to the agent's own last question («Exchange», «50», «на год») fills that slot by code
+        try:
+            state["slot_answer"] = codeflow.slot_answer(masked, self._asked_slots(dialog_id, slots, turn_no))
+        except Exception as e:  # noqa: BLE001  a code helper never breaks the turn
+            log.warning("slot answer failed: %s", e)
+            state["slot_answer"] = {}
 
         # a prompt injection gets a refusal only, before any other rule (no coupon, no ticket, no operator)
         if INJECTION_RE.search(message):
@@ -837,9 +896,23 @@ class Agent:
             self.store.touch(dialog_id, add_ms=ms)
             state["usage_saved"] = True
             yield Event("answer", out)
-            yield Event("done", {"dialog_id": dialog_id, "dialog_key": self._dialog_key(dialog_id),
+            yield Event("done", {"dialog_id": dialog_id, **self._key_out(state, dialog_id),
                                  "usage": {**usage, "cost_rub": 0.0}, "ms": ms,
                                  "path": "fast_operator", "prefetch": [], "retries": 0, "repaired": 0})
+            return
+
+        # requisites typed in the chat (ИНН, КПП, company): read by code from the RAW message, stored like the form,
+        # the КП rebuilt; the model never sees them (152-ФЗ) and this turn makes no model call
+        try:
+            req_answer = self._requisites_turn(dialog_id, message)
+        except Exception as e:  # noqa: BLE001  never breaks the turn
+            log.warning("requisites path failed: %s", e)
+            req_answer = None
+        if req_answer is not None:
+            ctx.kp_url = req_answer.pop("_kp_url", None)
+            state["path"] = "fast_requisites"
+            async for ev in self._finish(dialog_id, ctx, req_answer, usage, t0, dialog, masked, state):
+                yield ev
             return
 
         # the client picks a variant («давайте первый вариант», «давайте аналог», «да, оформляйте»): resolved by code
@@ -872,6 +945,8 @@ class Agent:
                 yield ev
             n = state["steps"]
             state["prefetch"] = [c[0] for c in pre["calls"]]
+            if pre.get("plan") is not None and pre["plan"].need_hits:
+                state["need_hits"] = list(pre["plan"].need_hits)
             terms = self._fast_terms(ctx, masked, slots, pre, lang)
             if terms is not None:
                 # wave 6 (M1): a coupon, deferral or «нет цены» / out-of-catalog turn is answered by code rules only
@@ -1078,15 +1153,17 @@ class Agent:
             self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "deadline", "error": str(e)})
             if usage["calls"] == state.get("calls0", usage["calls"]):
                 # the budget ran out before any model answer: the code candidates of the prefetch, if any
-                answer = await self._degraded(ctx, pre, slots, masked, lang, handoff_ok=False)
+                answer = await self._degraded(ctx, pre, slots, masked, lang, handoff_ok=False, state=state)
             if answer is None:
                 answer = self._partial_answer(ctx, dialog)
         except LLMError as e:
             log.error("llm error dialog=%s: %s", dialog_id, e)
             self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "llm_error", "error": str(e)})
             # the whole provider chain is down: answer by code from the prefetch, else an honest hand-off
-            answer = await self._degraded(ctx, pre, slots, masked, lang, handoff_ok=True)
+            answer = await self._degraded(ctx, pre, slots, masked, lang, handoff_ok=True, state=state)
             reason = "сбой модели"
+        for ev in state.pop("code_events", []) or []:
+            yield ev
         if answer is not None and answer.get("_degraded"):
             state["degraded"] = True
             yield self._code_step(ctx, state, "degraded", {}, "модель недоступна: ответ по коду", 0)
@@ -1121,49 +1198,88 @@ class Agent:
         return None
 
     async def _degraded(self, ctx: ToolContext, pre: dict, slots: dict, masked: str, lang: str,
-                        handoff_ok: bool) -> dict | None:
+                        handoff_ok: bool, state: dict | None = None) -> dict | None:
         """Code-only answer when no model answered this turn (the provider chain is down or the budget ran out).
 
         Candidates of the code prefetch: exact priced positions, list items, else the default priced pick of the top
         2 lines of the code search (pick_offer by code); else a knowledge base entry. The text says what was found and
         asks the ONE most useful missing slot (quantity, then new or renewal, then term). Nothing found: a hand-off
-        with the honest code model_unavailable (handoff_ok) or None (the caller gives the partial answer)."""
+        with the honest code model_unavailable (handoff_ok) or None (the caller gives the partial answer).
+
+        Before that, the dialog by code (_code_dialog): a need with no product → the clarifying questions and the two
+        variants of need_variants; «а есть ли российский аналог?» → the catalog flag and find_analogs, with sources."""
         en = lang == "en"
+        state = state if state is not None else {}
+        if not en:
+            try:
+                flow = await self._code_dialog(ctx, pre, slots, masked, state)
+            except Exception as e:  # noqa: BLE001  the code dialog never breaks the turn: the old code answer follows
+                log.warning("code dialog failed: %s", e)
+                flow = None
+            if flow is not None:
+                return {**flow, "_degraded": True}
+        cs0 = codeflow.client_facts(masked)
+        term = cs0.get("term_months") if cs0.get("term_months") is not None else slots.get("term_months")
+
+        def term_ok(oid: str) -> bool:  # the client's licence term is kept (wave 7, item 9)
+            t = g(self._offer(oid), "term_months")
+            return term in (None, "") or t in (None, "") or str(t) == str(term)
         cards = [c for c in dict.fromkeys(list(pre.get("cards") or []) + list(ctx.list_cards) + list(ctx.variant_ids))
-                 if g(self._offer(c), "price") not in (None, "", 0, "0")][:3]
+                 if g(self._offer(c), "price") not in (None, "", 0, "0") and term_ok(c)][:3]
         qty = ctx.slot_updates.get("quantity") or slots.get("quantity") or pf.client_quantity(masked)
+        named: list[str] = []  # titles of the lines the client named (priced or not)
         if not cards:
             lines: list[str] = []
             defaults: dict[str, str] = {}  # line → the offer that catalog_search priced by code for the quantity
             titles: list[str] = []
             generic = GENERIC_WORDS | GENERIC_LATIN
-            said = {t[:5] for t in norm_tokens(masked) if len(t) >= 4 and t not in generic}
+            plan = pre.get("plan")
+            phrase = (plan.product_query if plan is not None and plan.product_query else None) or masked
+            said = {t[:5] for t in norm_tokens(phrase) if len(t) >= 4 and t not in generic and not t.isdigit()}
             for name, _, content in pre.get("calls") or []:
                 if name == "catalog_search":
-                    # only a line that the client named by a distinctive word (a brand or product word of the title)
+                    # only a line that the client named: every word of the product phrase in the title, or a brand
+                    # word of the phrase in the title or vendor; never a line that only shares a filler word
                     for ln in _json_or_empty(content).get("lines") or []:
-                        if (ln.get("line_id") and (ln.get("priced") or ln.get("price_from"))
-                                and said & {t[:5] for t in norm_tokens(f"{ln.get('title', '')} {ln.get('vendor', '')}")
-                                            if len(t) >= 4 and t not in generic}):
-                            lines.append(str(ln["line_id"]))
-                            titles.append(str(ln.get("title") or ""))
-                            if (ln.get("default_pick") or {}).get("offer_id"):
-                                defaults[str(ln["line_id"])] = str(ln["default_pick"]["offer_id"])
+                        hay = f"{ln.get('title', '')} {ln.get('vendor', '')}"
+                        if not ln.get("line_id") or not (
+                                (plan is not None and plan.product_query and pf.title_matches(hay, plan.product_query))
+                                or said & {t[:5] for t in norm_tokens(hay) if len(t) >= 4 and t not in generic}):
+                            continue
+                        strict = (plan is not None and plan.product_query and pf.title_matches(hay, plan.product_query)) \
+                            or said & {t[:5] for t in norm_tokens(str(ln.get("vendor") or "")) if len(t) >= 4
+                                       and t not in generic}
+                        if strict:  # the client named THIS line (all words, or its vendor): «no fitting offer» is true
+                            named.append(str(ln.get("title") or ""))
+                        if not (ln.get("priced") or ln.get("price_from")):
+                            continue
+                        lines.append(str(ln["line_id"]))
+                        titles.append(str(ln.get("title") or ""))
+                        if (ln.get("default_pick") or {}).get("offer_id") and term_ok(str(ln["default_pick"]["offer_id"])):
+                            defaults[str(ln["line_id"])] = str(ln["default_pick"]["offer_id"])
             for lid in list(dict.fromkeys(lines))[:2]:
                 if lid in defaults:
                     cards.append(defaults[lid])
                     continue
-                # the shop defaults (new licence, 12 months, commercial): the question below asks what is missing
+                # the shop defaults (new licence, 12 months, commercial) or the client's term: the question below
+                # asks what is missing
                 args = {"line_id": lid, **({"quantity": int(qty)} if qty else {}),
-                        "slots": {"license_kind": "new", "term_months": 12, "org_type": "commercial"}}
+                        "slots": {"license_kind": "new", "term_months": int(term) if term not in (None, "") else 12,
+                                  "org_type": "commercial"}}
                 try:
                     res = await run_tool("pick_offer", args, ctx)
                 except Exception:  # noqa: BLE001  a failed code pick is skipped
                     continue
                 d = _json_or_empty(res.content)
                 oid = (d.get("offer") or {}).get("offer_id")
-                if d.get("status") == "exact" and oid:
+                if d.get("status") == "exact" and oid and term_ok(str(oid)):
                     cards.append(str(oid))
+        if not cards and named and not en and not (not qty and titles):
+            # the named line has no fitting offer: say so and offer the operator, never cards of another line
+            what = f" на срок «{slot_label('term_months', term).lower()}»" if term not in (None, "") else ""
+            return {"text": prompts.DEGRADED_NO_FIT_TEXT.format(title=named[0], what=what), "cards": [],
+                    "quick_replies": [], "sources": [], "handoff": False, "confidence": "low",
+                    "_operator_button": True, "_degraded": True}
         flag = {"_degraded": True}
         if cards:
             cs = pf.client_slots(masked)
@@ -1199,6 +1315,168 @@ class Agent:
             return None
         return {"text": "", "cards": [], "quick_replies": [], "sources": [], "handoff": True,
                 "_code": "model_unavailable", "_reason": "модель недоступна", **flag}
+
+    # ------------------------------------------------------------------ the dialog by code (no model)
+
+    def _last_agent(self, dialog_id: str) -> dict | None:
+        """The last agent (or manager) message of the dialog, or None."""
+        return next((m for m in reversed(self.store.messages(dialog_id)) if m["role"] in ("assistant", "manager")), None)
+
+    def _asked_slots(self, dialog_id: str, slots: dict, turn_no: int) -> list[str]:
+        """The slots that the agent's last message asked: the code question of the previous turn (slot `code_asked`),
+        else the question sentences of the last agent text (a model question)."""
+        asked = slots.get("code_asked") or {}
+        if isinstance(asked, dict) and asked.get("slot") and int(asked.get("turn") or 0) == turn_no - 1:
+            return [str(asked["slot"])]
+        last = self._last_agent(dialog_id)
+        if last is None or last["role"] != "assistant" or (last.get("meta") or {}).get("cards"):
+            return []
+        return codeflow.asked_slots(last.get("content") or "")
+
+    def _event_step(self, ctx: ToolContext, state: dict, name: str, args: dict, res: Any) -> None:
+        state.setdefault("code_events", []).append(
+            self._code_step(ctx, state, name, args, res.summary, res.ms, len(res.content), _json_or_empty(res.content),
+                            res.ok))
+
+    async def _code_dialog(self, ctx: ToolContext, pre: dict, slots: dict, masked: str, state: dict) -> dict | None:
+        """The owner's scenario with no model: need → up to 3 questions (one per turn) → 2 variants → the analog
+        question with sources. None when the message is none of these (the old code answer follows)."""
+        upd = {k: v for k, v in ctx.slot_updates.items() if v not in (None, "")}
+        answer_slots = state.get("slot_answer") or {}
+        merged = {**slots, **upd, **codeflow.client_facts(masked), **answer_slots}
+        proposal = [str(x) for x in (slots.get("proposal") or slots.get("chosen_offers") or [])]
+        if ANALOG_RE.search(masked) and (proposal or pre.get("cards")):
+            return await self._code_analog(ctx, proposal or list(pre["cards"]), state)
+        plan = pre.get("plan")
+        hits = list(state.get("need_hits") or (plan.need_hits if plan is not None else []))
+        if not hits and not slots.get("proposed") and not slots.get("need") and not answer_slots \
+                and not pre.get("calls"):
+            try:
+                hits = [as_dict(h) for h in (self.catalog.need_categories(masked) or [])][:2]
+            except Exception:  # noqa: BLE001  optional method
+                hits = []
+        named = bool(pre.get("cards") or ctx.list_items or (plan is not None and plan.product_query))
+        cats = merged.get("need_categories") or merged.get("need_hint_categories")
+        if slots.get("proposed") or (named and not answer_slots):
+            return None
+        if hits:
+            cats = list(dict.fromkeys(int(c) for h in hits for c in (g(h, "category_ids", default=[]) or [])))
+            titles = list(dict.fromkeys(str(g(h, "need", "title")) for h in hits if g(h, "need", "title")))
+            ctx.slot_updates["need"] = ", ".join(titles) or merged.get("need")
+            ctx.slot_updates["need_categories"] = cats
+            nid = next((g(h, "need_id") for h in hits if g(h, "need_id")), None)
+            if nid:
+                ctx.slot_updates.setdefault("need_id", nid)
+        elif not (cats and answer_slots):
+            return None
+        elif not merged.get("need") and merged.get("need_hint"):
+            ctx.slot_updates["need"] = merged["need_hint"]
+            ctx.slot_updates["need_categories"] = cats
+        for k in ("quantity", "platform", "license_kind", "term_months", "org_type"):
+            if merged.get(k) not in (None, "") and k not in ctx.slot_updates:
+                ctx.slot_updates[k] = merged[k]
+        asked_n = int(slots.get("questions_asked", 0) or 0)
+        need = str(ctx.slot_updates.get("need") or merged.get("need") or "").strip()
+        for slot in ("platform", "quantity", "license_kind"):
+            if merged.get(slot) in (None, "") and asked_n < MAX_QUESTIONS:
+                q, quick = prompts.CODE_QUESTIONS[slot]
+                head = ""
+                if hits and asked_n == 0:
+                    qty = merged.get("quantity")
+                    head = prompts.CODE_NEED_HEAD.format(need=need.lower(), qty=f", на {qty}" if qty else "")
+                return {"text": f"{head} {q}".strip(), "cards": [], "quick_replies": list(quick), "sources": [],
+                        "handoff": False, "confidence": "low", "_operator_button": True, "_code_asked": slot}
+        return await self._code_variants(ctx, [int(c) for c in cats or []], merged, need, asked_n, state)
+
+    async def _code_variants(self, ctx: ToolContext, cats: list[int], merged: dict, need: str, asked_n: int,
+                             state: dict) -> dict | None:
+        """Two variants by need_variants (the same catalog call as the model path), text and cards by code."""
+        if not cats:
+            return None
+        qty = merged.get("quantity")
+        sl = {k: merged[k] for k in ("license_kind", "term_months", "org_type") if merged.get(k) not in (None, "")}
+        ctx.dialog_slots["questions_asked"] = max(1, asked_n)  # the code asked its questions already
+        args = {"category_ids": cats, **({"quantity": int(qty)} if qty else {}), **({"slots": sl} if sl else {}),
+                **({"query": need} if need else {})}
+        res = await run_tool("need_variants", args, ctx)
+        self._event_step(ctx, state, "need_variants", args, res)
+        data = _json_or_empty(res.content)
+        views = [v for v in data.get("variants") or [] if (v.get("offer") or {}).get("offer_id")][:2]
+        if not views:
+            return None
+        lines = []
+        for i, v in enumerate(views, 1):
+            oid = str(v["offer"]["offer_id"])
+            reason = v.get("reason") or self._variant_reason(oid)
+            lines.append(f"{i}. {{{{name:{oid}}}}}" + (f": {reason}." if reason else "."))
+        assume = [x for x, on in (("новая лицензия", not merged.get("license_kind")),
+                                  ("срок 1 год", merged.get("term_months") in (None, ""))) if on]
+        head = prompts.CODE_VARIANTS_HEAD if len(views) >= 2 else prompts.CODE_VARIANT_ONE_HEAD
+        tail = (prompts.CODE_ASSUME.format(what=", ".join(assume)) + " " if assume else "") + \
+            (prompts.CODE_VARIANTS_ASK if len(views) >= 2 else prompts.CODE_VARIANT_ONE_ASK)
+        return {"text": head + "\n" + "\n".join(lines) + "\n" + tail,
+                "cards": [str(v["offer"]["offer_id"]) for v in views], "quick_replies": [], "sources": [],
+                "handoff": False, "confidence": "medium", "_operator_button": True}
+
+    def _line_of(self, oid: str) -> dict:
+        lid = g(self._offer(oid), "line_id")
+        fn = getattr(self.catalog, "get_line", None)
+        if not lid or not callable(fn):
+            return {}
+        try:
+            return as_dict(fn(str(lid))) or {}
+        except Exception:  # noqa: BLE001  optional method
+            return {}
+
+    def _variant_reason(self, oid: str) -> str:
+        ln = self._line_of(oid)
+        parts = [str(g(ln, "vendor", default="") or self._vendor(oid) or "")]
+        if g(ln, "is_russian"):
+            parts.append("российское ПО")
+        return ", ".join(p for p in parts if p)
+
+    async def _code_analog(self, ctx: ToolContext, base: list[str], state: dict) -> dict | None:
+        """«а есть ли российский аналог?» by code: the catalog flag of the shown products and find_analogs, with
+        the source of each flag. Nothing confirmed: an honest short text and the operator offer."""
+        from app.agent.tools import _line  # noqa: PLC0415  (registers the ru: source of a line)
+        russian, other = [], []
+        for oid in list(dict.fromkeys(base))[:2]:
+            ln = self._line_of(oid)
+            if not ln:
+                continue
+            v = _line(ln, ctx)
+            (russian if v.get("russian") else other).append(v)
+        sources = [v["source_id"] for v in russian if v.get("source_id")]
+        parts: list[str] = []
+        if russian:
+            names = " и ".join(f"«{v['title']}»" for v in russian)
+            from app.agent.tools import RUSSIAN_VENDOR_TEXT  # noqa: PLC0415
+            labels = list(dict.fromkeys(str(v.get("russian_source") or "") for v in russian if v.get("russian_source")))
+            numbered = [x for x in labels if x != RUSSIAN_VENDOR_TEXT]
+            src = "; ".join(numbered) if numbered else "по данным каталога, источники ниже"
+            head = prompts.CODE_RU_BOTH if len(russian) >= 2 else prompts.CODE_RU_ONE
+            parts.append(head.format(names=names) + (f" ({src})." if src else "."))
+        cards: list[str] = []
+        for v in other:
+            args = {"line_id": v["line_id"], "russian_only": True}
+            res = await run_tool("find_analogs", args, ctx)
+            self._event_step(ctx, state, "find_analogs", args, res)
+            found = [x for x in (_json_or_empty(res.content).get("lines") or []) if x.get("russian")][:2]
+            if found:
+                parts.append(prompts.CODE_RU_ANALOGS.format(title=v["title"], names=", ".join(
+                    f"«{x['title']}»" for x in found)))
+                sources += [x["source_id"] for x in found if x.get("source_id")]
+                cards += [c for c in ctx.analog_cards if c not in cards][:2]
+            else:
+                parts.append(prompts.CODE_RU_NONE.format(title=v["title"]))
+        sources = list(dict.fromkeys(s for s in sources if s in ctx.seen.sources))
+        if not sources:
+            return {"text": prompts.CODE_RU_UNKNOWN, "cards": [], "quick_replies": [], "sources": [],
+                    "handoff": False, "confidence": "low", "_operator_button": True}
+        ask = prompts.CODE_VARIANTS_ASK if (len(cards) >= 2 or (not cards and len(base) >= 2)) else \
+            prompts.CODE_VARIANT_ONE_ASK
+        return {"text": " ".join(parts) + " " + ask, "cards": cards[:2], "quick_replies": [], "sources": sources,
+                "handoff": False, "confidence": "medium", "_operator_button": True}
 
     def _partial_answer(self, ctx: ToolContext, dialog: dict) -> dict:
         if ctx.kp_url:  # the КП is built: its rows are the answer
@@ -1253,9 +1531,13 @@ class Agent:
         """An unknown vendor, safely: a Latin brand word of 5+ letters of this message that no tool result holds and
         no catalog line title names, and no catalog vendor in any client message of the dialog («Select» after
         «Kaspersky … Select» is an edition, not a vendor)."""
+        codes = {c.lower() for c in article_codes(masked)}
+        if any(i.get("status") not in ("not_found", None) for i in ctx.list_items):
+            return False  # the client's article or link was found: the vendor is in the catalog
         brands = [t for t in re.findall(r"[A-Za-z][A-Za-z0-9+]{4,}", masked)
                   if t.lower() not in COMMON_LATIN and t.lower() not in EN_COMMON and t.lower() not in ctx.seen.vocab
-                  and t.lower() not in GENERIC_WORDS and t.lower() not in GENERIC_LATIN]
+                  and t.lower() not in GENERIC_WORDS and t.lower() not in GENERIC_LATIN
+                  and not any(t.lower() in c for c in codes)]
         fn = getattr(self.catalog, "vendor_known", None)
         if not brands or not callable(fn):
             return False
@@ -1569,6 +1851,77 @@ class Agent:
         except Exception:  # noqa: BLE001  the key is a convenience of the widget; the turn goes on
             return None
 
+    async def _outside_cards(self, ctx: ToolContext, masked: str, qty: Any) -> tuple[list[str], str] | None:
+        """HOOK for catalog.outside_class(text) (module A, wave 7): a known product that the shop does not sell →
+        (up to 2 offer ids of priced lines of the same class, the honest text). None when the catalog has no such
+        function yet, the product is unknown to it, or no line prices by code."""
+        fn = getattr(self.catalog, "outside_class", None)
+        if not callable(fn):
+            return None
+        try:
+            res = await asyncio.to_thread(fn, masked)
+        except Exception as e:  # noqa: BLE001  optional
+            log.info("outside_class failed: %s", e)
+            return None
+        if res is None:
+            return None
+        product = str(g(as_dict(res), "product", default="") or "").strip()
+        note = str(g(as_dict(res), "note", default="") or "не аналог, а продукты того же класса")
+        ids: list[str] = []
+        for ln in (g(as_dict(res), "lines", default=[]) or [])[:4]:
+            lid = g(as_dict(ln), "line_id")
+            if not lid or len(ids) >= 2:
+                continue
+            args = {"line_id": str(lid), **({"quantity": int(qty)} if qty else {}),
+                    "slots": {"license_kind": "new"}}
+            r = await run_tool("pick_offer", args, ctx)
+            d = _json_or_empty(r.content)
+            oid = (d.get("offer") or {}).get("offer_id")
+            if d.get("status") != "exact" or not oid:
+                r = await run_tool("pick_offer", {k: v for k, v in args.items() if k != "slots"}, ctx)
+                d = _json_or_empty(r.content)
+                oid = (d.get("offer") or {}).get("offer_id")
+            if d.get("status") == "exact" and oid:
+                ids.append(str(oid))
+        if not ids or not product:
+            return None
+        return ids, prompts.OUTSIDE_CLASS_TEXT.format(product=product, note=note)
+
+    def _has_requisites(self, dialog_id: str) -> bool:
+        try:
+            from app.api import kp_customer  # noqa: PLC0415
+            return hasattr(self.store, "db") and kp_customer.get_customer(self.store, dialog_id) is not None
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _requisites_turn(self, dialog_id: str, raw: str) -> dict | None:
+        """The answer by code when the client typed requisites in the chat, else None."""
+        from app.api import kp_customer  # noqa: PLC0415  (one store of requisites for the form and the chat)
+        if not hasattr(self.store, "db"):
+            return None
+        req, errs = kp_customer.extract_requisites(raw)
+        base = {"cards": [], "quick_replies": [], "sources": [], "handoff": False, "confidence": "high"}
+        if req is None:
+            if not errs or not re.search(r"\bинн\b", raw or "", re.IGNORECASE):
+                return None  # a number that is not said to be an ИНН (a phone): the normal turn
+            labels = {"company": "название компании", "inn": "ИНН", "kpp": "КПП"}
+            return {**base, "text": prompts.REQ_BAD_TEXT.format(errs=", ".join(labels[k] for k in errs if k in labels))}
+        try:
+            kp = kp_customer.save_customer(self, dialog_id, req, "клиент (чат)", need_kp=False)
+        except Exception as e:  # noqa: BLE001  stored; the manager adds them to the PDF by hand
+            log.warning("requisites rebuild %s: %s", dialog_id, e)
+            kp = kp_customer.last_kp(self.store, dialog_id)
+        if kp is None:
+            return {**base, "text": prompts.REQ_SAVED_NO_KP_TEXT}
+        return {**base, "text": prompts.REQ_SAVED_TEXT, "_kp_url": kp_link(self.store, kp["id"])}
+
+    def _key_out(self, state: dict, dialog_id: str) -> dict:
+        """{"dialog_key": ...} only in the stream of the request that CREATED the dialog; never echoed later."""
+        if not state.get("created"):
+            return {}
+        key = self._dialog_key(dialog_id)
+        return {"dialog_key": key} if key else {}
+
     def _client_msgs(self, dialog_id: str) -> list[str]:
         return [m.get("masked") or "" for m in self.store.messages(dialog_id) if m["role"] == "user"]
 
@@ -1610,7 +1963,7 @@ class Agent:
         out = {"text": text, "cards": [], "quick_replies": [], "sources": [], "handoff": True, "kp_url": None,
                "handoff_code": "client_request", "confidence": None, "notice": None}
         self.store.add_message(dialog_id, "assistant", text,
-                               meta={"handoff": True, "outcome": "handoff", "operator_request": via,
+                               meta={"handoff": True, "outcome": "handoff", "operator_request": via, "calls": 0,
                                      "handoff_code": "client_request", "rendered": out})
         return out
 
@@ -1627,6 +1980,21 @@ class Agent:
     async def _finish(self, dialog_id: str, ctx: ToolContext, answer: dict, usage: dict, t0: float,
                       dialog: dict, masked: str, state: dict) -> AsyncIterator[Event]:
         slot_upd = {k: v for k, v in ctx.slot_updates.items() if v is not None}
+        # what the client said in words (and a short answer to the agent's question) is kept by code in both paths;
+        # a tool or model value of the same turn wins
+        try:
+            facts = {**codeflow.client_facts(masked), **(state.get("slot_answer") or {})}
+        except Exception:  # noqa: BLE001
+            facts = {}
+        slot_upd = {**{k: v for k, v in facts.items() if v not in (None, "")}, **slot_upd}
+        hits = state.get("need_hits") or []
+        if hits and not dialog["slots"].get("need") and not slot_upd.get("need"):
+            slot_upd["need_hint"] = ", ".join(dict.fromkeys(str(g(h, "need", "title")) for h in hits
+                                                           if g(h, "need", "title")))
+            slot_upd["need_hint_categories"] = list(dict.fromkeys(
+                int(c) for h in hits for c in (g(h, "category_ids", default=[]) or [])))
+        if answer.get("_code_asked"):
+            slot_upd["code_asked"] = {"slot": answer["_code_asked"], "turn": state.get("turn_no", 0)}
         for k in ANSWER_SLOT_KEYS:
             v = (answer.get("slots") or {}).get(k)
             if v not in (None, "", "null"):
@@ -1742,17 +2110,34 @@ class Agent:
         text = self._render_placeholders(text, ctx.picks)
         if terms_lines:
             adds.append(" ".join(terms_lines))
+        if ctx.kp_url and not handoff and state.get("path") != "fast_requisites" and not en and \
+                not self._has_requisites(dialog_id):
+            adds.append(prompts.REQ_ASK_TEXT)  # the КП draft is built: the «Заказчик» row needs the requisites
         if ctx.handoff is not None:  # the handoff tool queued the dialog in this turn: the flag follows the tool
             handoff = True
         reason = answer.get("_reason") or (ctx.handoff or {}).get("reason") or ""
         if handoff:
             code = code if code in policy.HANDOFF_CODES else reason_code(reason or text, masked)
+            if state.get("degraded") and code in (None, "low_confidence", "checker_fallback"):
+                code, reason = "model_unavailable", "модель недоступна"
             if (code == "no_price" and cards and all(c.get("price") for c in cards) and ctx.handoff is None
                     and not was_handoff):
                 # the model's flag for an unpriced side line, while the answer shows a priced card that the client can
                 # buy now (Windows 10 Pro → Windows 11 Pro): serve here, no hand-off and no manager promise
                 handoff, code = False, None
                 text = compose.drop_sentences(text, lambda x: bool(PROMISE_RE.search(x) or NO_PRICE_SENT_RE.search(x)))
+            if code == "not_in_catalog" and not cards and ctx.handoff is None and not was_handoff:
+                # a known outside product (Tableau): the catalog's priced lines of the same class, honestly labelled,
+                # and the operator offer in the same answer instead of a hand-off at once (wave 7, item 20)
+                same = await self._outside_cards(ctx, masked, qty)
+                if same is not None:
+                    card_ids, outside_text = same
+                    cards = [c for c in (render_card(self.catalog, oid, ctx.picks, None, coupon) for oid in card_ids)
+                             if c]
+                    text = outside_text
+                    state["outside_product"] = True
+                    handoff, code = False, None
+                    quick_extra.append(OPERATOR_BUTTON)
             if code == "not_in_catalog":
                 # a made-up product: a vendor of the catalog with no such product (the manager prepares the КП),
                 # or an unknown vendor (no hand-off, no supply promise: the operator is offered)
@@ -1829,6 +2214,19 @@ class Agent:
                         prompts.HANDOFF_ADD_TEXT, prompts.DISCOUNT_OPERATOR_TEXT, prompts.DEFER_OPERATOR_TEXT]
         text = compose.compose(text, adds, closing=closing,
                                closing_like=closing_like if closing else ()) or text
+        if not ask:  # a «скидку больше 5 %» line with no discount ask is a stray line (wave 7, item 11)
+            text = compose.drop_sentences(text, lambda x: bool(STRAY_DISCOUNT_RE.search(x)), keep_if_empty=True)
+        if handoff and not refuse:  # a question next to a hand-off: the hand-off wins, the manager asks
+            text = compose.drop_sentences(text, lambda x: x.rstrip().endswith("?"), keep_if_empty=True)
+        if cards and not handoff and not refuse:
+            text = self._names_match_cards(text, cards, ctx)
+            over = self._over_budget(cards, slot_upd.get("budget") or slots_now.get("budget"))
+            if over:
+                text = compose.compose(text, over)
+        if cards and not handoff and not refuse:
+            text = self._no_contradiction(text, cards, unknown_ok=bool(state.get("outside_product"))
+                                          or self._unknown_brand(masked, ctx))
+        text = self._registry_words(text, [ctx.seen.sources.get(s) or {} for s in sources], cards)
         # an ask written as an order («Подскажите, какой продукт нужен.»): the client must see a question
         if not cards and not handoff and not refuse and "?" not in text:
             last = (compose.split(text) or [None])[-1]
@@ -1871,6 +2269,9 @@ class Agent:
             self.store.set_status(dialog_id, "open")
         if handoff:
             code = self.store.get(dialog_id).get("handoff_code") or code
+        if state.get("degraded") or (handoff and code in ("checker_fallback", "model_unavailable", "low_confidence")):
+            level = "low"  # an answer by code, or a hand-off because no checked model answer exists
+            self.store.set_confidence(dialog_id, level)
         notice = self._notice(dialog_id, lang)
         outcome = answer.get("_outcome") or (
             "handoff" if handoff else "offer" if cards else
@@ -1894,7 +2295,7 @@ class Agent:
                 "quick_replies": quick, "kp_url": ctx.kp_url, "handoff": handoff, "outcome": outcome,
                 "confidence": level, "confidence_signals": signals, "handoff_code": code if handoff else None,
                 "path": path, "prefetch": state.get("prefetch", []), "retries": state.get("retries", 0),
-                "repaired": state.get("repaired", 0)}
+                "repaired": state.get("repaired", 0), "calls": int(usage.get("calls", 0))}
         if state.get("degraded"):
             meta["degraded"] = True
         if self.mode == "assist":
@@ -1909,11 +2310,119 @@ class Agent:
                              usage["tokens_cached"])
         state["usage_saved"] = True
         yield Event("answer", out)
-        yield Event("done", {"dialog_id": dialog_id, "dialog_key": self._dialog_key(dialog_id),
+        yield Event("done", {"dialog_id": dialog_id, **self._key_out(state, dialog_id),
                              "usage": {**usage, "cost_rub": round(usage["cost_rub"], 5)},
                              "ms": ms, "path": path, "prefetch": state.get("prefetch", []),
                              "retries": state.get("retries", 0), "repaired": state.get("repaired", 0),
                              **({"degraded": True} if state.get("degraded") else {})})
+
+    @staticmethod
+    def _registry_words(text: str, sources: list[dict], cards: list[dict]) -> str:
+        """«в реестре российского ПО» only when a source or card of this answer has a registry number (wave 7,
+        item 18); otherwise the words become «от российского вендора»."""
+        if not REESTR_RE.search(text or ""):
+            return text
+        numbered = [str(s.get("title") or "").split(":")[0] for s in sources if "запись №" in str(s.get("title") or "")]
+        numbered += [str(c.get("name") or "") for c in cards if c.get("registry_number")]
+        keys = {w[:6] for n in numbered for w in norm_tokens(n) if len(w) >= 4 and w not in GENERIC_WORDS
+                and w not in GENERIC_LATIN}
+
+        def fix(sent: str) -> str:
+            if not REESTR_RE.search(sent) or keys & {w[:6] for w in norm_tokens(sent) if len(w) >= 4}:
+                return sent  # the sentence names a product whose registry number the feed has
+            return REESTR_RE.sub("от российского вендора", sent)
+        return compose.join([compose.Sent(fix(x.text), x.line, x.list_item) for x in compose.split(text)])
+
+    @staticmethod
+    def _over_budget(cards: list[dict], budget: Any) -> list[str]:
+        """The client stated a budget: one plain line per card whose total is over it, by how much (code numbers)."""
+        try:
+            b = Decimal(str(budget).replace(" ", "").replace(",", "."))
+        except Exception:  # noqa: BLE001  a budget in words: nothing to compare
+            return []
+        out = []
+        for c in cards:
+            total = c.get("total_after_coupon") or c.get("total")
+            try:
+                t = Decimal(str(total)) if total not in (None, "") else None
+            except Exception:  # noqa: BLE001
+                t = None
+            if t is not None and t > b:
+                out.append(prompts.BUDGET_OVER_TEXT.format(name=c.get("name"), diff=_money(t - b)))
+        return out
+
+    def _names_match_cards(self, text: str, cards: list[dict], ctx: ToolContext) -> str:
+        """Every product the text states as the offer is a card of this answer (wave 7, item 11). A sentence that
+        names another product the tools returned (its distinctive words, with no «вместо / или / нет / аналог»)
+        is rewritten from the card names."""
+        generic = GENERIC_WORDS | GENERIC_LATIN
+
+        def toks(s: str) -> set[str]:
+            return {t for t in norm_tokens(s) if len(t) >= 3 and not t.isdigit() and t not in generic}
+        card_ids = {c["offer_id"] for c in cards}
+        card_tok: set[str] = set()
+        card_lines: set[str] = set()
+        for c in cards:
+            card_tok |= toks(str(c.get("name") or ""))
+            lid = str(g(self._offer(c["offer_id"]), "line_id", default="") or "")
+            card_lines.add(lid)
+            card_tok |= toks(str(g(self._line_of(c["offer_id"]), "title", default="") or ""))
+        others: list[set[str]] = []
+        for oid in list(ctx.seen.offer_ids)[:60]:
+            if oid not in card_ids:
+                others.append(toks(str(g(self._offer(oid), "display_name", "name", default="") or "")))
+        get_line = getattr(self.catalog, "get_line", None)
+        for lid in list(ctx.seen.line_ids)[:40]:
+            if lid not in card_lines and callable(get_line):
+                try:
+                    others.append(toks(str(g(as_dict(get_line(lid)) or {}, "title", default="") or "")))
+                except Exception:  # noqa: BLE001
+                    pass
+
+        def wrong(sent: str) -> bool:
+            if COMPARE_RE.search(sent):
+                return False
+            st = toks(sent)
+            for o in others:
+                d = o - card_tok
+                if d and d <= st and (o & card_tok & st or len(d) >= 2):
+                    return True
+            return False
+        sents = compose.split(text)
+        if not any(wrong(x.text) for x in sents):
+            return text
+        line = prompts.CARD_NAMES_TEXT.format(names=", ".join(f"«{c['name']}»" for c in cards[:2]))
+        out = [compose.Sent(line if wrong(x.text) else x.text, x.line, x.list_item) for x in sents]
+        return compose.join(compose.clean_sents(out))
+
+    @staticmethod
+    def _no_contradiction(text: str, cards: list[dict], unknown_ok: bool = False) -> str:
+        """The text never says «нет цены / нельзя купить / нет в каталоге / такого вендора нет» about a product whose
+        priced card is in the same answer. Such sentences go; an empty text is rewritten from the card names."""
+        priced = [c for c in cards if c.get("price")]
+        if not priced:
+            return text
+        unpriced = [c for c in cards if not c.get("price")]
+
+        def names_priced(sent: str) -> bool:
+            low = sent.lower()
+            return any(w in low for c in priced for w in norm_tokens(str(c.get("name") or "")) if len(w) >= 5
+                       and w not in GENERIC_WORDS and w not in GENERIC_LATIN)
+
+        def bad(sent: str) -> bool:
+            if not CONTRA_RE.search(sent):
+                return False
+            if unknown_ok and NOT_FOUND_RE.search(sent) and not names_priced(sent):
+                return False  # code verified the client's vendor is unknown: the sentence is about it, not the card
+            # a mixed answer may say that the unpriced card goes through the manager
+            return not unpriced or names_priced(sent)
+        if not any(bad(x.text) for x in compose.split(text)):
+            return text
+        out = compose.drop_sentences(text, bad, keep_if_empty=False)
+        if not out.strip() or not names_priced(out) and not re.search(r"карточк", out, re.IGNORECASE):
+            head = prompts.CARDS_FOUND_TEXT.format(names=", ".join(f"«{c['name']}»" for c in priced[:2]))
+            out = compose.compose(head, [out]) if out.strip() else head
+        return out
 
     def _made_up(self, ctx: ToolContext, masked: str, text: str) -> tuple[str, list[str], bool]:
         """A product that is not in the catalog. Returns (model text minus its own «нет» and supply sentences, code
@@ -1929,6 +2438,22 @@ class Agent:
             return text, [], True
         body = compose.drop_sentences(text, lambda x: bool(NOT_FOUND_RE.search(x) or SUPPLY_RE.search(x)),
                                       keep_if_empty=False)
+        if hit and not self._client_vendor_word(hit, masked):
+            # the catalog matched a product word («Backup» → BackupSolutions), not the client's own vendor word
+            # («Veeam»): never name a vendor; «<what the client named> в каталоге нет» + the need sections + operator
+            try:
+                from app.catalog.search import cyr2lat  # noqa: PLC0415
+            except Exception:  # noqa: BLE001
+                cyr2lat = None
+            what = pf.product_query(masked, self.vendors(), cyr2lat) or "Такой продукт"
+            adds: list[str] = []
+            try:
+                needs = [str(g(as_dict(h), "need", "title")) for h in (self.catalog.need_categories(masked) or [])][:2]
+            except Exception:  # noqa: BLE001  optional
+                needs = []
+            if needs:
+                adds.append(prompts.NEED_SECTIONS_TEXT.format(needs=", ".join(f"«{n}»" for n in needs)))
+            return compose.compose(prompts.PRODUCT_NOT_IN_CATALOG_TEXT.format(what=what), [body]), adds, False
         if not hit:
             if not self._unknown_brand(masked, ctx):
                 return text, [], True  # not surely an unknown vendor: the generic line, no vendor claim
@@ -1959,6 +2484,30 @@ class Agent:
         if titles:
             adds.append(prompts.VENDOR_CLOSE_TEXT.format(vendor="вендора", lines="; ".join(f"«{t}»" for t in titles[:2])))
         return body, adds, True
+
+    VENDOR_GENERIC = {"backup", "replication", "total", "data", "mail", "antivirus", "office", "soft", "software",
+                      "pro", "protect", "protection", "desktop", "remote", "analytics", "studio", "team", "teams"}
+
+    def _client_vendor_word(self, hit: dict, masked: str) -> bool:
+        """True when vendor_known() matched the client's OWN vendor word: not a generic product word, and the first
+        brand word of the client's product phrase (a Latin or Cyrillic brand word)."""
+        matched = str(g(hit, "matched", default="") or "").lower().strip()
+        if not matched:
+            return True  # an older catalog with no `matched`: keep the old behaviour
+        generic = GENERIC_WORDS | GENERIC_LATIN | self.VENDOR_GENERIC
+        mw = [w for w in norm_tokens(matched) if len(w) >= 2]
+        if not mw or all(w in generic for w in mw):
+            return False
+        try:
+            from app.catalog.search import cyr2lat  # noqa: PLC0415
+        except Exception:  # noqa: BLE001
+            cyr2lat = None
+        phrase = pf.product_query(masked, self.vendors(), cyr2lat) or masked
+        first = next((w for w in norm_tokens(phrase) if len(w) >= 3 and not w.isdigit() and w not in generic), None)
+        if first is None:
+            return True
+        forms = {first[:4]} | ({cyr2lat(first)[:4]} if cyr2lat and re.match(r"[а-я]", first) else set())
+        return any(w[:4] in forms or (cyr2lat and cyr2lat(w)[:4] in forms) for w in mw)
 
     def _how_to_buy(self, ctx: ToolContext, masked: str) -> tuple[str, str] | None:
         """(source id, short steps) from the knowledge base for a «how to buy / pay» question."""

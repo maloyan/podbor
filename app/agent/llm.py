@@ -92,8 +92,16 @@ def with_cache_marks(messages: list[dict], model: str) -> list[dict]:
     return [marked, *messages[1:]]
 
 
+NO_RETRY_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)  # a dead or refusing host: fail fast, no retry storm
+
+
 class LLMClient:
-    """Async chat client. One instance per process; safe for concurrent calls."""
+    """Async chat client. One instance per process; safe for concurrent calls.
+
+    busy_wait: HTTP 429/503 means «busy» (a self-hosted server with its slot taken), not «down»: wait and retry with
+    backoff 1, 2, 4 s ... until the turn deadline (app/agent/gate.py QUEUE_CTX), then QueueTimeout."""
+
+    busy_wait = False
 
     def __init__(self, base_url: str | None = None, api_key: str | None = None, model: str | None = None,
                  timeout: float = 45.0, retries: int = 3, backoff: float = 1.0,
@@ -110,7 +118,9 @@ class LLMClient:
     def client(self) -> httpx.AsyncClient:
         """One pooled client per process: no TLS handshake per model call."""
         if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(timeout=self.timeout, transport=self._transport,
+            connect = float(os.getenv("LLM_CONNECT_TIMEOUT_S", "2"))
+            self._client = httpx.AsyncClient(timeout=httpx.Timeout(self.timeout, connect=min(connect, self.timeout)),
+                                             transport=self._transport,
                                              limits=httpx.Limits(max_connections=50, max_keepalive_connections=20))
         return self._client
 
@@ -143,6 +153,20 @@ class LLMClient:
                 body["provider"] = {"sort": sort}
         return body
 
+    def _busy_pause(self, k: int, status: int) -> float | None:
+        """Busy mode: the pause before retry k, or QueueTimeout when it would pass the turn deadline. None = not in
+        busy mode (the normal retry rules apply)."""
+        if not self.busy_wait or status not in (429, 503):
+            return None
+        from app.agent.gate import QUEUE_CTX, QueueTimeout, min_call_s  # noqa: PLC0415
+        q = QUEUE_CTX.get()
+        if q is None:
+            return None
+        pause = self.backoff * (2 ** min(k, 5))
+        if time.monotonic() + pause + min_call_s() > q.deadline:
+            raise QueueTimeout(f"queue: the model server is busy (HTTP {status}) up to the turn deadline")
+        return pause
+
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json", "X-Title": "podbor"}
 
@@ -162,11 +186,18 @@ class LLMClient:
             body["stream_options"] = {"include_usage": True}
         last: Exception | None = None
         t0 = time.monotonic()
-        for attempt in range(self.retries + 1):
+        attempt, busy_k = 0, 0
+        while attempt <= self.retries:
             got_text = False
             try:
                 async with self.client().stream("POST", f"{self.base_url}/chat/completions", json=body,
                                                 headers=self._headers()) as resp:
+                    pause = self._busy_pause(busy_k, resp.status_code)
+                    if pause is not None:
+                        busy_k += 1
+                        await resp.aread()
+                        await asyncio.sleep(pause)
+                        continue
                     if resp.status_code == 429 or resp.status_code >= 500:
                         last = LLMError(f"HTTP {resp.status_code}: {(await resp.aread())[:200]!r}")
                     elif resp.status_code >= 400:
@@ -219,12 +250,15 @@ class LLMClient:
                         out = self._parse(data, model, int((time.monotonic() - t0) * 1000))
                         out.first_ms = first_ms
                         return out
+            except NO_RETRY_ERRORS as e:
+                raise LLMError(f"{type(e).__name__}: {e}") from e
             except (httpx.TimeoutException, httpx.TransportError) as e:
                 last = LLMError(f"{type(e).__name__}: {e}")
             if got_text:
                 raise LLMError(f"stream broke after the first text: {last}")
             if attempt < self.retries:
                 await asyncio.sleep(self.backoff * (2 ** attempt))
+            attempt += 1
         raise LLMError(str(last))
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None,
@@ -235,9 +269,15 @@ class LLMClient:
         headers = self._headers()
         last: Exception | None = None
         t0 = time.monotonic()
-        for attempt in range(self.retries + 1):
+        attempt, busy_k = 0, 0
+        while attempt <= self.retries:
             try:
                 resp = await self.client().post(f"{self.base_url}/chat/completions", json=body, headers=headers)
+                pause = self._busy_pause(busy_k, resp.status_code)
+                if pause is not None:
+                    busy_k += 1
+                    await asyncio.sleep(pause)
+                    continue
                 if resp.status_code == 429 or resp.status_code >= 500:
                     last = LLMError(f"HTTP {resp.status_code}: {resp.text[:200]}")
                 elif resp.status_code >= 400:
@@ -248,10 +288,13 @@ class LLMClient:
                         last = LLMError(f"no choices: {str(data)[:200]}")
                     else:
                         return self._parse(data, model, int((time.monotonic() - t0) * 1000))
+            except NO_RETRY_ERRORS as e:
+                raise LLMError(f"{type(e).__name__}: {e}") from e
             except (httpx.TimeoutException, httpx.TransportError) as e:
                 last = LLMError(f"{type(e).__name__}: {e}")
             if attempt < self.retries:
                 await asyncio.sleep(self.backoff * (2 ** attempt))
+            attempt += 1
         raise LLMError(str(last))
 
     @staticmethod

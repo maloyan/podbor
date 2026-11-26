@@ -14,7 +14,7 @@
     return s[s.length - 1];
   })();
   var API = (script.getAttribute("data-api") || "").replace(/\/$/, "");
-  var TITLE = script.getAttribute("data-title") || "Помощник по подбору";
+  var TITLE = script.getAttribute("data-title") || "Помощник Store";
   var BASE = script.src ? script.src.replace(/[?#].*$/, "").replace(/[^/]*$/, "") : "";
   // cache busting: the page loads widget.js?v=<WEB_VERSION>; the CSS and mock.js get the same version
   var VER = ((script.src || "").match(/[?&]v=([^&#]+)/) || [])[1] || "";
@@ -281,7 +281,8 @@
   launcher.type = "button";
   launcher.setAttribute("aria-label", "Открыть чат: " + TITLE);
   launcher.appendChild(svg(ICON.chat));
-  launcher.appendChild(el("span", null, "Подобрать ПО"));
+  // one name for both uses: choice before the purchase and questions after it (keys, documents, order status)
+  launcher.appendChild(el("span", null, "Помощник Store"));
 
   var panel = el("section", "pw-panel");
   panel.setAttribute("role", "dialog");
@@ -290,7 +291,10 @@
   var av = el("div", "pw-avatar"); av.appendChild(svg(ICON.bot));
   var ht = el("div", "pw-head-text");
   ht.appendChild(el("div", "pw-title", TITLE));
-  ht.appendChild(el("div", "pw-sub", "ИИ-ассистент · оператор на связи"));
+  // short enough for the 360 px panel; the bot avatar and the first answer say it is an AI assistant
+  var sub = el("div", "pw-sub", "Подбор, цены, ключи и документы");
+  sub.title = "ИИ-ассистент магазина: подбор и цены до покупки, ключи и документы после неё";
+  ht.appendChild(sub);
   var newBtn = el("button", "pw-icon-btn");
   newBtn.type = "button"; newBtn.title = "Новый диалог"; newBtn.setAttribute("aria-label", "Новый диалог");
   newBtn.appendChild(svg(ICON.plus)); newBtn.appendChild(el("span", "pw-newtxt", "Новый диалог"));
@@ -349,6 +353,12 @@
       document.head.appendChild(css);
     }
     document.body.appendChild(root);
+    if (MOCK && !document.querySelector(".pw-mock-badge")) {
+      // canned answers, no server: the jury and the demo video must never take this for the product
+      var mb = el("div", "pw-mock-badge", "ДЕМО-РЕЖИМ БЕЗ СЕРВЕРА");
+      mb.setAttribute("role", "status");
+      document.body.appendChild(mb);
+    }
   }
 
   // ---------- state ----------
@@ -362,6 +372,8 @@
   var pollTimer = null;
   var dialogKey = store("get", DKEY);
   var handoffCode = store("get", CODE_KEY);
+  var retried = {};         // client texts already resent by «Повторить вопрос» (once per message)
+  var managerSeen = false;  // a manager message is in the log
 
   // The server returns `dialog_key` in the first step and in `done`; the public dialog view and the operator
   // call send it back as the header X-Dialog-Key. With no key (older server) the calls go without it.
@@ -394,7 +406,7 @@
   function showEmpty() {
     var e = el("div", "pw-empty");
     e.appendChild(el("b", null, "Здравствуйте!"));
-    e.appendChild(el("p", null, "Подберу продукт из каталога Store, посчитаю сумму и подготовлю черновик КП. Нужен человек: кнопка «Позвать оператора» внизу."));
+    e.appendChild(el("p", null, "Подберу продукт из каталога Store, посчитаю сумму и подготовлю черновик КП. Отвечу и после покупки: ключ, документы, статус заказа. Нужен человек: кнопка «Позвать оператора» внизу."));
     e.appendChild(el("div", "pw-starters-label", "Например:"));
     var q = el("div", "pw-starters");
     STARTERS.forEach(function (s) {
@@ -421,6 +433,7 @@
   }
   function addManager(text, fresh) {
     clearEmpty();
+    managerSeen = true; // a person has the dialog now: no «Повторить вопрос» after this
     var m = el("div", "pw-msg pw-msg-manager" + (fresh ? " pw-fresh" : ""));
     var role = el("div", "pw-role");
     role.appendChild(svg(ICON.person));
@@ -580,6 +593,14 @@
       row.appendChild(a);
     }
     card.appendChild(row);
+    // why this variant fits the client's task: one line from the server (card.why; reason as an older name)
+    var why = String(c.why || c.reason || "").replace(/\s+/g, " ").trim();
+    if (why) {
+      var wl = el("div", "pw-card-why");
+      wl.appendChild(el("b", null, "Почему подходит: "));
+      wl.appendChild(document.createTextNode(short(why.replace(/^почему подходит:\s*/i, ""), 220)));
+      card.insertBefore(wl, metaRow);
+    }
     var cb = couponBlock(c);
     if (cb) card.appendChild(cb);
     return card;
@@ -600,6 +621,14 @@
   }
 
   function isOpLabel(t) { return OP_LABELS.indexOf(String(t)) >= 0; }
+  // true when the last sentence of the text is a question («Сколько пользователей?», «…: до 19 или до 48?»)
+  function asksQuestion(text) {
+    var t = String(text || "").replace(/[\s*_»"')\]]+$/, "");
+    return /\?$/.test(t);
+  }
+  // a button that is a next step or a question of its own, not an answer to the agent's question
+  var NEXT_STEP_RE = /^(подготов|оформ|бер[её]м|беру|возьм|подобра|продолж|нужен друг|нужна друг|нужен вариант|показать|сравни|а есть|есть ли|ключа нет|купить|рассчита|посчита|выставить|позвать|call)/i;
+  function isNextStep(t) { t = String(t || "").trim(); return /\?$/.test(t) || NEXT_STEP_RE.test(t); }
   function textKey(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
   function cardsKey(cards) { try { return JSON.stringify(cards || []); } catch (e) { return ""; } }
   function cardsBox(cards) {
@@ -704,6 +733,10 @@
       m.appendChild(n);
     }
     var qr = (ans.quick_replies || []).slice();
+    // answer buttons («до 19», «Exchange», «10») need a question: with no «?» in the last sentence they do not
+    // match the text (the server sent them; a guard on the client only). Next-step buttons («Подготовить КП»,
+    // «А есть российский аналог?») and the operator button stay.
+    if (!asksQuestion(ans.text)) qr = qr.filter(function (t) { return isOpLabel(t) || isNextStep(t); });
     // low confidence: the operator is always one click away (the server adds the button; keep it if it did not)
     if (ans.confidence === "low" && !ans.handoff && !qr.some(isOpLabel)) qr.push(OP_LABELS[0]);
     if (ans.confidence === "low") m.classList.add("pw-low");
@@ -895,7 +928,7 @@
   }
 
   function retireQuickReplies() {
-    Array.prototype.forEach.call(log.querySelectorAll(".pw-qr"), function (q) { q.remove(); });
+    Array.prototype.forEach.call(log.querySelectorAll(".pw-qr, .pw-retry"), function (q) { q.remove(); });
   }
 
   // ---------- transport ----------
@@ -1095,6 +1128,9 @@
       if (streamNode && !reuse.usedText && streamNode.parentNode) streamNode.remove();
       if (earlyNode && !reuse.usedCards && earlyNode.parentNode) earlyNode.remove();
       if (!answer.pending) serverCount++;
+      // the model was down (an answer by code or a hand-off for model_unavailable): one resend of the same text
+      var degraded = !!(doneEv && doneEv.degraded) || (!!answer.handoff && answer.handoff_code === "model_unavailable");
+      if (degraded) addRetry(m, text);
       setBusy(false);
       if (answer.handoff) enterHandoff(answer.handoff_code);
       else if (answer.pending) { waitState = "pending"; store("set", PENDING_KEY, "1"); startPoll(); }
@@ -1145,6 +1181,21 @@
       if (!finished) fail("network", err && err.name === "AbortError" ? null : (err && err.message));
     });
     return settled;
+  }
+
+  // «Повторить вопрос»: once per client message, never after a manager has written in the dialog
+  function addRetry(m, text) {
+    if (retried[text] || managerSeen) return;
+    var r = el("button", "pw-retry", "Повторить вопрос");
+    r.type = "button";
+    r.title = "Отправить тот же вопрос ещё раз";
+    r.addEventListener("click", function () {
+      if (busy || managerSeen) return;
+      retried[text] = true;
+      r.remove();
+      send(text);
+    });
+    m.appendChild(r);
   }
 
   // ---------- «Позвать оператора» ----------

@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import logging
 import os
+import re
 import time
 from typing import Any
 
@@ -132,22 +133,65 @@ def kp_path(agent: Any, kp: dict) -> str:
         return kp["path"]
 
 
+# ---------- requisites typed in the chat (read from the RAW message by code; the model gets only the masked text)
+CHAT_INN_RE = re.compile(r"(?<!\d)(\d{12}|\d{10})(?!\d)")
+CHAT_KPP_RE = re.compile(r"кпп\s*[:№-]?\s*(\d{4}[0-9A-Z]{2}\d{3})(?![0-9A-Z])", re.IGNORECASE)
+CHAT_KPP_BARE_RE = re.compile(r"(?<![\dA-Z])(\d{9})(?!\d)")
+CHAT_COMPANY_RE = re.compile(r"(?<![\wА-Яа-яЁё])((?:ООО|ОАО|ЗАО|ПАО|АО|НКО|АНО|ФГБУ|ГБУ|МБУ|МБОУ|ГУП|МУП)\s*"
+                             r"(?:«[^»\n]{1,80}»|\"[^\"\n]{1,80}\"|[А-ЯЁA-Z][\wЁё-]*(?:\s+[А-ЯЁA-Z][\wЁё-]*){0,3})"
+                             r"|ИП\s+[А-ЯЁ][а-яё-]+(?:\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.?)?)")
+
+
+def extract_requisites(raw: str) -> tuple[dict | None, dict[str, str]]:
+    """(requisites, {}) when the message holds a valid ИНН (checksum) with a company and a КПП (none for an ИП);
+    (None, errors) when it holds an ИНН-like number that does not pass; (None, {}) when it holds none."""
+    t = raw or ""
+    inns = [m.group(1) for m in CHAT_INN_RE.finditer(t)]
+    if not inns or not re.search(r"инн|кпп|реквизит|ооо|ао\b|ип\b", t, re.IGNORECASE):
+        return None, {}
+    km = CHAT_KPP_RE.search(t)
+    kpp = km.group(1) if km else None
+    if kpp is None:
+        bare = [m.group(1) for m in CHAT_KPP_BARE_RE.finditer(t)]
+        kpp = bare[0] if len(bare) == 1 else None
+    cm = CHAT_COMPANY_RE.search(t)
+    company = cm.group(1).strip() if cm else None
+    inn = next((x for x in inns if inn_error_ok(x)), inns[0])
+    return validate(company, inn, kpp)
+
+
+def inn_error_ok(inn: str) -> bool:
+    from app.kp.requisites import inn_error  # noqa: PLC0415
+    return inn_error(inn) is None
+
+
+def save_customer(agent: Any, dialog_id: str, req: dict, author: str, need_kp: bool = True) -> dict | None:
+    """Store the requisites of the dialog and rebuild its newest КП with the «Заказчик» row. The form endpoint and
+    the chat use this one function. Returns the КП row, or None when the dialog has no КП yet (need_kp=False: the
+    requisites are kept and the КП gets them when it is built; need_kp=True: LookupError)."""
+    kp = last_kp(agent.store, dialog_id)
+    if kp is None and need_kp:
+        raise LookupError("no kp")
+    set_customer(agent.store, dialog_id, req, author)
+    if kp is not None:
+        rebuild(agent, kp["id"], req)
+    return kp
+
+
 def _apply(request: Request, dialog_id: str, body: CustomerIn, author: str) -> dict:
     agent = request.app.state.get_agent()
     req, errs = validate(body.company, body.inn, body.kpp)
     if errs:
         raise HTTPException(422, {"message": "проверьте реквизиты", "errors": errs})
-    kp = last_kp(agent.store, dialog_id)
-    if kp is None:
-        raise HTTPException(409, "в диалоге ещё нет черновика КП")
-    set_customer(agent.store, dialog_id, req, author)
     try:
-        rebuild(agent, kp["id"], req)
+        kp = save_customer(agent, dialog_id, req, author)
+    except LookupError:
+        raise HTTPException(409, "в диалоге ещё нет черновика КП")
     except Exception as e:
-        log.error("kp rebuild %s: %s", kp["id"], e)
+        log.error("kp rebuild %s: %s", dialog_id, e)
         raise HTTPException(500, "реквизиты сохранены, но КП не пересобран: менеджер добавит их сам")
     return {"ok": True, "customer": req, "customer_line": customer_line(req), "kp_id": kp["id"],
-            "kp_url": f"/kp/{kp['id']}.pdf?v={int(time.time())}"}
+            "kp_url": f"{agent.store.kp_url(kp['id'])}&v={int(time.time())}"}
 
 
 @router.post("/api/dialogs/{dialog_id}/kp/customer")

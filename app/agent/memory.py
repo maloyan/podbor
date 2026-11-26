@@ -6,7 +6,9 @@ both, because each tool call is a step and each answer is a message.
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import hashlib
 import hmac
 import json
 import re
@@ -336,10 +338,29 @@ class DialogStore:
 
     # КП
     def add_kp(self, dialog_id: str, path: str, items: list[dict]) -> str:
-        kp_id = secrets.token_hex(12)
+        kp_id = secrets.token_hex(16)  # 128 random bits: the id alone is not guessable
         self._exec("INSERT INTO kps(id, dialog_id, ts, path, items) VALUES (?,?,?,?,?)",
                    (kp_id, dialog_id, time.time(), path, _j(items)))
         return kp_id
+
+    def kp_token(self, kp_id: str) -> str | None:
+        """The signed link token of a КП: HMAC-SHA256 of the КП id with the secret key of the dialog that owns it
+        (128 bits, base64url). None when the КП or its dialog does not exist."""
+        rows = self._rows("SELECT dialog_id FROM kps WHERE id=?", (kp_id,))
+        key = self.dialog_key(rows[0]["dialog_id"]) if rows else None
+        if not key:
+            return None
+        mac = hmac.new(key.encode(), f"kp:{kp_id}".encode(), hashlib.sha256).digest()[:16]
+        return base64.urlsafe_b64encode(mac).decode().rstrip("=")
+
+    def kp_url(self, kp_id: str) -> str:
+        """The link to a КП file that the server gives to the widget, the dialog log and the manager screen."""
+        t = self.kp_token(kp_id)
+        return f"/kp/{kp_id}.pdf" + (f"?t={t}" if t else "")
+
+    def check_kp_token(self, kp_id: str, token: str | None) -> bool:
+        good = self.kp_token(kp_id) if token else None
+        return bool(good) and hmac.compare_digest(str(token).encode(), good.encode())
 
     def get_kp(self, kp_id: str) -> dict | None:
         rows = self._rows("SELECT * FROM kps WHERE id=?", (kp_id,))
@@ -399,7 +420,25 @@ class DialogStore:
                                      and (r["handoff_code"] or "low_confidence") == c) for c in HANDOFF_CODES},
             "confidence": self.confidence_counts(),
             "paths": self.path_counts(),
+            "turn_model_calls": self.turn_model_calls(),
         }
+
+    def turn_model_calls(self) -> dict:
+        """Agent answers by the number of model calls of the turn: none (code only), one, several, with shares.
+        From the answer meta `calls` (wave 7), else from its path (fast_*, no_model = none; one_call; multi)."""
+        out = {"none": 0, "one": 0, "several": 0}
+        for (meta,) in self._rows_raw("SELECT meta FROM messages WHERE role='assistant'"):
+            m = json.loads(meta or "{}") or {}
+            n = m.get("calls")
+            if n is None:
+                p = m.get("path") or ("fast_operator" if m.get("operator_request") else None)
+                n = None if p is None else 0 if (p.startswith("fast_") or p == "no_model") else 1 if p == "one_call" \
+                    else 2
+            if n is None:
+                continue
+            out["none" if n == 0 else "one" if n == 1 else "several"] += 1
+        total = sum(out.values())
+        return {**out, "turns": total, **{f"share_{k}": round(v / total, 3) if total else 0.0 for k, v in out.items()}}
 
     def path_counts(self) -> dict:
         """Agent answers by path: fast_* (rule, no model call), one_call, multi (model with steps), no_model."""

@@ -14,7 +14,7 @@ from app.kp.kp import KPItem, build_kp
 from app.kp.requisites import customer_line, inn_error, kpp_error, validate
 from tests.fakes import FakeCatalog, FakeKB, ScriptedLLM, tool
 
-TOKEN = "t0k"
+TOKEN = "t0k-manager"
 INN10 = "7707083893"      # well-known valid legal-entity ИНН
 INN12 = "500100732259"    # well-known valid ИП ИНН
 KPP = "773601001"
@@ -129,7 +129,7 @@ def test_endpoint_auth_validation_and_pdf(setup):
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["customer"] == BODY and out["customer_line"].startswith("Заказчик: ООО «Ромашка»")
-    assert out["kp_url"].startswith(kp_url.removesuffix(".pdf")) and "?v=" in out["kp_url"]
+    assert out["kp_url"].startswith(kp_url.removesuffix(".pdf")) and "v=" in out["kp_url"]
     pdf = client.get(out["kp_url"])
     assert pdf.status_code == 200
     path = agent.store.db.execute("SELECT path FROM kp_rebuilt").fetchone()[0]

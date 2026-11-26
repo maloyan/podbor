@@ -158,8 +158,28 @@ def _balance(s: str) -> str:
     return _restore(re.sub(r"[ \t]{2,}", " ", prot).strip(), spans)
 
 
+_PACK_RE = re.compile(r"(,\s*)?\bпакет\w*\s+на\s+(\d+)\s+[A-Za-zА-Яа-яЁё]+", re.IGNORECASE)
+
+
+_SIZE_RE = re.compile(r"\bна\s+(\d+)\s+(?:пк|компьютер|пользоват|узл|мест|устройств|ящик|лиценз)", re.IGNORECASE)
+
+
+def dedupe_pack(s: str) -> str:
+    """One pack note per size in a sentence: «…, пакет на 50 ПК, пакет на 50 пользователей, …» keeps the first, and
+    «… на 50 ПК, пакет на 50 пользователей» drops the pack note (the name already says the size)."""
+    seen: set[str] = {m.group(1) for m in _SIZE_RE.finditer(s) if not re.search(
+        r"пакет\w*\s+$", s[max(0, m.start() - 12):m.start()], re.IGNORECASE)}
+
+    def sub(m: re.Match) -> str:
+        if m.group(2) in seen:
+            return ""
+        seen.add(m.group(2))
+        return m.group(0)
+    return _PACK_RE.sub(sub, s)
+
+
 def _finish_sentence(s: str) -> str:
-    s = s.strip()
+    s = dedupe_pack(s.strip())
     if not s:
         return s
     s = re.sub(r"\s+([,.;:!?])", r"\1", s)

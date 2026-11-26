@@ -11,7 +11,7 @@ from app.agent.notify import TelegramNotifier
 from app.api.main import create_app
 from tests.fakes import FakeCatalog, FakeKB, FakeKP, ScriptedLLM
 
-TOKEN = "t0k"
+TOKEN = "t0k-manager"
 ANSWER = {"text": "Чем помочь?", "cards": [], "quick_replies": [], "sources": [], "handoff": False}
 
 
@@ -79,6 +79,8 @@ def test_version(setup, monkeypatch):
     client, _, _ = setup
     monkeypatch.delenv("GIT_COMMIT", raising=False)
     monkeypatch.delenv("BUILT_AT", raising=False)
+    from app.api import main
+    monkeypatch.setattr(main, "_git_commit", lambda: None)  # wave 7: else the local git HEAD
     assert client.get("/version").json() == {"commit": "unknown", "built_at": None}
     monkeypatch.setenv("GIT_COMMIT", "abc123")
     monkeypatch.setenv("BUILT_AT", "2026-11-27T10:00:00Z")
@@ -128,7 +130,7 @@ def test_store_ids_and_keys(tmp_path):
     assert st.check_key(did, key) and not st.check_key(did, key + "x") and not st.check_key(did, "")
     assert not st.check_key("nope", key) and st.dialog_key("nope") is None
     kp = st.add_kp(did, "/x.pdf", [])
-    assert re.fullmatch(r"[0-9a-f]{24}", kp)
+    assert re.fullmatch(r"[0-9a-f]{32}", kp)  # wave 7: 128 bits
 
 
 def test_old_row_gets_a_key(tmp_path):
@@ -181,11 +183,12 @@ def test_chat_key_rules(setup, monkeypatch):
     llm.script.append(dict(ANSWER))
     r = client.post("/api/chat", json={"dialog_id": did, "message": "ещё", "dialog_key": key})
     assert r.status_code == 200 and done_of(r.text)["dialog_id"] == did
+    # wave 7: strict by default; DIALOG_KEY_STRICT=0 is the old loose mode
+    assert client.post("/api/chat", json={"dialog_id": did, "message": "ещё"}).status_code == 403
+    monkeypatch.setenv("DIALOG_KEY_STRICT", "0")
     llm.script.append(dict(ANSWER))
     r = client.post("/api/chat", json={"dialog_id": did, "message": "ещё"})
     assert r.status_code == 200 and done_of(r.text)["dialog_id"] == did
-    monkeypatch.setenv("DIALOG_KEY_STRICT", "1")
-    assert client.post("/api/chat", json={"dialog_id": did, "message": "ещё"}).status_code == 403
 
 
 def test_chat_unknown_client_id_gets_a_new_server_id(setup):

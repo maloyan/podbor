@@ -9,6 +9,50 @@
   var TOKEN_KEY = "podbor.manager_token";
   var POLL_MS = 5000;
   var AUTHOR_KEY = "podbor.manager_name";
+  // waiting time since the hand-off: the shop owner says managers answer after about 2 minutes (?target=<min>)
+  var WAIT_TARGET_MIN = 2;
+  var WAIT_LATE_MIN = 10;
+  var tq = +((/[?&]target=(\d+)/.exec(location.search) || [])[1] || 0);
+  if (tq > 0) WAIT_TARGET_MIN = tq;
+  // a hand-off with no checked model answer behind it: the confidence label is «низкая» (server does the same)
+  var LOW_CODES = { model_unavailable: 1, checker_fallback: 1 };
+  var KB_Q_MIN = 10;
+  // a consent or a choice is not a question for the knowledge base («да, подготовьте КП», «первый вариант»)
+  var CONSENT_RE = /^(да|ок|окей|хорошо|давайте|подготовьте|подготовь|подготовить|оформите|оформить|сделайте|согласен|согласна|нет|спасибо|первый|второй|третий|первую|вторую|вариант|варианты|этот|эту|это|подходит|кп|пожалуйста|беру|возьму|берем|берём|его|ее|её|на|с|и|мне|нам|а|тогда|лучше|отлично|годится|нужно|нужен|счёт|счет|можно|\d+|[\s,.!?;:()«»"'-])*$/i;
+  // the manager's name: kept in this browser (localStorage), sent in the body of claim / release / KB save
+  function lstore(op, k, v) {
+    try {
+      if (op === "get") return window.localStorage.getItem(k) || window.sessionStorage.getItem(k);
+      if (op === "set") window.localStorage.setItem(k, v);
+    } catch (e) { /* storage blocked */ }
+    return null;
+  }
+  function myName() { return (lstore("get", AUTHOR_KEY) || "").trim(); }
+  function setName(n) {
+    lstore("set", AUTHOR_KEY, n);
+    var f = document.getElementById("mgr-name");
+    if (f && f.value !== n) f.value = n;
+  }
+  var clockSkew = 0; // server time minus browser time, seconds (from `now` of the list endpoints)
+  function waitMin(it) {
+    if (!it || !it.handoff_at || !isHandoff(it)) return null;
+    return Math.max(0, Math.floor((Date.now() / 1000 + clockSkew - it.handoff_at) / 60));
+  }
+  function waitClass(min) { return min >= WAIT_LATE_MIN ? "wait-late" : min >= WAIT_TARGET_MIN ? "wait-warn" : "wait-ok"; }
+  function waitChip(it) {
+    var m = waitMin(it);
+    if (m == null) return null;
+    var c = el("span", "wait " + waitClass(m), "ждёт " + (m < 1 ? "< 1 мин" : m < 60 ? m + " мин" : Math.floor(m / 60) + " ч " + (m % 60) + " мин"));
+    c.title = "с момента передачи менеджеру; цель: ответ за " + WAIT_TARGET_MIN + " мин";
+    return c;
+  }
+  function claimChip(it) {
+    if (!it || !it.claimed_by) return null;
+    var mine = it.claimed_by === myName();
+    var c = el("span", "who-claim" + (mine ? " mine" : ""), "в работе: " + (mine ? "вы" : it.claimed_by));
+    c.title = "взял в работу: " + it.claimed_by;
+    return c;
+  }
 
   // hand-off reason codes (app/agent/policy.py HANDOFF_CODES) as short labels for the manager
   var REASONS = [
@@ -83,7 +127,14 @@
     if (body) h["Content-Type"] = "application/json";
     return fetch(API + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
       if (r.status === 401 || r.status === 403) { var e = new Error("auth"); e.auth = true; throw e; }
-      if (!r.ok) { var er = new Error("HTTP " + r.status); er.status = r.status; throw er; }
+      if (!r.ok) {
+        // the server's own words (409 «диалог уже взял в работу менеджер Анна», 422 …) when it gives them
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          var er = new Error(j && typeof j.detail === "string" ? j.detail : "HTTP " + r.status);
+          er.status = r.status;
+          throw er;
+        });
+      }
       return r.status === 204 ? null : r.json();
     });
   }
@@ -143,7 +194,9 @@
     });
   }
   function normKp(k) {
-    return { dialog_id: k.dialog_id, kp_id: k.id, kp_url: kpUrl(k.id), kind: "kp", status: "kp_draft",
+    // the server gives a signed link (?t=…): a bare /kp/<id>.pdf answers 403 without a key
+    var signed = k.url ? (/^https?:/i.test(k.url) || MOCK ? k.url : API + k.url) : kpUrl(k.id);
+    return { dialog_id: k.dialog_id, kp_id: k.id, kp_url: signed, kind: "kp", status: "kp_draft",
              created_at: iso(k.ts), updated_at: iso(k.ts), summary: "Черновик КП " + k.id + " ждёт проверки" };
   }
   function kpIdFromUrl(u) { var m = /(?:^|\/)([^/?#]+?)(?:\.pdf)?(?:[?#].*)?$/.exec(u || ""); return m ? m[1] : null; }
@@ -239,7 +292,8 @@
     if (it.status === "manager") return el("span", "badge ok", "Ответил менеджер");
     return el("span", "badge", "Закрыт агентом");
   }
-  function confChip(level) {
+  function confChip(level, code) {
+    if (code && LOW_CODES[code]) level = "low";
     if (!CONF_RU[level]) return null;
     var c = el("span", "conf conf-" + level, "уверенность: " + CONF_RU[level]);
     c.title = "уверенность агента в последнем ответе";
@@ -249,7 +303,16 @@
   function byReason(arr) {
     return state.reason ? arr.filter(function (x) { return x.handoff_code === state.reason; }) : arr;
   }
+  // search: the server answers GET /api/manager/dialogs?q= with the matching dialogs (masked text only)
+  function bySearch(arr) {
+    if (!state.q || !state.found) return arr;
+    return arr.filter(function (x) { return state.found[x.dialog_id]; });
+  }
   function tabItems(noFilter) {
+    if (!noFilter && (state.tab === "queue" || state.tab === "all")) return bySearch(tabItemsRaw(false));
+    return tabItemsRaw(noFilter);
+  }
+  function tabItemsRaw(noFilter) {
     if (state.tab === "queue") { var q = state.queue.filter(function (x) { return !isKp(x); }); return noFilter ? q : byReason(q); }
     if (state.tab === "kp") {
       var seen = {};
@@ -299,7 +362,8 @@
     list.textContent = "";
     var arr = tabItems();
     if (!arr.length) {
-      list.appendChild(el("div", "empty", state.reason && (state.tab === "queue" || state.tab === "all") ? "С этой причиной диалогов нет"
+      list.appendChild(el("div", "empty", state.q && (state.tab === "queue" || state.tab === "all") ? "По запросу «" + state.q + "» ничего не найдено"
+        : state.reason && (state.tab === "queue" || state.tab === "all") ? "С этой причиной диалогов нет"
         : state.tab === "unanswered" ? "Вопросов без ответа нет"
         : state.tab === "kb" ? "Пока пусто. Отметьте «Сохранить ответ в базу знаний» при ответе клиенту." : "Пусто"));
       return;
@@ -347,12 +411,21 @@
       var idEl = el("span", "item-id", "#" + String(it.dialog_id || "").slice(0, 6));
       idEl.title = it.dialog_id;
       top2.appendChild(idEl);
-      top2.appendChild(el("span", "item-time", when(it.updated_at || it.created_at)));
+      var wc = waitChip(it);
+      if (wc) {
+        // waiting since the hand-off: amber after the target (2 min), red after 10 min
+        top2.appendChild(el("span", "item-time")).appendChild(wc);
+        var wm = waitMin(it);
+        if (!it.claimed_by && wm >= WAIT_LATE_MIN) b.classList.add("late");
+        else if (!it.claimed_by && wm >= WAIT_TARGET_MIN) b.classList.add("warn");
+      } else top2.appendChild(el("span", "item-time", when(it.updated_at || it.created_at)));
+      var ccl = claimChip(it);
+      if (ccl) top2.appendChild(ccl);
       b.appendChild(top2);
       // what the client asked (last client message, masked by the server); the reason line under it
       if (it.question) b.appendChild(el("div", "item-q", "«" + it.question + "»"));
       b.appendChild(el("div", "item-sum", it.summary || it.last_message || ""));
-      var cc = confChip(it.confidence);
+      var cc = confChip(it.confidence, it.handoff_code);
       if (cc) { var bot = el("div", "item-bot"); bot.appendChild(cc); b.appendChild(bot); }
       if (it.kp_id || it.kp_url) state.kpFor[it.dialog_id] = { id: it.kp_id, url: it.kp_url };
       b.addEventListener("click", function () { select(it.dialog_id); });
@@ -363,12 +436,20 @@
   // ---------- detail ----------
   var STEP_RU = {
     catalog_search: "поиск в каталоге", lookup_list: "проверка позиций", line_variants: "варианты линейки",
-    pick_offer: "выбор позиции и сумма", find_analogs: "аналоги", kb_search: "база знаний", kp_draft: "черновик КП", handoff: "передача менеджеру"
+    pick_offer: "выбор позиции и сумма", find_analogs: "аналоги", kb_search: "база знаний", kp_draft: "черновик КП", handoff: "передача менеджеру",
+    price_offer: "цена позиции", need_variants: "варианты под задачу", need_categories: "разделы каталога под задачу",
+    product_page: "страница товара на Store", guard: "проверка запроса", checker: "проверка ответа по каталогу",
+    operator: "клиент позвал оператора", fast_exact: "точное совпадение по артикулу", fast_kb: "ответ из базы знаний",
+    fast_no_price: "нет цены: передача менеджеру", fast_not_in_catalog: "нет в каталоге", fast_terms: "особые условия",
+    fast_tender: "тендер: передача менеджеру", fast_operator: "клиент позвал оператора", fast_refuse: "вне темы магазина",
+    json_placeholder: "ответ модели не по формату", degraded: "модель недоступна: ответ по коду", noop: "без действия", none: "без действия", aborted: "прервано"
   };
+  function stepRu(t) { return STEP_RU[t] || "шаг агента"; }
   var SLOT_RU = {
     need: "Задача", product: "Продукт", quantity: "Количество", term: "Срок", term_months: "Срок, мес.", license_kind: "Тип лицензии",
     org_type: "Тип организации", platform: "Платформа", budget: "Бюджет", legal_form: "Форма", mail: "Почта", russian_only: "Только российское",
-    chosen_offers: "Выбрано", page_url: "Страница", coupon: "Купон 5 %", lang: "Язык"
+    chosen_offers: "Выбрано", page_url: "Страница", coupon: "Купон 5 %", lang: "Язык",
+    edition: "Редакция", need_hint: "Задача со слов клиента"
   };
   var VAL_RU = { new: "новая", renewal: "продление", upgrade: "переход", commercial: "коммерческая",
                  government: "государственная", education: "образование", nonprofit: "некоммерческая", home: "для дома" };
@@ -376,10 +457,10 @@
   function renderDetail(d) {
     var box = $("detail");
     box.textContent = "";
-    $("layout").classList.add("has-detail");
+    $("layout").classList.add("has-detail"); document.body.classList.add("has-detail");
     var back = el("button", "btn ghost back", "К списку");
     back.type = "button";
-    back.addEventListener("click", function () { state.current = null; state.currentJson = ""; $("layout").classList.remove("has-detail"); renderList(); });
+    back.addEventListener("click", function () { state.current = null; state.currentJson = ""; $("layout").classList.remove("has-detail"); document.body.classList.remove("has-detail"); renderList(); window.scrollTo(0, 0); });
     box.appendChild(back);
 
     var h = el("h2");
@@ -389,9 +470,12 @@
     box.appendChild(h);
     var meta = el("div", "meta");
     meta.appendChild(document.createTextNode([when(d.created_at), d.page_url ? "страница: " + d.page_url : ""].filter(Boolean).join(" · ")));
-    var dc = confChip(d.confidence);
+    var dc = confChip(d.confidence, d.handoff_code);
     if (dc) { meta.appendChild(document.createTextNode(" ")); meta.appendChild(dc); }
     box.appendChild(meta);
+    if (isHandoff(d)) box.appendChild(claimBar(d));
+    var kpTop = kpTopLine(d, d.kp || (d.kp_url ? { url: d.kp_url } : null) || state.kpFor[d.dialog_id]);
+    if (kpTop) box.appendChild(kpTop);
 
     if (d.handoff_summary) box.appendChild(handoffBlock(d.handoff_summary));
 
@@ -446,7 +530,12 @@
     if (!d.handoff_summary) sb.appendChild(el("p", "summary", d.summary || "Сводки пока нет"));
     var slots = d.slots || {};
     var HIDE = { questions_asked: 1, proposed: 1, need_categories: 1, outcome: 1, lang: 1, page_checked: 1, need_id: 1, line_id: 1 };
-    var keys = Object.keys(slots).filter(function (k2) { var v = slots[k2]; return !HIDE[k2] && v != null && v !== "" && !(Array.isArray(v) && !v.length); });
+    var keys = Object.keys(slots).filter(function (k2) {
+      var v = slots[k2];
+      if (!SLOT_RU[k2]) return false; // an internal key (page_info, line_id …) is not for the manager
+      if (HIDE[k2] || v == null || v === "") return false;
+      return Array.isArray(v) ? v.length > 0 : typeof v !== "object";
+    });
     if (keys.length) {
       var dl = el("dl", "slots");
       dl.style.marginTop = "10px";
@@ -533,19 +622,21 @@
     kbBox.appendChild(chkL);
     var fields = el("div", "fields");
     fields.hidden = !chk.checked;
-    var qL = el("label", null, "Вопрос клиента (как его задают)"); qL.setAttribute("for", "kb-q");
+    var qL = el("label", null, "Вопрос для базы знаний"); qL.setAttribute("for", "kb-q");
     var q = el("input"); q.type = "text"; q.id = "kb-q";
-    q.value = keep && keep.question != null ? keep.question : lastClientQuestion(d.messages || []);
+    // prefill: the open question of the summary (server field kb_question), else the last real client question
+    q.value = keep && keep.question != null ? keep.question : (d.kb_question || lastClientQuestion(d.messages || []));
     var aL = el("label", null, "Автор"); aL.setAttribute("for", "kb-author");
     var au = el("input"); au.type = "text"; au.id = "kb-author"; au.placeholder = "Имя менеджера";
-    au.value = store("get", AUTHOR_KEY) || "";
-    fields.appendChild(qL); fields.appendChild(q); fields.appendChild(aL); fields.appendChild(au);
+    au.value = myName();
+    var hint = el("p", "hint", "Агент найдёт ответ под этим вопросом. Напишите его так, как спрашивают клиенты, не короче " + KB_Q_MIN + " знаков.");
+    fields.appendChild(qL); fields.appendChild(q); fields.appendChild(aL); fields.appendChild(au); fields.appendChild(hint);
     kbBox.appendChild(fields);
     function remember() { state.draft = { id: d.dialog_id, text: ta.value, save: chk.checked, question: q.value }; }
     ta.addEventListener("input", remember);
     q.addEventListener("input", remember);
     chk.addEventListener("change", function () { fields.hidden = !chk.checked; remember(); if (chk.checked) q.focus(); });
-    au.addEventListener("change", function () { store("set", AUTHOR_KEY, au.value.trim()); });
+    au.addEventListener("change", function () { if (au.value.trim()) setName(au.value.trim()); });
     form.appendChild(row);
     form.appendChild(kbBox);
     var done = el("div", "note-ok");
@@ -558,11 +649,17 @@
       if (!t) return;
       var body = { text: t };
       if (chk.checked) {
-        if (!q.value.trim()) { q.focus(); alertMsg("Для базы знаний нужен вопрос клиента."); return; }
+        var qv = q.value.replace(/\s+/g, " ").trim();
+        if (qv.length < KB_Q_MIN || CONSENT_RE.test(qv)) {
+          q.focus();
+          hint.className = "hint bad";
+          hint.textContent = "Нужен сам вопрос клиента, не короче " + KB_Q_MIN + " знаков (не «да» и не «подготовьте КП»).";
+          return;
+        }
         body.save_to_kb = true;
-        body.question = q.value.trim();
-        body.author = au.value.trim() || "менеджер";
-        store("set", AUTHOR_KEY, au.value.trim());
+        body.question = qv;
+        body.author = au.value.trim() || myName() || "менеджер";
+        if (au.value.trim()) setName(au.value.trim());
       }
       send.disabled = true;
       api("POST", "/api/manager/dialogs/" + encodeURIComponent(d.dialog_id) + "/reply", body).then(function (res) {
@@ -592,6 +689,58 @@
       var all = box.querySelectorAll("details.steps");
       for (var i = all.length - 1; i >= 0; i--) { if (all[i].querySelector("li")) { all[i].open = true; break; } }
     }
+  }
+
+  // «Взять в работу» / «Вернуть в очередь»: 6-8 managers share one queue; the name comes from the header field
+  function claimBar(d) {
+    var bar = el("div", "claim-bar");
+    var w = waitChip(d);
+    var me = myName();
+    if (d.claimed_by) {
+      var mine = d.claimed_by === me;
+      var t = el("span");
+      t.appendChild(document.createTextNode("В работе у "));
+      t.appendChild(el("b", null, mine ? "вас" : d.claimed_by));
+      bar.appendChild(t);
+      if (w) bar.appendChild(w);
+      if (mine) bar.appendChild(claimBtn(d, "release", "Вернуть в очередь", "btn ghost sm"));
+      return bar;
+    }
+    bar.appendChild(el("span", null, "Диалог ждёт менеджера"));
+    if (w) bar.appendChild(w);
+    bar.appendChild(claimBtn(d, "claim", "Взять в работу", "btn sm"));
+    return bar;
+  }
+  function claimBtn(d, action, label, cls) {
+    var b = el("button", cls, label);
+    b.type = "button";
+    b.addEventListener("click", function () {
+      if (!myName()) { alertMsg("Введите своё имя в поле «Имя» вверху: коллеги увидят, кто взял диалог."); $("mgr-name").focus(); return; }
+      b.disabled = true;
+      api("POST", "/api/manager/dialogs/" + encodeURIComponent(d.dialog_id) + "/" + action, { name: myName() }).then(function () {
+        alertMsg("");
+        state.currentJson = "";
+        return refresh();
+      }, function (e) {
+        b.disabled = false;
+        if (e.status === 409) { alertMsg(e.message); state.currentJson = ""; refresh(); }
+        else alertMsg((action === "claim" ? "Не удалось взять диалог: " : "Не удалось вернуть диалог: ") + e.message);
+      });
+    });
+    return b;
+  }
+  // the КП draft and the requisites at the top of the card (the full КП block with «Утвердить» stays below)
+  function kpTopLine(d, kp) {
+    if (!kp || !kp.url) return null;
+    var line = el("div", "kp-top");
+    line.appendChild(el("span", "kp-ico", "PDF"));
+    var a = el("a", null, "Черновик КП" + (kp.status === "approved" ? " (утверждено)" : ""));
+    a.href = kp.url; a.target = "_blank"; a.rel = "noopener";
+    line.appendChild(a);
+    var kc = d.kp_customer;
+    line.appendChild(el("span", kc ? null : "none", kc ? (kc.line || ("Заказчик: " + kc.company + ", ИНН " + kc.inn + (kc.kpp ? ", КПП " + kc.kpp : "")))
+      : "Реквизиты заказчика не указаны"));
+    return line;
   }
 
   // who made a stored step: args._by = "code" (prefetch, fast path); checker and guard are code too; the rest
@@ -631,7 +780,7 @@
       var li = el("li");
       var by = stepBy(s);
       li.appendChild(el("span", "by by-" + by, by === "code" ? "код" : "модель"));
-      li.appendChild(el("b", null, (STEP_RU[s.tool] || s.tool) + " "));
+      li.appendChild(el("b", null, stepRu(s.tool) + " "));
       var a = s.args;
       if (a && typeof a === "object" && a._by) { a = Object.assign({}, a); delete a._by; }
       var args;
@@ -655,18 +804,25 @@
   }
   function fmtInt(n) { try { return new Intl.NumberFormat("ru-RU").format(n); } catch (e) { return String(n); } }
 
+  // the last real client question: not a consent or a choice («да, подготовьте КП», «первый вариант»)
   function lastClientQuestion(msgs) {
+    var first = "";
     for (var i = msgs.length - 1; i >= 0; i--) {
       var m = msgs[i];
-      if (m.role === "user" || m.role === "client") return m.masked || m.text || m.content || "";
+      if (m.role !== "user" && m.role !== "client") continue;
+      var t = String(m.masked || m.text || m.content || "").trim();
+      first = t;
+      if (t.length >= KB_Q_MIN && !CONSENT_RE.test(t)) return t;
     }
-    return "";
+    return first;
   }
 
   // The server writes the hand-off summary as «Ключ: значение» lines (app/agent/tools.py handoff_summary).
-  var HS_KEYS = { "Причина": "Причина", "Потребность": "Потребность", "Параметры": "Параметры", "Предложено": "Предложено",
-                  "Кандидаты": "Кандидаты", "Открытый вопрос клиента": "Открытый вопрос", "Сводка агента": "Сводка агента" };
-  var HS_ORDER = ["Открытый вопрос клиента", "Потребность", "Предложено", "Кандидаты", "Параметры", "Причина", "Сводка агента"];
+  var HS_KEYS = { "Причина": "Причина", "Клиенту нужно сейчас": "Нужно сейчас", "Потребность": "Потребность", "Параметры": "Параметры", "Предложено": "Предложено",
+                  "Кандидаты": "Кандидаты", "Открытый вопрос клиента": "Открытый вопрос", "Сводка агента": "Сводка агента",
+                  "Рассмотрено, клиенту не показано": "Не показано клиенту", "Клиент отказался от": "Отказался от",
+                  "Черновик КП для менеджера": "Черновик КП" };
+  var HS_ORDER = ["Открытый вопрос клиента", "Клиенту нужно сейчас", "Потребность", "Предложено", "Рассмотрено, клиенту не показано", "Клиент отказался от", "Черновик КП для менеджера", "Кандидаты", "Параметры", "Причина", "Сводка агента"];
   function parseHandoff(text) {
     var out = {}, last = null;
     String(text || "").split("\n").forEach(function (line) {
@@ -724,6 +880,9 @@
           var m = /^([a-z_]+)=(.*)$/.exec(kv);
           return m ? (SLOT_RU[m[1]] || m[1]) + ": " + (VAL_RU[m[2]] || m[2]) : kv;
         }).join(", ");
+      } else if (k === "Черновик КП для менеджера") {
+        // the link itself is at the top of the card; a signed URL as text helps nobody
+        dd.textContent = parts[k].replace(/\S*\/kp\/\S+/, "PDF по ссылке вверху карточки");
       } else dd.textContent = parts[k];
       dl.appendChild(dd);
     });
@@ -832,6 +991,7 @@
             approved_by_manager: meta.approved_by_manager, path: meta.path || null, usage: meta.usage || null });
         });
         d.kp_customer = raw.kp_customer || null;
+        d.kb_question = raw.kb_question || "";
         var kpMsg = d.messages.filter(function (m) { return m.kp_url; }).pop();
         if (raw.kp && raw.kp.url) {
           d.kp = { id: raw.kp.id, url: /^https?:/.test(raw.kp.url) || MOCK ? raw.kp.url : API + raw.kp.url,
@@ -864,7 +1024,7 @@
     state.currentJson = "";
     state.current = { dialog_id: id };
     renderList();
-    loadDialog(id).then(function () { $("detail").scrollTop = 0; }, function (e) { alertMsg("Диалог не загружен: " + e.message); });
+    loadDialog(id).then(function () { $("detail").scrollTop = 0; if (window.innerWidth <= 900) window.scrollTo(0, 0); }, function (e) { alertMsg("Диалог не загружен: " + e.message); });
   }
 
   // ---------- poll ----------
@@ -875,11 +1035,17 @@
       api("GET", "/api/manager/queue"),
       api("GET", "/api/manager/dialogs"),
       api("GET", "/api/manager/unanswered"),
-      api("GET", "/api/manager/kb").catch(function () { return { items: [] }; })
+      api("GET", "/api/manager/kb").catch(function () { return { items: [] }; }),
+      state.q ? api("GET", "/api/manager/dialogs?q=" + encodeURIComponent(state.q)) : Promise.resolve(null)
     ]).then(function (r) {
       alertMsg("");
       renderStats(r[0]);
       var q = r[1] || {};
+      if (q.now) clockSkew = +q.now - Date.now() / 1000;
+      if (r[5]) {
+        state.found = {};
+        items(r[5]).forEach(function (x) { state.found[x.dialog_id || x.id] = true; });
+      } else state.found = null;
       state.kps = (q.kps || []).map(normKp);
       state.queue = items(q).map(normRow);
       state.dialogs = items(r[2]).map(normRow);
@@ -915,30 +1081,55 @@
     });
   });
   $("reason-filter").addEventListener("change", function (e) { state.reason = e.target.value; renderList(); });
+  // search over the dialog list (server side, ?q=): 300 ms after the last key
+  var searchTimer = null;
+  $("search").addEventListener("input", function (e) {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      state.q = e.target.value.replace(/\s+/g, " ").trim();
+      if (!state.q) { state.found = null; renderList(); return; }
+      refresh();
+    }, 300);
+  });
+  // the manager's name: in this browser for the next visits; claims and KB entries carry it
+  $("mgr-name").value = myName();
+  $("mgr-name").addEventListener("change", function () {
+    var n = $("mgr-name").value.replace(/\s+/g, " ").trim();
+    if (n) setName(n);
+    if (state.current) { state.currentJson = ""; refresh(); }
+  });
   $("tok").value = store("get", TOKEN_KEY) || "";
   $("tok-form").addEventListener("submit", function (e) {
     e.preventDefault();
     store("set", TOKEN_KEY, $("tok").value.trim());
+    if ($("mgr-name").value.trim()) setName($("mgr-name").value.replace(/\s+/g, " ").trim());
     startPoll();
   });
-  if (MOCK) { $("tok").value = "demo"; $("tok").disabled = true; }
+  if (MOCK) {
+    $("tok").value = "demo"; $("tok").disabled = true;
+    // the jury and the demo video must never take canned data for the product
+    var mb = el("div", "mock-badge", "ДЕМО-РЕЖИМ БЕЗ СЕРВЕРА");
+    mb.setAttribute("role", "status");
+    document.body.appendChild(mb);
+  }
 
   // «Тест уведомления»: POST /api/manager/notify-test, only when the server has that endpoint
   // (checked in /openapi.json; a 404 on the click hides the button too)
   var nt = $("notify-test");
   function probeNotify() {
-    if (MOCK) { nt.hidden = false; return; }
+    if (MOCK) { nt.hidden = false; $("notify-off").hidden = true; return; }
     fetch(API + "/openapi.json").then(function (r) { return r.ok ? r.json() : null; }).then(function (o) {
       nt.hidden = !(o && o.paths && o.paths["/api/manager/notify-test"]);
-    }, function () { nt.hidden = true; });
+      $("notify-off").hidden = !nt.hidden;
+    }, function () { nt.hidden = true; $("notify-off").hidden = false; });
   }
   nt.addEventListener("click", function () {
     nt.disabled = true;
     api("POST", "/api/manager/notify-test").then(function (res) {
       if (res === null && MOCK) { nt.hidden = true; return; }
-      var ok = !res || res.ok !== false;
+      var ok = !res || (res.ok !== false && res.sent !== false);
       $("status").textContent = ok ? "тестовое уведомление отправлено" + (res && res.channel ? " (" + res.channel + ")" : "")
-        : "уведомление не отправлено" + (res && (res.error || res.detail) ? ": " + (res.error || res.detail) : "");
+        : "уведомление не отправлено" + (res && (res.reason || res.error || res.detail) ? ": " + (res.reason || res.error || res.detail) : "");
     }, function (e) {
       if (e.status === 404 || e.status === 405) nt.hidden = true;
       else alertMsg(e.auth ? "Неверный токен." : "Уведомление не отправлено: " + e.message);

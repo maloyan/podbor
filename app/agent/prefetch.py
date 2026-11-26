@@ -218,8 +218,9 @@ LIST_RE = re.compile(r"(?:^|\s)(?:\d{1,2}[).]|[-•*])\s+\S.*(?:\n|;|\s)(?:\d{1,
 
 def plan_first(text: str, *, codes: list[str], page_info: str | None, slots: dict, turn_no: int,
                vendors: dict[str, str] | None = None, translit: Any = None, need_hits: list[dict] | None = None,
-               page_cached: bool = False, page_url: str | None = None) -> Plan:
-    """Stage 1 of the prefetch: the calls the model would make first. Pure function."""
+               page_cached: bool = False, page_url: str | None = None, no_product: bool = False) -> Plan:
+    """Stage 1 of the prefetch: the calls the model would make first. Pure function.
+    no_product = the message is a short answer to the agent's own question («Exchange»): never a product search."""
     p = Plan()
     t = text or ""
     if wants_operator(t) or TENDER_RE.search(t):
@@ -242,10 +243,10 @@ def plan_first(text: str, *, codes: list[str], page_info: str | None, slots: dic
     if offer_id and page_cached and PAGE_Q_RE.search(t) and not PRICE_ASK_RE.search(t):
         p.calls.append(("product_page", {"offer_id": offer_id, "question": " ".join(t.split())[:300]}))
         p.reasons.append("a question about the page product")
-    pq = None if items else product_query(t, vendors, translit)
+    pq = None if items or no_product else product_query(t, vendors, translit)
     p.product_query = pq
     p.terms = client_terms(t)
-    many = [] if items else product_queries(t, vendors, translit)
+    many = [] if items or no_product else product_queries(t, vendors, translit)
     if many:
         # several products in one message: one plan, one parallel stage (no model rounds per product)
         for q in many:

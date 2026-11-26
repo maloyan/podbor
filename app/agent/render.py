@@ -12,7 +12,7 @@ from typing import Any
 from app.agent.checker import Seen
 from app.agent.ports import as_dict
 from app.agent.policy import COUPON_PERCENT, apply_coupon
-from app.agent.tools import covers_text, g
+from app.agent.tools import covers_text, g, registry_no, russian_label
 
 UNIT_TEXT = {"per_unit": "за единицу", "per_pack": "за комплект"}
 IN_STOCK = "в наличии"
@@ -51,6 +51,16 @@ def coupon_row(price: Any, quantity: Any) -> tuple[Decimal, Decimal]:
     return unit, unit * int(quantity)
 
 
+def _line_of(catalog: Any, d: dict) -> dict:
+    fn = getattr(catalog, "get_line", None)
+    if not callable(fn) or not g(d, "line_id"):
+        return {}
+    try:
+        return as_dict(fn(str(d["line_id"]))) or {}
+    except Exception:  # noqa: BLE001  optional method
+        return {}
+
+
 def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None, coupon: str | None = None) -> dict | None:
     off = catalog.get_offer(str(offer_id))
     if off is None:
@@ -78,6 +88,14 @@ def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None, 
         card["unit"] = f"за пакет на {pick['covers']}"
     if g(d, "buyer_note"):
         card["buyer_note"] = g(d, "buyer_note")
+    # «российское ПО» mark: the catalog flag of the offer, else of its line; «реестр» only with a registry number
+    rus = d if d.get("is_russian") is not None else _line_of(catalog, d)
+    card["is_russian"] = bool(g(rus, "is_russian", default=False))
+    if card["is_russian"]:
+        card["russian_source"] = russian_label(rus)
+        card["russian_url"] = g(rus, "russian_url")
+        if registry_no(rus):
+            card["registry_number"] = registry_no(rus)
     if not price:
         card["note"] = "на сайте сейчас не купить: цену даст менеджер"
     elif coupon:

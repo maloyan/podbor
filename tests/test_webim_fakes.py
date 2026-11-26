@@ -99,7 +99,7 @@ def env(monkeypatch, **extra):
     monkeypatch.setenv("WEBIM_WEBHOOK_SECRET", SECRET)
     monkeypatch.setenv("WEBIM_TYPING_AFTER_S", "0")
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://podbor.example")
-    monkeypatch.setenv("MANAGER_TOKEN", "mgr")
+    monkeypatch.setenv("MANAGER_TOKEN", "mgr-token")
     for k in ("WEBIM_DEPARTMENT", "WEBIM_OPERATOR_ID", "WEBIM_BUTTONS", "WEBIM_SUMMARY_MODE", "WEBIM_PRIVATE_KEY",
               "WEBIM_BOT_OPERATOR_ID", "WEBIM_GREETING", "WEBIM_BOT_TOKEN"):
         monkeypatch.delenv(k, raising=False)

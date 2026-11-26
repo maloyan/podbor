@@ -289,6 +289,28 @@ def _clean_slots(slots: Any) -> dict:
     return out
 
 
+REG_NO_RE = re.compile(r"(?:запис\w*|№)\s*№?\s*(\d[\d/.-]*)", re.IGNORECASE)
+RUSSIAN_VENDOR_TEXT = "российский вендор (по данным каталога)"
+
+
+def registry_no(d: dict) -> str | None:
+    """The registry number of the Russian software registry from the feed: the field registry_number (or
+    russian_registry_no), else «Запись № N» inside the catalog source text. None when the feed has no number."""
+    for k in ("registry_number", "russian_registry_no"):
+        v = d.get(k) if isinstance(d, dict) else None
+        if v not in (None, ""):
+            return str(v).strip()
+    src = str((d or {}).get("russian_source") or "")
+    m = REG_NO_RE.search(src) if "реестр" in src.lower() else None
+    return m.group(1).rstrip(".") if m else None
+
+
+def russian_label(d: dict) -> str:
+    """«в реестре …» only with a registry number from the feed; otherwise «российский вендор» (wave 7, item 18)."""
+    reg = registry_no(d)
+    return f"реестр российского ПО, запись № {reg}" if reg else RUSSIAN_VENDOR_TEXT
+
+
 def _line(raw: Any, ctx: ToolContext) -> dict:
     d = as_dict(raw)
     lid = str(g(d, "line_id", "id"))
@@ -301,10 +323,8 @@ def _line(raw: Any, ctx: ToolContext) -> dict:
            "offers": g(d, "n_offers"), "priced": g(d, "n_priced"), "price_from": _num(g(d, "price_min")),
            "russian": bool(g(d, "is_russian", default=False))}
     if out["russian"]:
-        src_title = g(d, "russian_source", default="признак российского ПО в каталоге")
-        reg = g(d, "russian_registry_no")
-        if reg and str(reg) not in src_title:
-            src_title = f"реестр российского ПО, запись № {reg}"
+        reg = registry_no(d)
+        src_title = russian_label(d)
         if reg:
             out["registry_no"] = str(reg)
         sid = f"ru:{lid}"
@@ -582,13 +602,8 @@ def _priced_view(pr: dict, ctx: ToolContext, slots: dict | None = None) -> dict:
                                 f"(pick_offer по nearest.line_ids с количеством клиента).")
         elif not slots:
             ctx.absent.append("value")
-        top = _above_bands((data["nearest"] or {}).get("band"), g(pr, "quantity"))
-        mx = (data["nearest"] or {}).get("max_quantity")  # catalog wave 4: the largest band of the line
-        if not top and mx not in (None, "") and g(pr, "quantity") and status == "quantity_out_of_band":
-            try:
-                top = int(mx) if int(g(pr, "quantity")) > int(mx) else None
-            except (TypeError, ValueError):
-                top = None
+        top = over_band_top(pr, data.get("nearest") or {}) if status == "quantity_out_of_band" else \
+            _above_bands((data["nearest"] or {}).get("band"), g(pr, "quantity"))
         if top:
             ctx.over_band = {"quantity": int(g(pr, "quantity")), "max": top}
             data.pop("candidates", None)  # other products at this quantity are not an answer
@@ -728,6 +743,37 @@ def _lookup_list(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         data["hint"] = ("Ответь одним сообщением: карточка на каждую найденную позицию (cards) и короткая строка "
                         "статуса для каждой ненайденной или без цены.")
     return data, f"найдено {found} из {len(res)}, с ценой {priced}"
+
+
+def over_band_top(pr: dict, nearest: dict) -> int | None:
+    """The largest quantity the catalog sells when the client's quantity is above it, from the catalog's own numbers
+    (wave 7): the line's largest band `max_quantity` wins; a pack that covers the quantity is never «over»; the nearest
+    band list (it may hold only the bands next to the failure, «до 10») counts only when nothing else is known."""
+    try:
+        q = int(g(pr, "quantity"))
+    except (TypeError, ValueError):
+        return None
+    off = as_dict(g(pr, "offer")) or {}
+    pack = g(off, "pack_size") or (g(off, "band_to") if g(off, "price_unit") == "per_pack" else None)
+    try:
+        if pack and q <= int(pack):
+            return None
+    except (TypeError, ValueError):
+        pass
+    mx = nearest.get("max_quantity")
+    if isinstance(mx, (list, tuple)):
+        mx = mx[0] if mx else None
+    if mx not in (None, ""):
+        try:
+            return int(mx) if q > int(mx) else None
+        except (TypeError, ValueError):
+            pass
+    tops = [int(x) for x in (pack, g(off, "band_to")) if x not in (None, "") and str(x).isdigit()]
+    above = _above_bands(nearest.get("band"), q)
+    if above is None:
+        return None
+    top = max([above] + tops)
+    return top if q > top else None
 
 
 def _above_bands(bands: Any, quantity: Any) -> int | None:
@@ -1132,9 +1178,45 @@ def _gen(word: str) -> str:
         word, word)
 
 
+def _covers_mail(line: dict) -> bool:
+    title = f"{g(line, 'title', default='')} {g(line, 'category_path', 'category', default='')}"
+    try:
+        from app.catalog.needs import covers  # noqa: PLC0415  (the cover table of module A, read only)
+        if covers("mail", title):
+            return True
+    except Exception:  # noqa: BLE001  module A not importable: the plain words
+        pass
+    return bool(re.search(r"почт|mail|exchange|спам|spam", title, re.IGNORECASE))
+
+
+def _needs_mail(ctx: ToolContext, line_id: Any) -> bool:
+    """The client's need is mail protection AND the source line is a mail product: its analogs must cover mail.
+    (An analog of a backup line stays a backup line even when the client also spoke about mail.)"""
+    words = " ".join(client_answers(ctx))
+    try:
+        from app.catalog.needs import text_cover  # noqa: PLC0415
+        said = "почта" in text_cover(words)
+    except Exception:  # noqa: BLE001
+        said = bool(re.search(r"почт|mail|exchange", words, re.IGNORECASE))
+    if not said:
+        return False
+    get_line = getattr(ctx.catalog, "get_line", None)
+    if not callable(get_line):
+        return False
+    try:
+        src = as_dict(get_line(str(line_id))) or {}
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(src) and _covers_mail(src)
+
+
 def _find_analogs(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     lid = _resolve_line(a.get("line_id"), ctx)
     hits = ctx.catalog.analogs(str(lid), russian_only=bool(a.get("russian_only")), limit=5)
+    need_mail = _needs_mail(ctx, lid)
+    if need_mail:
+        # a mail-protection need: an analog must cover mail (a workstation-only antivirus is not an analog of it)
+        hits = [h for h in hits if _covers_mail(as_dict(h))]
     lines = [_line(h, ctx) for h in hits][:MAX_LINES]
     qty = ctx.slot_updates.get("quantity") or ctx.dialog_slots.get("quantity")
     auto = getattr(ctx.catalog, "auto_pick", None)
@@ -1325,7 +1407,7 @@ def _kp_draft(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     # the 5 % coupon of the dialog (once, never two): the builder adds the row «Скидка 5 % по купону» in Decimal
     path = ctx.kp_builder(*args, discount={"percent": COUPON_PERCENT, "code": coupon}) if coupon else ctx.kp_builder(*args)
     kp_id = ctx.store.add_kp(ctx.dialog_id, str(path), rows)
-    ctx.kp_url = f"/kp/{kp_id}.pdf"
+    ctx.kp_url = kp_link(ctx.store, kp_id)
     ctx.kp_offer_ids = [r["offer_id"] for r in rows]
     return {"status": "draft", "positions": len(rows), "coupon_5": bool(coupon),
             "note": "Черновик КП передан менеджеру на проверку. Ссылку покажет виджет."}, f"КП {kp_id}, {len(rows)} поз."
@@ -1450,6 +1532,15 @@ def handoff_summary(slots: dict, picks: dict, reason: str, model_summary: str = 
     return "\n".join(lines)
 
 
+def kp_link(store: Any, kp_id: str) -> str:
+    """The signed link of a КП (memory.DialogStore.kp_url); a store with no signing gives the plain path."""
+    fn = getattr(store, "kp_url", None)
+    try:
+        return fn(kp_id) if callable(fn) else f"/kp/{kp_id}.pdf"
+    except Exception:  # noqa: BLE001
+        return f"/kp/{kp_id}.pdf"
+
+
 def dialog_kp(store: Any, dialog_id: str) -> dict | None:
     """The newest КП draft of the dialog: {url, n} or None."""
     fn = getattr(store, "kps", None)
@@ -1468,11 +1559,15 @@ def dialog_kp(store: Any, dialog_id: str) -> dict | None:
         n = len(json.loads(items)) if isinstance(items, str) else len(items or [])
     except (TypeError, ValueError):
         n = 0
-    return {"url": f"/kp/{k['id']}.pdf", "n": n}
+    return {"url": kp_link(store, k["id"]), "n": n}
 
 
 def _handoff(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     reason = (a.get("reason") or "").strip() or "нужен менеджер"
+    from app.agent.policy import wants_operator  # noqa: PLC0415
+    if a.get("code") == "client_request" and not wants_operator(ctx.client_text or ""):
+        # the code «client_request» only when the client really asks for a person (wave 7)
+        raise ToolArgError("клиент не просил оператора; ответь по данным каталога")
     if NEG_REASON_RE.search(reason):
         raise ToolArgError("причина говорит, что менеджер не нужен: не передавай диалог, ответь клиенту сам")
     code = a.get("code") if a.get("code") in HANDOFF_CODES else reason_code(reason, ctx.client_text)

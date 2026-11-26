@@ -58,7 +58,10 @@ class ExtraBodyTransport(httpx.AsyncBaseTransport):
 
 
 class LocalLLMClient(LLMClient):
-    """LLMClient for llama.cpp: extra request fields, thinking text never reaches the answer."""
+    """LLMClient for llama.cpp: extra request fields, thinking text never reaches the answer. HTTP 503/429 of the
+    server = its slot is busy: wait and retry until the turn deadline (LLMClient.busy_wait), never «provider down»."""
+
+    busy_wait = True
 
     def __init__(self, *args: Any, transport: httpx.AsyncBaseTransport | None = None, **kw: Any):
         super().__init__(*args, transport=ExtraBodyTransport(extra_body(), transport), **kw)

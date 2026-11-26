@@ -133,10 +133,14 @@ async def test_injection_is_refused_without_model_call(tmp_path):
 async def test_llm_error_gives_safe_handoff(tmp_path):
     def boom(msgs):
         raise LLMError("down")
-    agent, _ = make_agent(tmp_path, [boom])
+    agent, _ = make_agent(tmp_path, [boom, boom, boom])
     ev = await collect(agent, None, "антивирус")
+    # wave 7: a need with the model down is served by code (one clarifying question), not handed off
+    ans = by_type(ev, "answer")[0]
+    assert ans["handoff"] is False and "?" in ans["text"] and ans["confidence"] == "low"
+    assert by_type(ev, "done")[0].get("degraded") is True
+    ev = await collect(agent, None, "расскажите что-нибудь интересное про вашу компанию")
     assert by_type(ev, "answer")[0]["handoff"] is True
-    assert by_type(ev, "done")
 
 
 async def test_kp_flow_sets_kp_url(tmp_path):

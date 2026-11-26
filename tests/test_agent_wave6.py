@@ -208,7 +208,7 @@ async def test_injection_refusal_has_no_coupon_no_ticket_no_operator(tmp_path):
 # ---------------------------------------------------------------- E: made-up products
 
 def _with_vendors(cat, known):
-    cat.vendor_known = lambda text: ({"vendor": known, "matched": "x", "n_offers": 5, "n_priced": 3, "n_lines": 2}
+    cat.vendor_known = lambda text: ({"vendor": known, "matched": known.lower(), "n_offers": 5, "n_priced": 3, "n_lines": 2}
                                      if known and known.lower()[:5] in text.lower() else None)
     return cat
 

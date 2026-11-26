@@ -1,10 +1,12 @@
 """FastAPI app: chat over SSE, dialog view, manager endpoints, КП files, static web/."""
 from __future__ import annotations
 
-import hmac
+import functools
 import json
 import logging
 import os
+import re
+import subprocess
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -20,6 +22,26 @@ from app.agent.pii import mask_pii
 from app.api import kp_customer, manager
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+log = logging.getLogger("podbor.api")
+KP_ID_RE = re.compile(r"[0-9a-f]{32}")
+NO_KP_ACCESS = "нет доступа"
+
+
+@functools.lru_cache(maxsize=1)
+def _git_commit() -> str | None:
+    """`git rev-parse --short HEAD` of the repository next to this file; None when git or the repository is missing."""
+    try:
+        root = Path(__file__).resolve().parents[2]
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True,
+                             timeout=2, check=False)
+        return out.stdout.strip() or None if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def commit_id() -> str:
+    """GIT_COMMIT (written by the deploy), else the local git HEAD, else «unknown»."""
+    return os.getenv("GIT_COMMIT") or _git_commit() or "unknown"
 
 
 class ChatIn(BaseModel):
@@ -45,14 +67,17 @@ class NoCacheStaticFiles(StaticFiles):
 
 
 class RateLimiter:
-    """Sliding window per IP: N messages per minute and M per day."""
+    """Sliding window per IP: N messages per minute and M per day (env names of the limits, defaults)."""
 
-    def __init__(self):
+    def __init__(self, per_min_env: str = "RATE_LIMIT_PER_MIN", per_min: int = 10,
+                 per_day_env: str = "RATE_LIMIT_PER_DAY", per_day: int = 300):
         self.hits: dict[str, deque] = defaultdict(deque)
+        self.limits = (per_min_env, per_min, per_day_env, per_day)
 
     def allow(self, ip: str) -> bool:
-        per_min = int(os.getenv("RATE_LIMIT_PER_MIN", "10"))
-        per_day = int(os.getenv("RATE_LIMIT_PER_DAY", "300"))
+        min_env, min_def, day_env, day_def = self.limits
+        per_min = int(os.getenv(min_env, str(min_def)))
+        per_day = int(os.getenv(day_env, str(day_def)))
         now = time.time()
         q = self.hits[ip]
         while q and now - q[0] > 86400:
@@ -76,13 +101,12 @@ def client_ip(request: Request) -> str:
 
 
 def is_manager(request: Request) -> bool:
-    expected = os.getenv("MANAGER_TOKEN", "")
-    got = request.headers.get("x-manager-token") or ""
-    return bool(expected) and bool(got) and hmac.compare_digest(got, expected)
+    return manager.token_ok(request.headers.get("x-manager-token"))
 
 
 def key_strict() -> bool:
-    return os.getenv("DIALOG_KEY_STRICT") == "1"
+    """Strict by default: a request for an existing dialog needs its key. DIALOG_KEY_STRICT=0 only for old tests."""
+    return os.getenv("DIALOG_KEY_STRICT", "1").strip() != "0"
 
 
 def sent_key(request: Request, body_key: str | None = None) -> str | None:
@@ -129,12 +153,17 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
 
     app.state.get_agent = get_agent
     limiter = RateLimiter()
+    kp_limiter = RateLimiter("KP_RATE_LIMIT_PER_MIN", 30, "KP_RATE_LIMIT_PER_DAY", 1000)
+    if manager.manager_token() is None:
+        log.warning("manager screen is OFF: MANAGER_TOKEN is empty, a default or shorter than %d characters",
+                    manager.MIN_TOKEN_LEN)
 
     @app.get("/healthz")
     def healthz():
         from app.api.deps import WIRING  # noqa: PLC0415
         a = get_agent()
-        out = {"ok": True, "model": getattr(a.llm, "model", None), "mode": a.mode, "wiring": WIRING}
+        out = {"ok": True, "model": getattr(a.llm, "model", None), "mode": a.mode, "wiring": WIRING,
+               "manager": "on" if manager.manager_token() else "off"}
         status = getattr(a.llm, "status", None)
         if callable(status):  # app/agent/failover.py: the provider chain and the providers marked down
             out["llm_chain"] = status()
@@ -203,15 +232,23 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
 
     @app.get("/version")
     def version():
-        return {"commit": os.getenv("GIT_COMMIT") or "unknown", "built_at": os.getenv("BUILT_AT") or None}
+        return {"commit": commit_id(), "built_at": os.getenv("BUILT_AT") or None}
 
     @app.get("/kp/{name}")
-    def kp_file(name: str):
+    def kp_file(name: str, request: Request):
+        """A КП file: only with the key of the dialog that owns it (?key= or X-Dialog-Key), the signed link token
+        (?t=, the server puts it into every link it gives) or the manager token. Anything else: the same 403, so
+        a caller cannot learn whether a file exists."""
+        if not kp_limiter.allow(client_ip(request)):
+            raise HTTPException(429, "слишком много запросов, попробуйте через минуту")
         kp_id = name.removesuffix(".pdf")
         a = get_agent()
-        kp = a.store.get_kp(kp_id)
-        if not kp or not Path(kp["path"]).exists():
-            raise HTTPException(404, "нет КП")
+        kp = a.store.get_kp(kp_id) if KP_ID_RE.fullmatch(kp_id) else None
+        allowed = kp is not None and (
+            is_manager(request) or a.store.check_key(kp["dialog_id"], sent_key(request))
+            or a.store.check_kp_token(kp_id, request.query_params.get("t")))
+        if not allowed or not Path(kp["path"]).exists():
+            raise HTTPException(403, NO_KP_ACCESS)
         # the version with the client's requisites when the dialog has them (app/api/kp_customer.py)
         return FileResponse(kp_customer.kp_path(a, kp), media_type="application/pdf", filename=f"KP_{kp_id}.pdf",
                             headers={"Cache-Control": "no-cache"})

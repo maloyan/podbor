@@ -180,6 +180,17 @@ UNKNOWN_VENDOR_TAIL = "Могу подобрать то, что есть в ка
 UNKNOWN_VENDOR_TEXT = ("Такого вендора и продукта в каталоге нет. Могу подобрать то, что есть в каталоге, или позвать "
                        "оператора кнопкой. Какую задачу должен решать продукт?")
 FOUND_NO_PRICE_TEXT = "Эта позиция есть в каталоге, карточка ниже."
+REQ_ASK_TEXT = "Для графы «Заказчик» укажите компанию, ИНН и КПП в форме под КП или напишите их сюда."
+REQ_SAVED_TEXT = "Реквизиты компании добавил в графу «Заказчик» черновика КП, ссылка ниже."
+REQ_SAVED_NO_KP_TEXT = "Реквизиты компании сохранил: добавлю их в графу «Заказчик», когда соберём черновик КП."
+REQ_BAD_TEXT = "Не смог принять реквизиты: {errs}. Проверьте их или введите в форме под КП."
+OUTSIDE_CLASS_TEXT = ("«{product}» в каталоге магазина нет. Есть продукты того же класса, это {note}: они в "
+                      "карточках ниже. Если нужен именно «{product}», нажмите «Позвать оператора».")
+PRODUCT_NOT_IN_CATALOG_TEXT = "«{what}» в каталоге магазина нет."
+NEED_SECTIONS_TEXT = "По этой задаче в каталоге есть разделы {needs}: могу подобрать из них."
+CARD_NAMES_TEXT = "Подходит {names}: цена и сумма в карточке ниже."
+BUDGET_OVER_TEXT = "«{name}» выше бюджета на {diff}."
+CARDS_FOUND_TEXT = "Нашёл в каталоге {names}: цена и сумма в карточке ниже, купить можно на сайте сейчас."
 SUBQ_MANAGER_TEXT = "Про «{q}»: это уточнит менеджер, нажмите «Позвать оператора»."
 PLATFORM_UNKNOWN_TEXT = "Платформу уточните у менеджера: в карточке товара она не указана."
 NOT_FOUND_ITEM_TEXT = "В каталоге не нашёл: {items}."
@@ -228,5 +239,25 @@ DEGRADED_QUESTIONS = {"quantity": "Сколько лицензий нужно (�
                       "term_months": "На какой срок нужна лицензия?"}
 DEGRADED_DONE_QUESTION = "Какой вариант вам подходит?"
 DEGRADED_QUESTION_EN = "How many licences do you need, and is it a new licence or a renewal?"
+# the dialog by code (no model): need → questions → 2 variants → the analog question (loop._code_dialog)
+CODE_NEED_HEAD = "Понял задачу: {need}{qty}."
+CODE_QUESTIONS = {
+    "platform": ("На чём это работает у вас: свой сервер (Exchange, Windows, Linux) или облако?",
+                 ("Exchange", "Windows", "Linux", "Облако")),
+    "quantity": ("Сколько лицензий нужно (пользователей или устройств)?", ()),
+    "license_kind": ("Это новая покупка или продление действующей лицензии?", ("Новая лицензия", "Продление")),
+}
+CODE_VARIANTS_HEAD = "Под вашу задачу подобрал два варианта из каталога, цены в карточках:"
+CODE_VARIANT_ONE_HEAD = "Под вашу задачу нашёл в каталоге такой вариант, цена в карточке:"
+CODE_ASSUME = "Считал так: {what}."
+CODE_VARIANTS_ASK = "Какой вариант берём?"
+CODE_VARIANT_ONE_ASK = "Оформить черновик КП?"
+CODE_RU_BOTH = "Оба варианта от российских вендоров: {names}"
+CODE_RU_ONE = "{names} от российского вендора"
+CODE_RU_ANALOGS = "Российские аналоги «{title}» в каталоге: {names}."
+CODE_RU_NONE = "Для «{title}» российского аналога в каталоге не нашёл."
+CODE_RU_UNKNOWN = ("По данным каталога не могу подтвердить российский аналог. Могу позвать оператора, "
+                   "он ответит здесь.")
 DEGRADED_LINE_TEXT = "Нашёл в каталоге «{title}»."
+DEGRADED_NO_FIT_TEXT = "Нашёл в каталоге «{title}», но подходящей позиции{what} с ценой у него нет."
 DEGRADED_LINE_TEXT_EN = "I found «{title}» in the catalog."
