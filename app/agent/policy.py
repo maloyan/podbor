@@ -17,11 +17,11 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable
 
 HANDOFF_CODES = ("no_price", "not_in_catalog", "special_terms", "tender", "documents", "client_request",
-                 "low_confidence", "checker_fallback")
+                 "low_confidence", "checker_fallback", "model_unavailable")
 HANDOFF_LABELS = {"no_price": "нет цены", "not_in_catalog": "нет в каталоге", "special_terms": "особые условия",
                   "tender": "тендер / госзакупка", "documents": "доп. документы",
                   "client_request": "клиент просит оператора", "low_confidence": "низкая уверенность",
-                  "checker_fallback": "ответ не прошёл проверку"}
+                  "checker_fallback": "ответ не прошёл проверку", "model_unavailable": "модель недоступна"}
 CONFIDENCE_LEVELS = ("high", "medium", "low")
 
 OPERATOR_BUTTON = "Позвать оператора"
@@ -132,6 +132,7 @@ _CODE_RULES: list[tuple[str, re.Pattern]] = [
                                   r"вне\s+каталога|не\s+продаётся|не\s+продается|not_in_catalog|not\s+in\s+(?:the\s+)?catalog",
                                   re.I)),
     ("checker_fallback", re.compile(r"не\s+прош\w+\s+проверк|checker", re.I)),
+    ("model_unavailable", re.compile(r"модель\s+недоступн|model_unavailable", re.I)),
 ]
 KB_MISS_RE = re.compile(r"баз\w*\s+знани|нет\s+(?:точного\s+)?ответа|вне\s+баз|не\s+знаю|нет\s+информац|"
                         r"нет\s+данных", re.IGNORECASE)

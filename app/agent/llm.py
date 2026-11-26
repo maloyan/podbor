@@ -49,6 +49,7 @@ class LLMResponse:
     model: str = ""
     finish_reason: str | None = None
     first_ms: int | None = None  # streaming: time to the first content piece
+    provider: str = ""  # app/agent/failover.py: the provider of the chain that answered
 
 
 @lru_cache(maxsize=1)

@@ -269,7 +269,8 @@ def test_reason_codes():
     assert rc("скидка больше 5 %") == "special_terms"
     assert rc("что-то непонятное") == "low_confidence"
     assert set(policy.HANDOFF_CODES) == {"no_price", "not_in_catalog", "special_terms", "tender", "documents",
-                                         "client_request", "low_confidence", "checker_fallback"}
+                                         "client_request", "low_confidence", "checker_fallback", "model_unavailable"}
+    assert rc("модель недоступна") == "model_unavailable"
 
 
 async def test_tender_hands_off_with_owner_wording(tmp_path):

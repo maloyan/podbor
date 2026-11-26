@@ -417,9 +417,46 @@ def make_llm() -> Any:
     """
     provider = os.getenv("LLM_PROVIDER", "").strip().lower()
     if provider == "gigachat":
-        return GigaChatClient()
-    if provider == "llamacpp":
+        primary: Any = GigaChatClient()
+    elif provider == "llamacpp":
         from app.agent.llm_local import LocalLLMClient  # noqa: PLC0415
 
-        return LocalLLMClient()
-    return LLMClient()
+        primary = LocalLLMClient()
+    else:
+        primary = LLMClient()
+    names = [n.strip().lower() for n in os.getenv("LLM_FALLBACKS", "").split(",") if n.strip()]
+    if not names:
+        return primary  # no chain: today's behaviour
+    from app.agent.failover import FailoverLLM  # noqa: PLC0415
+
+    if hasattr(primary, "retries"):
+        # in a chain the next provider is the retry: fail over fast (a dead host costs ~1 s, not 7 s of backoff)
+        primary.retries = int(os.getenv("LLM_CHAIN_RETRIES", "1"))
+
+    pname = provider or ("openrouter" if "openrouter.ai" in (os.getenv("LLM_BASE_URL") or "openrouter.ai") else "openai")
+    chain = [(pname, primary)]
+    for n in names:
+        if n == pname or any(n == x for x, _ in chain):
+            continue
+        chain.append((n, fallback_client(n)))
+    return FailoverLLM(chain)
+
+
+def fallback_client(name: str) -> Any:
+    """A fallback provider of the chain, from its OWN env (never the primary's LLM_MODEL or LLM_BASE_URL):
+    gigachat: GIGACHAT_AUTH_KEY, GIGACHAT_MODEL (default GigaChat-2-Max) and the other GIGACHAT_* settings;
+    llamacpp: LLAMACPP_BASE_URL (default http://127.0.0.1:18080/v1), LLAMACPP_API_KEY, LLAMACPP_MODEL;
+    openrouter: OPENROUTER_BASE_URL (default https://openrouter.ai/api/v1), OPENROUTER_API_KEY, OPENROUTER_MODEL."""
+    if name == "gigachat":
+        return GigaChatClient(model=os.getenv("GIGACHAT_MODEL") or "GigaChat-2-Max")
+    if name == "llamacpp":
+        from app.agent.llm_local import LocalLLMClient  # noqa: PLC0415
+
+        return LocalLLMClient(base_url=os.getenv("LLAMACPP_BASE_URL") or "http://127.0.0.1:18080/v1",
+                              api_key=os.getenv("LLAMACPP_API_KEY", ""),
+                              model=os.getenv("LLAMACPP_MODEL") or "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf")
+    if name == "openrouter":
+        return LLMClient(base_url=os.getenv("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1",
+                         api_key=os.getenv("OPENROUTER_API_KEY", ""),
+                         model=os.getenv("OPENROUTER_MODEL") or "qwen/qwen3.7-flash")
+    raise ValueError(f"LLM_FALLBACKS: unknown provider «{name}» (gigachat | llamacpp | openrouter)")
