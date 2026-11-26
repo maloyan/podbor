@@ -1,0 +1,99 @@
+# Model presets. Prices are per 1M tokens in `currency`.
+# `tested: true` = the preset ran the 5-turn scripted check (docs/MODEL_CHOICE.md).
+# OpenRouter prices read from https://openrouter.ai/api/v1/models on 2026-11-26.
+# Pick a preset: set LLM_MODEL (and LLM_BASE_URL for non-OpenRouter presets) in .env.
+usd_rub_default: 80.0   # estimate; set USD_RUB in .env to the ЦБ rate of the day
+
+presets:
+  qwen3.7-flash:
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    model: qwen/qwen3.7-flash
+    price_in: 0.03
+    price_out: 0.13
+    currency: USD
+    open_weights: true
+    tested: true
+  deepseek-v4-flash:
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    model: deepseek/deepseek-v4-flash
+    price_in: 0.09
+    price_out: 0.18
+    currency: USD
+    open_weights: true
+    tested: true
+  gpt-oss-120b:
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    model: openai/gpt-oss-120b
+    price_in: 0.05
+    price_out: 0.25
+    currency: USD
+    open_weights: true
+    tested: true
+  claude-haiku-5.5:   # DEFAULT (docs/MODEL_CHOICE.md)
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    model: anthropic/claude-haiku-5.5
+    price_in: 0.10
+    price_out: 0.50
+    currency: USD
+    open_weights: false
+    tested: true
+  nemotron-3.5-lightning-free:
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    model: nvidia/nemotron-3.5-lightning:free
+    price_in: 0.0
+    price_out: 0.0
+    currency: USD
+    open_weights: true
+    tested: true
+  gemma-4-31b-free:
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    model: google/gemma-4-31b-it:free
+    price_in: 0.0
+    price_out: 0.0
+    currency: USD
+    open_weights: true
+    tested: false   # 2026-11-26: every call got HTTP 429 (free tier rate-limited upstream)
+  yandexgpt-lite:
+    provider: yandexgpt
+    # OpenAI-compatible endpoint; model = gpt://<folder_id>/yandexgpt-lite/latest
+    base_url: https://llm.api.cloud.yandex.net/v1
+    model: gpt://FOLDER_ID/yandexgpt-lite/latest
+    price_in: 200.0     # RUB per 1M tokens, estimate from the public price list, not verified
+    price_out: 200.0
+    currency: RUB
+    open_weights: false
+    tested: false
+  gigachat-lite:
+    provider: gigachat
+    # needs an OpenAI-compatible proxy (gpt2giga) in front of the GigaChat API
+    base_url: http://localhost:8090/v1
+    model: GigaChat-2
+    price_in: 65.0      # RUB per 1M tokens, estimate, not verified
+    price_out: 65.0
+    currency: RUB
+    open_weights: false
+    tested: false
+  vllm-qwen:
+    provider: vllm
+    base_url: http://localhost:8000/v1
+    model: Qwen/Qwen3.7-Flash
+    price_in: 0.0       # own hardware: cost is the server, see docs/MODEL_CHOICE.md
+    price_out: 0.0
+    currency: RUB
+    open_weights: true
+    tested: false
+  ollama-qwen:
+    provider: ollama
+    base_url: http://localhost:11434/v1
+    model: qwen3:30b
+    price_in: 0.0
+    price_out: 0.0
+    currency: RUB
+    open_weights: true
+    tested: false

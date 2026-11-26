@@ -1,0 +1,171 @@
+"""OpenAI-compatible chat client over httpx: tools, retries, timeout, usage and cost."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import time
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yaml
+from dotenv import load_dotenv
+
+load_dotenv()
+
+MODELS_YAML = Path(__file__).with_name("models.yaml")
+
+
+class LLMError(RuntimeError):
+    """The model call failed after all retries."""
+
+
+@dataclass
+class Usage:
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost: float = 0.0
+    currency: str = "USD"
+    cached: int = 0
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict
+    parse_error: str | None = None
+
+
+@dataclass
+class LLMResponse:
+    content: str | None
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    ms: int = 0
+    model: str = ""
+    finish_reason: str | None = None
+
+
+@lru_cache(maxsize=1)
+def _yaml() -> dict:
+    return yaml.safe_load(MODELS_YAML.read_text())
+
+
+def load_presets() -> dict[str, dict]:
+    return _yaml()["presets"]
+
+
+def price_for(model: str) -> tuple[float, float, str]:
+    """Price per 1M tokens (in, out, currency) for a model id; zero when unknown."""
+    for p in load_presets().values():
+        if p["model"] == model:
+            return float(p["price_in"]), float(p["price_out"]), p["currency"]
+    return 0.0, 0.0, "USD"
+
+
+def usd_rub() -> float:
+    return float(os.getenv("USD_RUB") or _yaml().get("usd_rub_default", 80.0))
+
+
+def to_rub(cost: float, currency: str) -> float:
+    return cost * usd_rub() if currency == "USD" else cost
+
+
+def with_cache_marks(messages: list[dict], model: str) -> list[dict]:
+    """Mark the first (static) system message as cacheable for Anthropic models on OpenRouter.
+
+    Other providers (OpenAI, DeepSeek, Qwen) cache a repeated prefix on their own.
+    """
+    if not model.startswith("anthropic/") or not messages or messages[0].get("role") != "system":
+        return messages
+    first = messages[0]
+    if not isinstance(first.get("content"), str):
+        return messages
+    marked = {"role": "system", "content": [{"type": "text", "text": first["content"],
+                                             "cache_control": {"type": "ephemeral"}}]}
+    return [marked, *messages[1:]]
+
+
+class LLMClient:
+    """Async chat client. One instance per process; safe for concurrent calls."""
+
+    def __init__(self, base_url: str | None = None, api_key: str | None = None, model: str | None = None,
+                 timeout: float = 45.0, retries: int = 3, backoff: float = 1.0,
+                 transport: httpx.AsyncBaseTransport | None = None):
+        self.base_url = (base_url or os.getenv("LLM_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
+        self.api_key = api_key if api_key is not None else os.getenv("LLM_API_KEY", "")
+        self.model = model or os.getenv("LLM_MODEL") or "qwen/qwen3.7-flash"
+        self.timeout = float(os.getenv("LLM_TIMEOUT", timeout))
+        self.retries = retries
+        self.backoff = backoff
+        self._transport = transport
+
+    async def chat(self, messages: list[dict], tools: list[dict] | None = None,
+                   tool_choice: str | None = None, temperature: float = 0.2,
+                   max_tokens: int = 1500, model: str | None = None) -> LLMResponse:
+        model = model or self.model
+        messages = with_cache_marks(messages, model)
+        body: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature,
+                                "max_tokens": max_tokens}
+        if tools:
+            body["tools"] = tools
+            if tool_choice:
+                body["tool_choice"] = tool_choice
+        if "openrouter.ai" in self.base_url:
+            body["usage"] = {"include": True}
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
+                   "X-Title": "podbor"}
+        last: Exception | None = None
+        t0 = time.monotonic()
+        for attempt in range(self.retries + 1):
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout, transport=self._transport) as client:
+                    resp = await client.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
+                if resp.status_code == 429 or resp.status_code >= 500:
+                    last = LLMError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+                elif resp.status_code >= 400:
+                    raise LLMError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+                else:
+                    data = resp.json()
+                    if "choices" not in data:  # some providers return 200 with an error body
+                        last = LLMError(f"no choices: {str(data)[:200]}")
+                    else:
+                        return self._parse(data, model, int((time.monotonic() - t0) * 1000))
+            except (httpx.TimeoutException, httpx.TransportError) as e:
+                last = LLMError(f"{type(e).__name__}: {e}")
+            if attempt < self.retries:
+                await asyncio.sleep(self.backoff * (2 ** attempt))
+        raise LLMError(str(last))
+
+    @staticmethod
+    def _parse(data: dict, model: str, ms: int) -> LLMResponse:
+        choice = data["choices"][0]
+        msg = choice.get("message") or {}
+        calls = []
+        for i, tc in enumerate(msg.get("tool_calls") or []):
+            fn = tc.get("function") or {}
+            raw = fn.get("arguments") or "{}"
+            err = None
+            try:
+                args = raw if isinstance(raw, dict) else json.loads(raw)
+                if not isinstance(args, dict):
+                    args, err = {}, "arguments are not an object"
+            except json.JSONDecodeError as e:
+                args, err = {}, f"bad JSON arguments: {e}"
+            calls.append(ToolCall(id=tc.get("id") or f"call_{i}", name=fn.get("name", ""), arguments=args,
+                                  parse_error=err))
+        u = data.get("usage") or {}
+        tin, tout = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+        cached = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+        pin, pout, cur = price_for(model)
+        if u.get("cost") is not None and cur == "USD":
+            cost = float(u["cost"])  # OpenRouter reports the real charge, with cache discounts
+        else:
+            cost = ((tin - cached) * pin + cached * pin * 0.1 + tout * pout) / 1_000_000
+        return LLMResponse(content=msg.get("content"), tool_calls=calls,
+                           usage=Usage(tin, tout, cost, cur, cached), ms=ms, model=model,
+                           finish_reason=choice.get("finish_reason"))
