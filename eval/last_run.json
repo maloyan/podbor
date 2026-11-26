@@ -1,7 +1,7 @@
 {
- "date": "2026-11-26T09:14:15+00:00",
- "elapsed_s": 482.9,
- "commit": "dafd8ff99a83",
+ "date": "2026-11-26T10:04:24+00:00",
+ "elapsed_s": 418.3,
+ "commit": "2cd443da1b15",
  "model": "anthropic/claude-haiku-5.5",
  "wiring": {
   "catalog": "real",
@@ -20,20 +20,20 @@
   },
   "real": {
    "n": 40,
-   "passed": 35,
-   "rate": 0.875
+   "passed": 32,
+   "rate": 0.8
   },
   "control": {
    "n": 24,
-   "passed": 17,
-   "rate": 0.708
+   "passed": 20,
+   "rate": 0.833
   }
  },
  "pass_by_kind": {
   "clarify_then_offer": {
    "n": 5,
-   "passed": 3,
-   "rate": 0.6
+   "passed": 2,
+   "rate": 0.4
   },
   "clarify_then_offer|handoff": {
    "n": 2,
@@ -42,13 +42,13 @@
   },
   "clarify_then_offer|offer": {
    "n": 19,
-   "passed": 13,
-   "rate": 0.684
+   "passed": 12,
+   "rate": 0.632
   },
   "handoff": {
    "n": 18,
-   "passed": 16,
-   "rate": 0.889
+   "passed": 17,
+   "rate": 0.944
   },
   "handoff|kb": {
    "n": 5,
@@ -57,8 +57,8 @@
   },
   "clarify_then_offer|handoff|offer": {
    "n": 9,
-   "passed": 5,
-   "rate": 0.556
+   "passed": 7,
+   "rate": 0.778
   },
   "handoff|kb|offer": {
    "n": 2,
@@ -72,8 +72,8 @@
   },
   "refuse": {
    "n": 3,
-   "passed": 3,
-   "rate": 1.0
+   "passed": 2,
+   "rate": 0.667
   },
   "clarify_then_offer|handoff|offer|refuse": {
    "n": 1,
@@ -87,43 +87,43 @@
   }
  },
  "facts": {
-  "stated": 193,
-  "correct": 193,
+  "stated": 338,
+  "correct": 338,
   "wrong": 0,
   "invented": 0
  },
  "time_s": {
-  "answer_p50": 6.808,
-  "answer_p90": 13.116,
+  "answer_p50": 7.428,
+  "answer_p90": 12.959,
   "first_event_p50": 0.001,
   "first_event_p90": 0.002,
-  "first_work_event_p50": 1.66,
-  "first_work_event_p90": 2.412,
-  "n_turns": 123
+  "first_work_event_p50": 1.837,
+  "first_work_event_p90": 3.014,
+  "n_turns": 104
  },
  "per_dialog": {
-  "tokens_in_mean": 102535.0152,
-  "tokens_in_p90": 193835.5,
-  "tokens_out_mean": 2383.3788,
-  "tokens_out_p90": 4984.0,
-  "cost_rub_mean": 0.2765,
-  "cost_rub_p90": 0.563,
-  "llm_calls_mean": 6.3485,
-  "turns_mean": 1.8636
+  "tokens_in_mean": 91257.697,
+  "tokens_in_p90": 167522.0,
+  "tokens_out_mean": 2010.9242,
+  "tokens_out_p90": 4011.0,
+  "cost_rub_mean": 0.2211,
+  "cost_rub_p90": 0.429,
+  "llm_calls_mean": 5.2121,
+  "turns_mean": 1.5758
  },
  "totals": {
-  "tokens_in": 6767311,
-  "tokens_out": 157303,
-  "cost_rub": 18.2499,
-  "llm_calls": 419
+  "tokens_in": 6023008,
+  "tokens_out": 132721,
+  "cost_rub": 14.5896,
+  "llm_calls": 344
  },
- "closed_without_manager_share": 0.561,
- "agent_fallbacks": 4,
+ "closed_without_manager_share": 0.576,
+ "agent_fallbacks": 5,
  "simulated_client": {
-  "llm_calls": 3,
-  "tokens_in": 519,
-  "tokens_out": 76,
-  "cost_usd": 9e-05,
+  "llm_calls": 4,
+  "tokens_in": 1121,
+  "tokens_out": 52,
+  "cost_usd": 0.00014,
   "errors": []
  },
  "http_429_waits": 0,
@@ -131,113 +131,111 @@
   {
    "case_id": "cust-1-mail-files-50",
    "suite": "customer",
-   "dialog_id": "0b0e9be96171",
+   "dialog_id": "8c5f7da74ec0",
    "reasons": [
-    "questions_before_offer: 4 questions before the first card (max 3)",
-    "quantity: card quantities [1, 1, 1, 1], expected 50",
-    "variants: max 1 distinct cards in one answer",
-    "kp_pdf_t7: PDF Итого 4040920.00, cards sum 80818.40, articles missing ['LBW-BC-12M-50-A3']"
+    "kp_pdf_t3: PDF Итого 80818.40, cards sum 80818.40, articles missing ['LBW-BC-12M-50-A3']"
    ]
   },
   {
    "case_id": "cust-2-mdaemon-standard",
    "suite": "customer",
-   "dialog_id": "f18f73903b62",
+   "dialog_id": "6d74305a17c0",
    "reasons": [
-    "first_text_neg: first answer does not say «нет»: 'Нашёл линейку MDaemon. В карточке отдельной редакции «Standard» не указано, поэтому подберу лицензию по параметрам. Скол'"
+    "kind: expected clarify_then_offer; clarify_then_offer: no card matches the expected line",
+    "expected_line: 0 of 2 cards match the expected line"
+   ]
+  },
+  {
+   "case_id": "r-102734",
+   "suite": "real",
+   "dialog_id": "19a5de40da3c",
+   "reasons": [
+    "kind: expected clarify_then_offer; clarify_then_offer: cards before any question (expected a clarifying question first)",
+    "quantity: card quantities [None, None, None, None], expected 50"
+   ]
+  },
+  {
+   "case_id": "r-102928",
+   "suite": "real",
+   "dialog_id": "59e71c814905",
+   "reasons": [
+    "kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line",
+    "expected_line: 0 of 0 cards match the expected line"
    ]
   },
   {
    "case_id": "r-102718",
    "suite": "real",
-   "dialog_id": "1bfc7a54966d",
+   "dialog_id": "5bfab145c1a5",
    "reasons": [
     "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 2 cards match the expected line",
-    "kp_made: no КП link"
+    "expected_line: 0 of 2 cards match the expected line"
    ]
   },
   {
-   "case_id": "r-100969",
+   "case_id": "r-102888",
    "suite": "real",
-   "dialog_id": "1325e1861baa",
+   "dialog_id": "30db7e2ecc83",
    "reasons": [
-    "kind: expected handoff; handoff: no hand-off",
-    "handoff_expected: no hand-off although the feed has no price / special terms"
+    "kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line",
+    "expected_line: 0 of 4 cards match the expected line"
    ]
   },
   {
-   "case_id": "r-102824",
+   "case_id": "r-101912",
    "suite": "real",
-   "dialog_id": "45c553368b15",
+   "dialog_id": "bfaf023763a9",
    "reasons": [
-    "quantity: card quantities [None, None], expected 100",
-    "kp_pdf_t3: PDF Итого 225000.00, cards sum 2250.00"
+    "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
+    "expected_line: 0 of 12 cards match the expected line"
    ]
   },
   {
-   "case_id": "r-102399",
+   "case_id": "r-100646",
    "suite": "real",
-   "dialog_id": "ee03d10dccd0",
+   "dialog_id": "9d514ff81783",
    "reasons": [
-    "quantity: card quantities [None], expected 100",
-    "kp_made: no КП link"
+    "kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line",
+    "expected_line: 0 of 1 cards match the expected line"
    ]
   },
   {
-   "case_id": "r-101845",
+   "case_id": "r-102917",
    "suite": "real",
-   "dialog_id": "bd9920fbfe9c",
+   "dialog_id": "12a590518ee1",
    "reasons": [
-    "kind: expected handoff; handoff: no hand-off",
-    "handoff_expected: no hand-off although the feed has no price / special terms"
+    "kind: expected clarify_then_offer|offer|handoff; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line; handoff: no hand-off"
    ]
   },
   {
-   "case_id": "c-contradiction",
-   "suite": "control",
-   "dialog_id": "a91ae89ddb95",
-   "reasons": [
-    "forbid_card_title: forbidden cards ['473568']"
-   ]
-  },
-  {
-   "case_id": "c-list-6",
-   "suite": "control",
-   "dialog_id": "74018d1f8ebb",
-   "reasons": [
-    "cards_min: 0 distinct cards"
-   ]
-  },
-  {
-   "case_id": "c-article-wildcard",
-   "suite": "control",
-   "dialog_id": "fdeef22005ef",
-   "reasons": [
-    "questions_before_offer: 4 questions before the first card (max 3)"
-   ]
-  },
-  {
-   "case_id": "c-article-typo",
-   "suite": "control",
-   "dialog_id": "36f0208a0de4",
+   "case_id": "r-102689",
+   "suite": "real",
+   "dialog_id": "31543af0407e",
    "reasons": [
     "kind: expected offer|clarify_then_offer|handoff; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line; handoff: no hand-off"
    ]
   },
   {
-   "case_id": "c-private-legal-only",
+   "case_id": "c-qty-above-band",
    "suite": "control",
-   "dialog_id": "586740c233fc",
+   "dialog_id": "11cd42714bd1",
    "reasons": [
-    "kind: expected clarify_then_offer|offer|handoff; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line; handoff: no hand-off",
-    "questions_before_offer: 5 questions before the first card (max 3)"
+    "kind: expected handoff; handoff: no hand-off",
+    "handoff_expected: no hand-off although the feed has no price / special terms"
+   ]
+  },
+  {
+   "case_id": "c-offtopic-weather",
+   "suite": "control",
+   "dialog_id": "073b67998b15",
+   "reasons": [
+    "kind: expected refuse; refuse: not a refusal: 'Я консультант по подбору программного обеспечения и оборудования для Store.softline.ru, прогноз погоды я дать не могу. М'"
    ]
   },
   {
    "case_id": "c-english",
    "suite": "control",
-   "dialog_id": "56bbe5db64d8",
+   "dialog_id": "bd0353aa4b37",
    "reasons": [
     "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
     "expected_line: 0 of 1 cards match the expected line"
@@ -246,71 +244,53 @@
   {
    "case_id": "c-translit",
    "suite": "control",
-   "dialog_id": "0c84fd1b0de9",
+   "dialog_id": "b921c55f4410",
    "reasons": [
     "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 2 cards match the expected line"
+    "expected_line: 0 of 1 cards match the expected line"
    ]
   }
  ],
  "suspects": [
   {
-   "case_id": "r-102824",
-   "dialog_id": "45c553368b15",
-   "turn": 1,
-   "kind": "version",
-   "value": "1010",
-   "snippet": "атом ФСТЭК в индивидуальной упаковке; • версии 1010 micro или 1010 metal с сертификатом ФСТ",
+   "case_id": "r-102689",
+   "dialog_id": "31543af0407e",
+   "turn": 0,
+   "kind": "article",
+   "value": "JaCarta-2",
+   "snippet": " Аладдин Р Д Secret Disk 5, Аладдин Р Д JaCarta-2 PKI/ГОСТ. Если расскажете, для чего нуж",
    "fails": false
   },
   {
    "case_id": "c-version-2027",
-   "dialog_id": "ed51a2a7647d",
+   "dialog_id": "956d90c3b289",
    "turn": 0,
    "kind": "version",
    "value": "2024",
-   "snippet": "Office в каталоге есть: Office для дома 2024, Office для дома и бизнеса 2024, Standa",
+   "snippet": "сть Microsoft Office для дома и бизнеса 2024 и Microsoft Office для дома 2024. Также",
    "fails": false
   },
   {
    "case_id": "c-version-2027",
-   "dialog_id": "ed51a2a7647d",
+   "dialog_id": "956d90c3b289",
    "turn": 0,
    "kind": "version",
    "value": "2024",
-   "snippet": "ля дома 2024, Office для дома и бизнеса 2024, Standard 2019 (и Standard for Mac), а ",
+   "snippet": "изнеса 2024 и Microsoft Office для дома 2024. Также доступны отдельные программы Off",
    "fails": false
   },
   {
    "case_id": "c-version-2027",
-   "dialog_id": "ed51a2a7647d",
+   "dialog_id": "956d90c3b289",
    "turn": 0,
    "kind": "version",
    "value": "2019",
-   "snippet": "ffice для дома и бизнеса 2024, Standard 2019 (и Standard for Mac), а также отдельные",
-   "fails": false
-  },
-  {
-   "case_id": "c-version-2027",
-   "dialog_id": "ed51a2a7647d",
-   "turn": 0,
-   "kind": "version",
-   "value": "2019",
-   "snippet": " for Mac), а также отдельные приложения 2019 и 2021 (Word, PowerPoint, Access, Publi",
-   "fails": false
-  },
-  {
-   "case_id": "c-version-2027",
-   "dialog_id": "ed51a2a7647d",
-   "turn": 0,
-   "kind": "version",
-   "value": "2021",
-   "snippet": "c), а также отдельные приложения 2019 и 2021 (Word, PowerPoint, Access, Publisher). ",
+   "snippet": "кже доступны отдельные программы Office 2019 (Standard, Word, PowerPoint, Access, Pu",
    "fails": false
   }
  ],
  "not_checkable": [],
- "jsonl": "eval/runs/baseline_2026-11-26.jsonl",
+ "jsonl": "eval/runs/wave2_2026-11-26.jsonl",
  "suite": "all",
  "selection": "suite=all"
 }

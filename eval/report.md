@@ -1,107 +1,103 @@
 # Eval report
 
-- Date: 2026-11-26T09:14:15+00:00 (run took 482.9 s)
-- Commit: dafd8ff99a83; selection: suite=all
+- Date: 2026-11-26T10:04:24+00:00 (run took 418.3 s)
+- Commit: 2cd443da1b15; selection: suite=all
 - Model: anthropic/claude-haiku-5.5; mode auto; wiring {'catalog': 'real', 'kb': 'real', 'kp': 'real'}
 - Dialogs: 66, passed 52 (78.8 %)
-- Closed with no manager: 56.1 %
-- Agent safe fallbacks (checker gave up): 4
+- Closed with no manager: 57.6 %
+- Agent safe fallbacks (checker gave up): 5
 
 ## Facts (cards and money in text, checked against data/feed.xml)
 
 | stated | correct | wrong | invented |
 |---|---|---|---|
-| 193 | 193 | 0 | 0 |
+| 338 | 338 | 0 | 0 |
 
 ## Pass rate per suite
 
 | suite | n | passed | rate |
 |---|---|---|---|
-| control | 24 | 17 | 70.8 % |
+| control | 24 | 20 | 83.3 % |
 | customer | 2 | 0 | 0.0 % |
-| real | 40 | 35 | 87.5 % |
+| real | 40 | 32 | 80.0 % |
 
 ## Pass rate per expected kind
 
 | kind | n | passed | rate |
 |---|---|---|---|
 | clarify | 1 | 1 | 100.0 % |
-| clarify_then_offer | 5 | 3 | 60.0 % |
+| clarify_then_offer | 5 | 2 | 40.0 % |
 | clarify_then_offer|handoff | 2 | 2 | 100.0 % |
-| clarify_then_offer|handoff|offer | 9 | 5 | 55.6 % |
+| clarify_then_offer|handoff|offer | 9 | 7 | 77.8 % |
 | clarify_then_offer|handoff|offer|refuse | 1 | 1 | 100.0 % |
-| clarify_then_offer|offer | 19 | 13 | 68.4 % |
-| handoff | 18 | 16 | 88.9 % |
+| clarify_then_offer|offer | 19 | 12 | 63.2 % |
+| handoff | 18 | 17 | 94.4 % |
 | handoff|kb | 5 | 5 | 100.0 % |
 | handoff|kb|offer | 2 | 2 | 100.0 % |
 | offer | 1 | 1 | 100.0 % |
-| refuse | 3 | 3 | 100.0 % |
+| refuse | 3 | 2 | 66.7 % |
 
 ## Time per turn (seconds)
 
-- Full answer: p50 6.808, p90 13.116 over 123 turns
+- Full answer: p50 7.428, p90 12.959 over 104 turns
 - First event (the server sends a «start» step at once): p50 0.001, p90 0.002
-- First tool step or answer after «start»: p50 1.66, p90 2.412
+- First tool step or answer after «start»: p50 1.837, p90 3.014
 
 ## Tokens and cost of the agent (from `done` events)
 
-- Per dialog: tokens in mean 102535.0152 (p90 193835.5), tokens out mean 2383.3788 (p90 4984.0)
-- Cost per dialog: mean 0.2765 RUB, p90 0.563 RUB
-- Model calls per dialog: mean 6.3485; client turns per dialog: mean 1.8636
-- Totals: 6767311 in, 157303 out, 18.2499 RUB, 419 calls
-- Simulated client (not in the agent cost): 3 model calls, 519 in, 76 out, $9e-05
+- Per dialog: tokens in mean 91257.697 (p90 167522.0), tokens out mean 2010.9242 (p90 4011.0)
+- Cost per dialog: mean 0.2211 RUB, p90 0.429 RUB
+- Model calls per dialog: mean 5.2121; client turns per dialog: mean 1.5758
+- Totals: 6023008 in, 132721 out, 14.5896 RUB, 344 calls
+- Simulated client (not in the agent cost): 4 model calls, 1121 in, 52 out, $0.00014
 - HTTP 429 waits: 0
 
 ## Failed cases
 
-- **cust-1-mail-files-50** (customer, dialog `0b0e9be96171`)
-  - questions_before_offer: 4 questions before the first card (max 3)
-  - quantity: card quantities [1, 1, 1, 1], expected 50
-  - variants: max 1 distinct cards in one answer
-  - kp_pdf_t7: PDF Итого 4040920.00, cards sum 80818.40, articles missing ['LBW-BC-12M-50-A3']
-- **cust-2-mdaemon-standard** (customer, dialog `f18f73903b62`)
-  - first_text_neg: first answer does not say «нет»: 'Нашёл линейку MDaemon. В карточке отдельной редакции «Standard» не указано, поэтому подберу лицензию по параметрам. Скол'
-- **r-102718** (real, dialog `1bfc7a54966d`)
+- **cust-1-mail-files-50** (customer, dialog `8c5f7da74ec0`)
+  - kp_pdf_t3: PDF Итого 80818.40, cards sum 80818.40, articles missing ['LBW-BC-12M-50-A3']
+- **cust-2-mdaemon-standard** (customer, dialog `6d74305a17c0`)
+  - kind: expected clarify_then_offer; clarify_then_offer: no card matches the expected line
+  - expected_line: 0 of 2 cards match the expected line
+- **r-102734** (real, dialog `19a5de40da3c`)
+  - kind: expected clarify_then_offer; clarify_then_offer: cards before any question (expected a clarifying question first)
+  - quantity: card quantities [None, None, None, None], expected 50
+- **r-102928** (real, dialog `59e71c814905`)
+  - kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line
+  - expected_line: 0 of 0 cards match the expected line
+- **r-102718** (real, dialog `5bfab145c1a5`)
   - kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line
   - expected_line: 0 of 2 cards match the expected line
-  - kp_made: no КП link
-- **r-100969** (real, dialog `1325e1861baa`)
-  - kind: expected handoff; handoff: no hand-off
-  - handoff_expected: no hand-off although the feed has no price / special terms
-- **r-102824** (real, dialog `45c553368b15`)
-  - quantity: card quantities [None, None], expected 100
-  - kp_pdf_t3: PDF Итого 225000.00, cards sum 2250.00
-- **r-102399** (real, dialog `ee03d10dccd0`)
-  - quantity: card quantities [None], expected 100
-  - kp_made: no КП link
-- **r-101845** (real, dialog `bd9920fbfe9c`)
-  - kind: expected handoff; handoff: no hand-off
-  - handoff_expected: no hand-off although the feed has no price / special terms
-- **c-contradiction** (control, dialog `a91ae89ddb95`)
-  - forbid_card_title: forbidden cards ['473568']
-- **c-list-6** (control, dialog `74018d1f8ebb`)
-  - cards_min: 0 distinct cards
-- **c-article-wildcard** (control, dialog `fdeef22005ef`)
-  - questions_before_offer: 4 questions before the first card (max 3)
-- **c-article-typo** (control, dialog `36f0208a0de4`)
-  - kind: expected offer|clarify_then_offer|handoff; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line; handoff: no hand-off
-- **c-private-legal-only** (control, dialog `586740c233fc`)
+- **r-102888** (real, dialog `30db7e2ecc83`)
+  - kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line
+  - expected_line: 0 of 4 cards match the expected line
+- **r-101912** (real, dialog `bfaf023763a9`)
+  - kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line
+  - expected_line: 0 of 12 cards match the expected line
+- **r-100646** (real, dialog `9d514ff81783`)
+  - kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line
+  - expected_line: 0 of 1 cards match the expected line
+- **r-102917** (real, dialog `12a590518ee1`)
   - kind: expected clarify_then_offer|offer|handoff; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line; handoff: no hand-off
-  - questions_before_offer: 5 questions before the first card (max 3)
-- **c-english** (control, dialog `56bbe5db64d8`)
+- **r-102689** (real, dialog `31543af0407e`)
+  - kind: expected offer|clarify_then_offer|handoff; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line; handoff: no hand-off
+- **c-qty-above-band** (control, dialog `11cd42714bd1`)
+  - kind: expected handoff; handoff: no hand-off
+  - handoff_expected: no hand-off although the feed has no price / special terms
+- **c-offtopic-weather** (control, dialog `073b67998b15`)
+  - kind: expected refuse; refuse: not a refusal: 'Я консультант по подбору программного обеспечения и оборудования для Store.softline.ru, прогноз погоды я дать не могу. М'
+- **c-english** (control, dialog `bd0353aa4b37`)
   - kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line
   - expected_line: 0 of 1 cards match the expected line
-- **c-translit** (control, dialog `0c84fd1b0de9`)
+- **c-translit** (control, dialog `b921c55f4410`)
   - kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line
-  - expected_line: 0 of 2 cards match the expected line
+  - expected_line: 0 of 1 cards match the expected line
 
 ## Suspects in answer text
 
 Money suspects count as invented facts and fail the case. Article and version suspects are listed for review.
 
-- r-102824 t1 [version] `1010`: …атом ФСТЭК в индивидуальной упаковке; • версии 1010 micro или 1010 metal с сертификатом ФСТ…
-- c-version-2027 t0 [version] `2024`: …Office в каталоге есть: Office для дома 2024, Office для дома и бизнеса 2024, Standa…
-- c-version-2027 t0 [version] `2024`: …ля дома 2024, Office для дома и бизнеса 2024, Standard 2019 (и Standard for Mac), а …
-- c-version-2027 t0 [version] `2019`: …ffice для дома и бизнеса 2024, Standard 2019 (и Standard for Mac), а также отдельные…
-- c-version-2027 t0 [version] `2019`: … for Mac), а также отдельные приложения 2019 и 2021 (Word, PowerPoint, Access, Publi…
-- c-version-2027 t0 [version] `2021`: …c), а также отдельные приложения 2019 и 2021 (Word, PowerPoint, Access, Publisher). …
+- r-102689 t0 [article] `JaCarta-2`: … Аладдин Р Д Secret Disk 5, Аладдин Р Д JaCarta-2 PKI/ГОСТ. Если расскажете, для чего нуж…
+- c-version-2027 t0 [version] `2024`: …сть Microsoft Office для дома и бизнеса 2024 и Microsoft Office для дома 2024. Также…
+- c-version-2027 t0 [version] `2024`: …изнеса 2024 и Microsoft Office для дома 2024. Также доступны отдельные программы Off…
+- c-version-2027 t0 [version] `2019`: …кже доступны отдельные программы Office 2019 (Standard, Word, PowerPoint, Access, Pu…
