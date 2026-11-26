@@ -1,0 +1,228 @@
+"""Draft commercial offer (КП) as an A4 PDF that follows data/kp_template.pdf.
+
+All money is Decimal. The unit price is rounded half-up to kopecks first, then
+line sum = unit price × quantity, total = sum of line sums. The model never
+computes a number here. Every page carries the mark «ЧЕРНОВИК · проверяет менеджер».
+"""
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+FONT_DIR = Path(__file__).with_name("fonts")
+FONT = "DejaVuSans"
+FONT_BOLD = "DejaVuSans-Bold"
+KOP = Decimal("0.01")
+MANAGER = "уточнит менеджер"
+DRAFT_MARK = "ЧЕРНОВИК · проверяет менеджер"
+
+# Text of the template (data/kp_template.pdf).
+ADDRESS_LINES = [
+    "119021, город Москва, ул Льва Толстого, д. 5 стр. 1, этаж 3, помещ. 1, ком. №2, 2а (а-311)",
+    "Т +7 495 232 00 23 | info@softline.com",
+    "www.softline.ru | www.softline.com",
+]
+OFFER_SENTENCE = "ПАО «Софтлайн» предлагает Вашему вниманию коммерческое предложение на следующих условиях:"
+TAX_SENTENCE = "Цена указана с учетом всех налогов, сборов, и других обязательных платежей."
+SIGNER = ["Бондаренко Александр", "Директор департамента"]
+HEADERS = ["Артикул", "Наименование", "Кол-во", "Цена, руб.", "Сумма, руб.", "В т.ч. НДС, руб."]
+
+
+@dataclass
+class KPItem:
+    """One position. vat_amount = VAT included in the line sum, or None if unknown."""
+
+    article: str
+    name: str
+    quantity: int
+    unit_price: Decimal
+    vat_amount: Decimal | None = None
+
+
+@dataclass
+class KPLine:
+    article: str
+    name: str
+    quantity: int
+    unit_price: Decimal
+    sum: Decimal
+    vat_amount: Decimal | None
+
+
+@dataclass
+class KPResult:
+    path: str
+    kp_id: str
+    total: Decimal
+    lines: list[KPLine]
+    vat_total: Decimal | None = None
+
+
+def money(value: Decimal) -> Decimal:
+    """Round half-up to kopecks."""
+    return Decimal(value).quantize(KOP, rounding=ROUND_HALF_UP)
+
+
+def format_money(value: Decimal) -> str:
+    """Format as «1 234 567,89»."""
+    v = money(value)
+    sign = "-" if v < 0 else ""
+    whole, frac = f"{abs(v):.2f}".split(".")
+    groups = []
+    while whole:
+        groups.insert(0, whole[-3:])
+        whole = whole[:-3]
+    return f"{sign}{' '.join(groups)},{frac}"
+
+
+def _register_fonts() -> None:
+    if FONT not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(FONT, str(FONT_DIR / "DejaVuSans.ttf")))
+        pdfmetrics.registerFont(TTFont(FONT_BOLD, str(FONT_DIR / "DejaVuSans-Bold.ttf")))
+
+
+def compute_lines(items: list[KPItem]) -> tuple[list[KPLine], Decimal, Decimal | None]:
+    """Check the items and compute line sums, the total and the VAT total (None if any VAT is unknown)."""
+    if not items:
+        raise ValueError("КП без позиций")
+    lines: list[KPLine] = []
+    for it in items:
+        if not isinstance(it.quantity, int) or isinstance(it.quantity, bool) or it.quantity <= 0:
+            raise ValueError(f"bad quantity for {it.article!r}: {it.quantity!r}")
+        price = Decimal(it.unit_price)
+        if price < 0:
+            raise ValueError(f"negative price for {it.article!r}")
+        unit = money(price)
+        vat = None if it.vat_amount is None else money(Decimal(it.vat_amount))
+        lines.append(KPLine(it.article, it.name, it.quantity, unit, money(unit * it.quantity), vat))
+    total = sum((ln.sum for ln in lines), Decimal("0.00"))
+    vat_total = None
+    if all(ln.vat_amount is not None for ln in lines):
+        vat_total = sum((ln.vat_amount for ln in lines), Decimal("0.00"))
+    return lines, total, vat_total
+
+
+def _p(text: str, style: ParagraphStyle) -> Paragraph:
+    return Paragraph(escape(text), style)
+
+
+def build_kp(
+    items: list[KPItem],
+    *,
+    client_name: str | None,
+    payment_terms: str | None,
+    delivery_term: str | None,
+    valid_until: date | None,
+    out_dir: str = "var/kp",
+    issue_date: date | None = None,
+) -> KPResult:
+    """Write the draft КП PDF and return its path, id, total and computed lines."""
+    lines, total, vat_total = compute_lines(items)
+    _register_fonts()
+    issue = issue_date or date.today()
+    kp_id = f"KP-{issue:%Y%m%d}-{uuid.uuid4().hex[:6]}"
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"{kp_id}.pdf"
+
+    base = ParagraphStyle("base", fontName=FONT, fontSize=9, leading=11.5)
+    small = ParagraphStyle("small", parent=base, fontSize=8.5, leading=10.5, textColor=colors.HexColor("#555555"))
+    right = ParagraphStyle("right", parent=base, alignment=TA_RIGHT)
+    center = ParagraphStyle("center", parent=base, alignment=TA_CENTER)
+    cell = ParagraphStyle("cell", parent=base, fontSize=8.5, leading=10.5)
+    cell_c = ParagraphStyle("cellc", parent=cell, alignment=TA_CENTER)
+    cell_r = ParagraphStyle("cellr", parent=cell, alignment=TA_RIGHT)
+    head = ParagraphStyle("head", parent=cell, fontName=FONT_BOLD, alignment=TA_CENTER)
+    bold_c = ParagraphStyle("boldc", parent=cell, fontName=FONT_BOLD, alignment=TA_CENTER)
+    bold_r = ParagraphStyle("boldr", parent=cell, fontName=FONT_BOLD, alignment=TA_RIGHT)
+    mark = ParagraphStyle("mark", parent=base, fontName=FONT_BOLD, fontSize=11, leading=14,
+                          textColor=colors.HexColor("#C62828"), alignment=TA_CENTER)
+    company = ParagraphStyle("company", parent=base, fontName=FONT_BOLD, fontSize=13, leading=16,
+                             textColor=colors.HexColor("#B0182A"))
+
+    story = []
+    # Header: address block on the left, «Куда» and «Исх.» on the right.
+    left = [_p("ПАО «Софтлайн»", company)] + [_p(t, small) for t in ADDRESS_LINES]
+    right_col = [
+        Spacer(1, 6),
+        _p(f"Куда: {client_name or MANAGER}", right),
+        Spacer(1, 6),
+        _p(f"Исх. № бн от {issue:%d.%m.%Y}.", right),
+    ]
+    header = Table([[left, right_col]], colWidths=[95 * mm, 85 * mm])
+    header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+    story += [header, Spacer(1, 8 * mm), _p(DRAFT_MARK, mark), Spacer(1, 5 * mm),
+              _p("Уважаемый заказчик!", center), Spacer(1, 3 * mm),
+              _p(OFFER_SENTENCE, center), Spacer(1, 4 * mm)]
+
+    rows = [[_p(h, head) for h in HEADERS]]
+    for ln in lines:
+        rows.append([
+            _p(ln.article, cell),
+            _p(ln.name, cell),
+            _p(str(ln.quantity), cell_c),
+            _p(format_money(ln.unit_price), cell_r),
+            _p(format_money(ln.sum), cell_r),
+            _p(format_money(ln.vat_amount) if ln.vat_amount is not None else MANAGER, cell_r),
+        ])
+    rows.append([
+        "", _p("Итого", bold_c), "", "",
+        _p(format_money(total), bold_r),
+        _p(format_money(vat_total) if vat_total is not None else MANAGER, bold_r),
+    ])
+    table = Table(rows, colWidths=[30 * mm, 57 * mm, 16 * mm, 25 * mm, 26 * mm, 26 * mm], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.6, colors.black),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    story += [table, Spacer(1, 5 * mm)]
+
+    terms = [
+        TAX_SENTENCE,
+        f"Условия оплаты: {payment_terms or MANAGER}.",
+        f"Срок поставки: {delivery_term or MANAGER}.",
+        f"Срок действия коммерческого предложения - до "
+        f"{valid_until.strftime('%d.%m.%Y') if valid_until else MANAGER}.",
+    ]
+    story += [_p(t, base) for t in terms]
+    story += [Spacer(1, 18 * mm), _p(SIGNER[0], base), _p(SIGNER[1], base)]
+
+    def on_page(canv, doc):
+        canv.saveState()
+        canv.setFont(FONT_BOLD, 54)
+        canv.setFillColor(colors.Color(0.8, 0.1, 0.1, alpha=0.10))
+        canv.translate(A4[0] / 2, A4[1] / 2)
+        canv.rotate(45)
+        canv.drawCentredString(0, 0, "ЧЕРНОВИК")
+        canv.restoreState()
+        canv.saveState()
+        canv.setFont(FONT, 7.5)
+        canv.setFillColor(colors.HexColor("#777777"))
+        canv.drawString(15 * mm, 10 * mm, f"{DRAFT_MARK} · {kp_id}")
+        canv.drawRightString(A4[0] - 15 * mm, 10 * mm, f"Стр. {doc.page}")
+        canv.restoreState()
+
+    doc = SimpleDocTemplate(str(path), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
+                            topMargin=15 * mm, bottomMargin=18 * mm,
+                            title=f"Коммерческое предложение (черновик) {kp_id}", author="ПАО «Софтлайн»")
+    doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
+    return KPResult(path=str(path), kp_id=kp_id, total=total, lines=lines, vat_total=vat_total)
