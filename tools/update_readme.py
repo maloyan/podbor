@@ -7,6 +7,10 @@ USAGE
 Blocks (the text between the markers is replaced, the markers stay):
     README.md          <!-- EVAL_TABLE --> ... <!-- /EVAL_TABLE -->
     README.md          <!-- COST_TABLE --> ... <!-- /COST_TABLE -->
+    README.md          <!-- LOAD_TABLE --> ... <!-- /LOAD_TABLE -->   (three loads: tokens and ₽ per day, month, year)
+    docs/FORM.md       <!-- FORM_COST --> ... <!-- /FORM_COST -->     (section 4 text of the submit form)
+After the write it prints the size of the form text (between <!-- FORM --> and <!-- /FORM -->, HTML comments
+not counted; the cabinet limit is 10 000 characters with headings).
     docs/ECONOMICS.md  <!-- ECON_TABLES --> ... <!-- /ECON_TABLES -->
 Any other flag goes to tools/cost_sheet.py (for example --server-rub-month 1650). The xlsx is not written here;
 run tools/cost_sheet.py for it.
@@ -48,6 +52,15 @@ def eval_table_md(run: dict, c: dict) -> str:
     return "\n".join(out)
 
 
+def form_chars(text: str) -> int:
+    """Characters of the form text: between <!-- FORM --> and <!-- /FORM -->, HTML comments removed."""
+    m = re.search(r"<!-- FORM -->(.*?)<!-- /FORM -->", text, re.S)
+    body = m.group(1) if m else text
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+    body = re.sub(r"\n{3,}", "\n\n", body)
+    return len(body.strip())
+
+
 def replace_block(text: str, name: str, body: str) -> str:
     pat = re.compile(rf"(<!-- {name} -->)(.*?)(<!-- /{name} -->)", re.S)
     if not pat.search(text):
@@ -63,8 +76,10 @@ def main(argv: list[str] | None = None) -> int:
     c = cs.build(args)
     run = json.loads(Path(args.run).read_text())
     plan = {
-        ROOT / "README.md": {"EVAL_TABLE": eval_table_md(run, c), "COST_TABLE": cs.cost_table_md(c)},
+        ROOT / "README.md": {"EVAL_TABLE": eval_table_md(run, c), "COST_TABLE": cs.cost_table_md(c),
+                             "LOAD_TABLE": cs.loads_md(c, args)},
         ROOT / "docs" / "ECONOMICS.md": {"ECON_TABLES": cs.economics_md(c, args)},
+        ROOT / "docs" / "FORM.md": {"FORM_COST": cs.form_section4(c, args)},
     }
     changed = []
     for path, blocks in plan.items():
@@ -83,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
         print(("out of date: " if own.check else "updated: ") + str(path.relative_to(ROOT)))
     if not changed:
         print("up to date")
+    form = ROOT / "docs" / "FORM.md"
+    if form.exists():
+        n = form_chars(form.read_text())
+        print(f"FORM.md: {n} characters in the form text (limit 10 000, target <= 9 500)")
     return 1 if (own.check and changed) else 0
 
 

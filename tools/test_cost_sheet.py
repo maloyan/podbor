@@ -179,3 +179,63 @@ def _models(tmp: Path) -> Path:
     p = tmp / "models.yaml"
     p.write_text(yaml.safe_dump(MODELS))
     return p
+
+
+def _args(**kw):
+    a = cs.parser().parse_args(["--usd-rub", "80", "--no-xlsx"])
+    for k, v in kw.items():
+        setattr(a, k, v)
+    return a
+
+
+def test_three_loads_default(tmp_path):
+    c = cs.compute(_run(tmp_path), MODELS, 80.0)
+    assert c["loads"] == [83, 1500, 15000]
+    assert all(set(t["month"]) == {83, 1500, 15000} for t in c["models"])
+
+
+def test_load_costs_per_day_and_year(tmp_path):
+    c = cs.compute(_run(tmp_path), MODELS, 80.0, server_rub=3000.0)
+    k = cs.load_costs(c, 15000)
+    assert k["dialogs_day"] == pytest.approx(500)
+    assert k["tin_day"] == pytest.approx(20000 * 500)          # 20 000 input tokens per dialog
+    assert k["model_day"] == pytest.approx(c["measured_rub"] * 500)
+    assert k["total_month"] == pytest.approx(c["measured_rub"] * 15000 + 3000)
+    assert k["total_year"] == pytest.approx(k["total_month"] * 12)
+
+
+def test_human_uses_closed_share_only(tmp_path):
+    c = cs.compute(_run(tmp_path), MODELS, 80.0)
+    h = cs.human(c, salary=(165.0, 165.0), tax=0.0, hours=165.0)   # 1 RUB per hour
+    assert h["high"][83]["hours"] == pytest.approx(0.5 * 30 / 60 * 83)
+    assert h["low"][1500]["saving"] == pytest.approx(0.5 * 15 / 60 * 1500)
+
+
+def test_owner_baseline_text(tmp_path):
+    c = cs.compute(_run(tmp_path), MODELS, 80.0)
+    t = cs.owner_md(c)
+    assert "500 запросов × 30 минут = 250 часов" in t
+    assert "62-125 часов за полгода" in t   # 50 % of 125-250 hours, 62.5 rounds half to even
+
+
+def test_loads_table_and_form(tmp_path):
+    run = _run(tmp_path)
+    run["time_s"].update({"first_work_event_p50": 1.8})
+    c = cs.compute(run, MODELS, 80.0)
+    md = cs.loads_md(c, _args())
+    assert md.count("\n|") >= 10 and "токены" in md.lower() and "₽ в год" in md
+    assert "первый шаг агента виден клиенту через 1,8 с" in md
+    f = cs.form_section4(c, _args())
+    assert 700 < len(f) < 1400
+    assert "{{" not in f and "500 × 30 минут = 250 часов" in f
+
+
+def test_rub_range_one_unit():
+    assert cs.rub_range(6602, 22635) == "6,6-23 тыс. ₽"
+    assert cs.rub_range(1.19e6, 4.09e6) == "1,2-4,1 млн ₽"
+
+
+def test_form_chars_skips_comments():
+    import update_readme as ur  # noqa: PLC0415
+    text = "x\n<!-- FORM -->\n## 1\nабв <!-- CHECK: y -->\n<!-- /FORM -->\nтут нет"
+    assert ur.form_chars(text) == len("## 1\nабв")

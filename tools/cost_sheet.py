@@ -5,6 +5,9 @@ USAGE
     uv run python tools/cost_sheet.py --usd-rub 79.5 --markdown          # README cost table only
     uv run python tools/cost_sheet.py --usd-rub 79.5 --economics         # all tables of docs/ECONOMICS.md
     uv run python tools/cost_sheet.py --usd-rub 79.5 --json              # machine-readable summary
+    uv run python tools/cost_sheet.py --usd-rub 79.5 --loads             # three loads: tokens and ₽ per day, month, year
+    uv run python tools/cost_sheet.py --usd-rub 79.5 --form              # section 4 of docs/FORM.md
+    uv run python tools/cost_sheet.py --usd-rub 79.5 --load-a 83 --load-b 1500 --load-c 15000 --days-month 30
     uv run python tools/cost_sheet.py --usd-rub 79.5 --stats-url http://127.0.0.1:8791/api/manager/stats \
         --manager-token "$MANAGER_TOKEN"                                   # cross-check with a running stand
 
@@ -39,7 +42,16 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEMPLATE = ROOT.parent / "data" / "cost_template" / "ИИкузница — калькулятор экономики решения.xlsx"
 DEFAULT_OUT = ROOT / "docs" / "cost" / "ИИкузница_калькулятор_Подбор.xlsx"
-LOADS = (15000, 1500)  # dialogs per month: slide «около 500 обращений к агенту в день» × 30; card 1000-2000/month
+# Three loads, dialogs per month. Each source gives another number, so the documents show all three side by side.
+#   A: ответы заказчика на кик-оффе 26.11.2026: ~500 запросов в чат за полгода (and 495 records in the given data)
+#   B: task card: 1000-2000 requests a month in all channels, middle = 1 500
+#   C: task slide: ~500 requests a day (growth target) × 30 days
+LOAD_A, LOAD_B, LOAD_C = 83, 1500, 15000
+LOADS = (LOAD_A, LOAD_B, LOAD_C)
+LOAD_NAMES = ("A", "B", "C")
+LOAD_SOURCES = ("кик-офф: ~500 в чат за полгода", "карточка: 1000-2000 в месяц", "слайд: ~500 в день")
+DAYS_MONTH = 30.0               # calendar days per month for the per-day numbers
+OWNER_REQUESTS, OWNER_MIN = 500, 30.0  # the owner's baseline at the kick-off: «сокращаем 500 умножить на 30»
 CACHE_READ_FACTOR = 0.1  # Anthropic prompt-cache read price = 0.1 × input price; used only for the implied share
 
 # Assumptions for docs/ECONOMICS.md. Each one has a source in that file; change them with the CLI flags.
@@ -49,7 +61,7 @@ SALARY_LOW, SALARY_HIGH = 70000.0, 120000.0   # RUB per month gross, operator / 
 EMPLOYER_TAX = 0.302           # insurance contributions 30 % + accident insurance 0.2 %
 HOURS_MONTH = 165.0            # 40-hour week, about 1,970 hours a year / 12
 MIN_LOW, MIN_HIGH = 15.0, 30.0  # minutes per dialog (task card)
-KP_MIN_LOW, KP_MIN_HIGH = 10.0, 20.0  # minutes per КП by hand (task card)
+KP_MIN_LOW, KP_MIN_HIGH = 10.0, 20.0  # minutes per КП by hand (task card); shown, not in the saving
 
 
 # ---------- data ----------
@@ -137,7 +149,7 @@ def compute(run: dict, models: dict, usd_rub: float, *, eval_usd_rub: float | No
             per: dict | None = None, kp_share: float | None = None, db: Path | None = None,
             extra: list[dict] | None = None, server_rub: float = SERVER_RUB_MONTH,
             skip: tuple[str, ...] = (),
-            loads: tuple[int, ...] = LOADS) -> dict:
+            loads: tuple[int, ...] = LOADS, days_month: float = DAYS_MONTH) -> dict:
     n = run["n_dialogs"]
     name, preset = preset_for(models, run["model"])
     eval_rate = eval_usd_rub or run.get("usd_rub") or models.get("usd_rub_default", 80.0)
@@ -192,7 +204,8 @@ def compute(run: dict, models: dict, usd_rub: float, *, eval_usd_rub: float | No
         "sheet": sheet, "split_note": note,
         "sheet_rub": sheet_rub, "measured_rub": measured_rub, "list_rub": list_rub,
         "check_ok": abs(sheet_rub - measured_rub) <= 0.05 * measured_rub if measured_rub else sheet_rub == 0,
-        "server_rub_month": server_rub, "loads": list(loads),
+        "server_rub_month": server_rub, "loads": list(loads), "days_month": days_month,
+        "time_s": run.get("time_s") or {},
         "server_rub_per_dialog": {L: server_rub / L for L in loads},
         "models": table,
     }
@@ -214,18 +227,17 @@ def row_rub(s: dict, usd_rub: float) -> float:
 # ---------- xlsx ----------
 
 def comment_lines(c: dict) -> list[str]:
-    L1, L2 = c["loads"]
     srv = c["server_rub_per_dialog"]
+    per = ", ".join(f"{fmt(srv[L], 2)} ₽/диалог при {fmt(L, 0)}" for L in c["loads"])
     return [
         (f"Запрос = 1 диалог клиента (от 1-го сообщения до подбора или передачи менеджеру). Замер: eval "
          f"{c['date'][:10]}, {c['n_dialogs']} диалогов, commit {c['commit']}, {c['model']}, стоимость из "
          f"usage.cost OpenRouter. Сводку старых реплик делает код, отдельного вызова модели нет."),
         (f"Цена входа эффективная: {fmt(c['price_in_effective'], 4)} $ за 1 млн (прайс {fmt(c['price_in_list'], 2)} $, "
          f"кэш промпта ≈{c['implied_cache_share']*100:.0f} %, оценка). Сервер 2 vCPU/4 ГБ "
-         f"{fmt(c['server_rub_month'], 0)} ₽/мес: {fmt(srv[L1], 2)} ₽/диалог при {fmt(L1, 0)} диал./мес, "
-         f"{fmt(srv[L2], 2)} ₽ при {fmt(L2, 0)}. Стенд занимает 60 МБ RAM."),
+         f"{fmt(c['server_rub_month'], 0)} ₽/мес: {per} диал./мес (нагрузки A, B, C: кик-офф, карточка, слайд)."),
         (f"Цифру двигают: модель и её прайс, доля кэша (без кэша {fmt(c['list_rub'], 2)} ₽/диалог), длина "
-         f"диалога, доля передач менеджеру. Расчёт: docs/ECONOMICS.md, tools/cost_sheet.py."),
+         f"диалога, доля передач менеджеру. Токены и ₽ в день, год, экономия: docs/ECONOMICS.md, tools/cost_sheet.py."),
     ]
 
 
@@ -281,127 +293,264 @@ def pct(x: float | None) -> str:
     return fmt((x or 0.0) * 100, 1) + "\u00a0%"
 
 
+def tok(x: float) -> str:
+    """Token count in short form: 252 тыс., 45,6 млн."""
+    if x >= 1e6:
+        return f"{fmt(x / 1e6, 1)} млн"
+    if x >= 1e3:
+        return f"{fmt(x / 1e3, 0)} тыс."
+    return fmt(x, 0)
+
+
+def _unit(x: float) -> tuple[float, str]:
+    return (1e6, "млн") if abs(x) >= 1e6 else (1e3, "тыс.") if abs(x) >= 1e3 else (1.0, "")
+
+
+def _short(x: float, div: float) -> str:
+    v = x / div
+    return fmt(v, 1) if div > 1 and abs(v) < 10 else fmt(v, 0)
+
+
+def rub(x: float) -> str:
+    """Rubles in short form for prose: 640 ₽, 6,6 тыс. ₽, 23 тыс. ₽, 4,1 млн ₽."""
+    div, u = _unit(x)
+    return f"{_short(x, div)} {u} ₽".replace("  ", " ")
+
+
+def rub_range(lo: float, hi: float) -> str:
+    """A range in the unit of the upper end: 6,6-23 тыс. ₽, 1,2-4,1 млн ₽."""
+    div, u = _unit(hi)
+    return f"{_short(lo, div)}-{_short(hi, div)} {u} ₽".replace("  ", " ")
+
+
+def load_head(c: dict, i: int) -> str:
+    name = LOAD_NAMES[i] if i < len(LOAD_NAMES) else str(i + 1)
+    src = LOAD_SOURCES[i] if i < len(LOAD_SOURCES) else ""
+    return f"{name}, {fmt(c['loads'][i], 0)} в месяц ({src})" if src else f"{name}, {fmt(c['loads'][i], 0)} в месяц"
+
+
+def load_costs(c: dict, L: float) -> dict:
+    """Model and server cost of one load per day, month and year; tokens per day."""
+    days = c["days_month"]
+    model_m = c["measured_rub"] * L
+    srv = c["server_rub_month"]
+    return {"dialogs_day": L / days, "tin_day": c["tokens_in_per_dialog"] * L / days,
+            "tout_day": c["tokens_out_per_dialog"] * L / days, "model_day": model_m / days,
+            "server_day": srv / days, "total_day": (model_m + srv) / days, "model_month": model_m,
+            "total_month": model_m + srv, "model_year": model_m * 12, "total_year": (model_m + srv) * 12}
+
+
 def cost_table_md(c: dict) -> str:
-    L1, L2 = c["loads"]
-    lines = [f"| Модель | Цена вход / выход за 1 млн | ₽ за диалог | ₽ в месяц, {fmt(L1, 0)} диалогов | "
-             f"₽ в месяц, {fmt(L2, 0)} диалогов | Статус |", "|---|---|---|---|---|---|"]
+    Ls = c["loads"]
+    head = " | ".join(f"₽ в месяц, {LOAD_NAMES[i]} ({fmt(L, 0)})" for i, L in enumerate(Ls))
+    lines = [f"| Модель | Цена вход / выход за 1 млн | ₽ за диалог | {head} | Статус |",
+             "|---|---|---|" + "---|" * len(Ls) + "---|"]
     for t in c["models"]:
         cur = "$" if t["currency"] == "USD" else "₽"
+        months = " | ".join(fmt(t["month"][L], 0) for L in Ls)
         lines.append(f"| {t['name']} | {fmt(t['price_in'], 2)} / {fmt(t['price_out'], 2)} {cur} | "
-                     f"{fmt(t['rub'], 2)} | {fmt(t['month'][L1], 0)} | {fmt(t['month'][L2], 0)} | {t['status']} |")
+                     f"{fmt(t['rub'], 2)} | {months} | {t['status']} |")
     srv = c["server_rub_per_dialog"]
     lines.append(f"| Сервер 2 vCPU / 4 ГБ | {fmt(c['server_rub_month'], 0)} ₽ в месяц | "
-                 f"{fmt(srv[L1], 2)} / {fmt(srv[L2], 2)} | {fmt(c['server_rub_month'], 0)} | "
-                 f"{fmt(c['server_rub_month'], 0)} | прайс |")
+                 f"{' / '.join(fmt(srv[L], 2) for L in Ls)} | "
+                 + " | ".join(fmt(c['server_rub_month'], 0) for _ in Ls) + " | прайс |")
     lines.append("")
     lines.append(f"Замер: eval {c['date'][:10]}, {c['n_dialogs']} диалогов, commit `{c['commit']}`, курс "
                  f"{fmt(c['usd_rub'], 4)} ₽/$. Токены на диалог: {fmt(c['tokens_in_per_dialog'], 0)} вход, "
-                 f"{fmt(c['tokens_out_per_dialog'], 0)} выход. Расчёт для других моделей: те же токены, прайс без "
+                 f"{fmt(c['tokens_out_per_dialog'], 0)} выход. Нагрузки: A = ответы заказчика на кик-оффе 26.11.2026, "
+                 f"B = карточка задачи, C = слайд задачи. Расчёт для других моделей: те же токены, прайс без "
                  f"кэша. Команда: `uv run python tools/cost_sheet.py --usd-rub <курс ЦБ> --markdown`.")
     return "\n".join(lines)
 
 
 def human(c: dict, *, salary=(SALARY_LOW, SALARY_HIGH), tax=EMPLOYER_TAX, hours=HOURS_MONTH,
-          minutes=(MIN_LOW, MIN_HIGH), kp_minutes=(KP_MIN_LOW, KP_MIN_HIGH), closed_delta=0.0,
-          model_mult=1.0, model_rub=None) -> dict:
-    """Low and high scenario of the human cost and the saving per month, for each load."""
+          minutes=(MIN_LOW, MIN_HIGH), closed_delta=0.0, model_mult=1.0, model_rub=None) -> dict:
+    """Low and high scenario of the human time and the saving per month, for each load.
+
+    Saving = share closed with no manager × minutes per dialog × hourly cost. Dialogs handed to a manager and
+    the КП minutes are not counted (the owner's own formula is «500 × 30 минут»)."""
     closed = max(0.0, min(1.0, (c["closed_share"] or 0.0) + closed_delta))
-    kp = c["kp_share"] or 0.0
     model_rub = (c["measured_rub"] if model_rub is None else model_rub) * model_mult
+    srv = c["server_rub_month"]
     out = {}
-    for tag, sal, mins, kpm in (("low", salary[0], minutes[0], kp_minutes[0]),
-                                ("high", salary[1], minutes[1], kp_minutes[1])):
+    for tag, sal, mins in (("low", salary[0], minutes[0]), ("high", salary[1], minutes[1])):
         hourly = sal * (1 + tax) / hours
         per_dialog_human = mins / 60 * hourly
-        saving_per_dialog = closed * per_dialog_human + kp * kpm / 60 * hourly
-        hours_per_dialog = closed * mins / 60 + kp * kpm / 60
-        res = {"hourly": hourly, "human_per_dialog": per_dialog_human, "saving_per_dialog": saving_per_dialog}
+        saving_per_dialog = closed * per_dialog_human
+        res = {"hourly": hourly, "minutes": mins, "human_per_dialog": per_dialog_human,
+               "saving_per_dialog": saving_per_dialog}
         for L in c["loads"]:
-            cost = model_rub * L + c["server_rub_month"]
-            res[L] = {"human": per_dialog_human * L, "saving": saving_per_dialog * L, "cost": cost,
-                      "hours": hours_per_dialog * L,
-                      "net": saving_per_dialog * L - cost}
+            cost = model_rub * L + srv
+            res[L] = {"human": per_dialog_human * L, "human_hours": mins / 60 * L, "saving": saving_per_dialog * L,
+                      "cost": cost, "hours": closed * mins / 60 * L, "net": saving_per_dialog * L - cost,
+                      "break_even_closed": (model_rub + srv / L) / per_dialog_human}
         margin = saving_per_dialog - model_rub
-        res["break_even_dialogs"] = c["server_rub_month"] / margin if margin > 0 else float("inf")
-        # without the КП minutes: the share of dialogs closed with no manager that pays for model + server
-        res["break_even_closed"] = (model_rub + c["server_rub_month"] / c["loads"][1]) / per_dialog_human
+        res["break_even_dialogs"] = srv / margin if margin > 0 else float("inf")
         out[tag] = res
     return out
 
 
+def _hkw(args) -> dict:
+    return dict(salary=(args.salary_low, args.salary_high), tax=args.employer_tax, hours=args.hours_month)
+
+
+def owner_md(c: dict) -> str:
+    """The owner's baseline in her own arithmetic, then the card range, then our measured share."""
+    closed = c["closed_share"] or 0.0
+    hy_hi = OWNER_REQUESTS * OWNER_MIN / 60
+    hy_lo = OWNER_REQUESTS * MIN_LOW / 60
+    return (f"Базовая линия заказчика (ответы заказчика на кик-оффе 26.11.2026): «ответ на каждый вопрос занимает "
+            f"порядка 30 минут у менеджера… сокращаем 500 умножить на 30». {OWNER_REQUESTS} запросов × "
+            f"{OWNER_MIN:.0f} минут = {fmt(hy_hi, 0)} часов работы менеджеров за полгода на чат, около "
+            f"{fmt(hy_hi / 6, 0)} часов в месяц. Карточка задачи даёт 15-30 минут на диалог: {fmt(hy_lo, 0)}-"
+            f"{fmt(hy_hi, 0)} часов за полгода. Агент в eval закрыл без менеджера {pct(closed)} диалогов "
+            f"(`eval/last_run.json`). Значит, на этом объёме он освобождает {fmt(hy_lo * closed, 0)}-"
+            f"{fmt(hy_hi * closed, 0)} часов за полгода, {fmt(hy_lo * closed / 6, 0)}-{fmt(hy_hi * closed / 6, 0)} "
+            f"часов в месяц (низкий: 15 минут, высокий: 30 минут).")
+
+
+def loads_md(c: dict, args) -> str:
+    """Three loads side by side: tokens and money per day, month, year; hours and money saved."""
+    h = human(c, **_hkw(args))
+    Ls = c["loads"]
+    k = {L: load_costs(c, L) for L in Ls}
+    lo, hi = h["low"], h["high"]
+    rows = [
+        ("Диалогов в месяц / в день", lambda L: f"{fmt(L, 0)} / {fmt(k[L]['dialogs_day'], 1)}"),
+        ("Токены модели в день, вход / выход", lambda L: f"{tok(k[L]['tin_day'])} / {tok(k[L]['tout_day'])}"),
+        ("Модель, ₽ в день", lambda L: fmt(k[L]["model_day"], 2)),
+        ("Модель + сервер, ₽ в день", lambda L: fmt(k[L]["total_day"], 0)),
+        ("Модель + сервер, ₽ в месяц", lambda L: f"**{fmt(k[L]['total_month'], 0)}**"),
+        ("Модель + сервер, ₽ в год", lambda L: fmt(k[L]["total_year"], 0)),
+        ("Часы менеджеров на эти диалоги без агента, в месяц (15-30 мин)",
+         lambda L: f"{fmt(lo[L]['human_hours'], 0)}-{fmt(hi[L]['human_hours'], 0)}"),
+        (f"Часы, которые освобождает агент, в месяц ({pct(c['closed_share'])} × 15 / 30 мин)",
+         lambda L: f"{fmt(lo[L]['hours'], 0)} / {fmt(hi[L]['hours'], 0)}"),
+        ("Экономия времени в месяц, низкий-высокий", lambda L: rub_range(lo[L]["saving"], hi[L]["saving"])),
+        ("Чистый эффект в месяц (экономия − модель − сервер), низкий-высокий",
+         lambda L: rub_range(lo[L]["net"], hi[L]["net"])),
+    ]
+    out = ["| | " + " | ".join(load_head(c, i) for i in range(len(Ls))) + " |",
+           "|---|" + "---|" * len(Ls)]
+    for label, f in rows:
+        out.append(f"| {label} | " + " | ".join(f(L) for L in Ls) + " |")
+    t = c.get("time_s") or {}
+    out.append("")
+    out.append(f"Токены в день = токены на диалог из eval ({fmt(c['tokens_in_per_dialog'], 0)} вход, "
+               f"{fmt(c['tokens_out_per_dialog'], 0)} выход) × диалогов в день, месяц = {c['days_month']:.0f} дней. "
+               f"Модель = счёт OpenRouter, {fmt(c['measured_rub'], 2)} ₽ за диалог. Сервер {fmt(c['server_rub_month'], 0)} ₽ "
+               f"в месяц, один при всех трёх нагрузках. Час менеджера с взносами {fmt(lo['hourly'], 0)}-"
+               f"{fmt(hi['hourly'], 0)} ₽: наше допущение (docs/ECONOMICS.md).")
+    if t.get("first_work_event_p50") is not None and t.get("answer_p50") is not None:
+        out.append("")
+        out.append(f"Скорость (eval): первый шаг агента виден клиенту через {fmt(t['first_work_event_p50'], 1)} с (p50), "
+                   f"полный ответ через {fmt(t['answer_p50'], 1)} с (p50), {fmt(t.get('answer_p90', 0), 1)} с (p90). "
+                   f"Сейчас менеджер отвечает в чате примерно через 2 минуты (ответы заказчика на кик-оффе 26.11.2026).")
+    return "\n".join(out)
+
+
 def economics_md(c: dict, args) -> str:
-    L1, L2 = c["loads"]
-    kw = dict(salary=(args.salary_low, args.salary_high), tax=args.employer_tax, hours=args.hours_month)
+    Ls = c["loads"]
+    kw = _hkw(args)
     h = human(c, **kw)
     s = []
     s.append("### A. Измерено (eval)\n")
     s.append("| Показатель | Значение |\n|---|---|")
-    for k, v in [("Единица", "1 диалог клиента, от первого сообщения до подбора или передачи менеджеру"),
-                 ("Прогон", f"{c['date'][:10]}, commit `{c['commit']}`, {c['n_dialogs']} диалогов"),
-                 ("Модель", c["model"]),
-                 ("Реплик клиента на диалог", fmt(c["turns_per_dialog"] or 0, 2)),
-                 ("Вызовов модели на диалог", fmt(c["calls_per_dialog"], 2)),
-                 ("Токены на диалог, вход / выход",
-                  f"{fmt(c['tokens_in_per_dialog'], 0)} / {fmt(c['tokens_out_per_dialog'], 0)}"),
-                 ("Стоимость модели на диалог, среднее / p90",
-                  f"{fmt(c['measured_rub'], 2)} ₽ / {fmt(c['cost_p90_rub'], 2)} ₽"),
-                 ("Та же стоимость без кэша промпта (расчёт)", f"{fmt(c['list_rub'], 2)} ₽"),
-                 ("Доля диалогов без менеджера", pct(c['closed_share'])),
-                 ("Доля диалогов с черновиком КП", pct(c['kp_share'])),
-                 ("Курс", f"{fmt(c['usd_rub'], 4)} ₽ за 1 $")]:
-        s.append(f"| {k} | {v} |")
-    s.append("\n### B. Затраты в месяц при двух нагрузках\n")
-    s.append(f"| Статья | {fmt(L1, 0)} диалогов (слайд: ~500 в день) | {fmt(L2, 0)} диалогов (карточка: 1000-2000) |")
-    s.append("|---|---|---|")
-    s.append(f"| Модель | {fmt(c['measured_rub']*L1, 0)} ₽ | {fmt(c['measured_rub']*L2, 0)} ₽ |")
-    s.append(f"| Сервер 2 vCPU / 4 ГБ | {fmt(c['server_rub_month'], 0)} ₽ | {fmt(c['server_rub_month'], 0)} ₽ |")
-    tot1 = c["measured_rub"] * L1 + c["server_rub_month"]
-    tot2 = c["measured_rub"] * L2 + c["server_rub_month"]
-    s.append(f"| **Итого** | **{fmt(tot1, 0)} ₽** | **{fmt(tot2, 0)} ₽** |")
-    s.append(f"| Итого на 1 диалог | {fmt(tot1/L1, 2)} ₽ | {fmt(tot2/L2, 2)} ₽ |")
-    s.append("\n### C. Человек: базовая линия и экономия\n")
-    s.append("| Сценарий | Час оператора с взносами | Минут на диалог | Человек, ₽ за диалог | "
-             f"Человек в месяц, {fmt(L1, 0)} / {fmt(L2, 0)} | Экономия в месяц, {fmt(L1, 0)} / {fmt(L2, 0)} | "
-             f"Чистая экономия, {fmt(L1, 0)} / {fmt(L2, 0)} | Часов освобождается, {fmt(L1, 0)} / {fmt(L2, 0)} |")
+    t = c.get("time_s") or {}
+    for key, v in [("Единица", "1 диалог клиента, от первого сообщения до подбора или передачи менеджеру"),
+                   ("Прогон", f"{c['date'][:10]}, commit `{c['commit']}`, {c['n_dialogs']} диалогов"),
+                   ("Модель", c["model"]),
+                   ("Реплик клиента на диалог", fmt(c["turns_per_dialog"] or 0, 2)),
+                   ("Вызовов модели на диалог", fmt(c["calls_per_dialog"], 2)),
+                   ("Токены на диалог, вход / выход",
+                    f"{fmt(c['tokens_in_per_dialog'], 0)} / {fmt(c['tokens_out_per_dialog'], 0)}"),
+                   ("Стоимость модели на диалог, среднее / p90",
+                    f"{fmt(c['measured_rub'], 2)} ₽ / {fmt(c['cost_p90_rub'], 2)} ₽"),
+                   ("Та же стоимость без кэша промпта (расчёт)", f"{fmt(c['list_rub'], 2)} ₽"),
+                   ("Доля диалогов без менеджера", pct(c['closed_share'])),
+                   ("Доля диалогов с черновиком КП (в экономию не входит)", pct(c['kp_share'])),
+                   ("Первый шаг агента виден клиенту, p50",
+                    f"{fmt(t['first_work_event_p50'], 1)} с" if "first_work_event_p50" in t else "н/д"),
+                   ("Полный ответ на реплику, p50 / p90",
+                    f"{fmt(t['answer_p50'], 1)} с / {fmt(t.get('answer_p90', 0), 1)} с" if "answer_p50" in t else "н/д"),
+                   ("Курс", f"{fmt(c['usd_rub'], 4)} ₽ за 1 $")]:
+        s.append(f"| {key} | {v} |")
+    s.append("\n### B. Три нагрузки: токены и деньги в день, месяц, год\n")
+    s.append(loads_md(c, args))
+    s.append("\n### C. Человек: базовая линия заказчика и экономия\n")
+    s.append(owner_md(c))
+    s.append("")
+    s.append("| Сценарий | Час менеджера с взносами | Минут на диалог | Человек, ₽ за диалог | Экономия на диалог | "
+             "Часов освобождается в месяц, A / B / C | Экономия в месяц, A / B / C | Чистый эффект в месяц, A / B / C |")
     s.append("|---|---|---|---|---|---|---|---|")
-    for tag, label, mins in (("low", "Низкий", MIN_LOW), ("high", "Высокий", MIN_HIGH)):
+    for tag, label in (("low", "Низкий"), ("high", "Высокий")):
         r = h[tag]
-        s.append(f"| {label} | {fmt(r['hourly'], 0)} ₽ | {mins:.0f} | {fmt(r['human_per_dialog'], 0)} ₽ | "
-                 f"{fmt(r[L1]['human'], 0)} / {fmt(r[L2]['human'], 0)} ₽ | "
-                 f"{fmt(r[L1]['saving'], 0)} / {fmt(r[L2]['saving'], 0)} ₽ | "
-                 f"{fmt(r[L1]['net'], 0)} / {fmt(r[L2]['net'], 0)} ₽ | "
-                 f"{fmt(r[L1]['hours'], 0)} / {fmt(r[L2]['hours'], 0)} ч |")
-    s.append(f"\nЭкономия = доля без менеджера ({pct(c['closed_share'])}) × минуты диалога × час "
-             f"+ доля с КП ({pct(c['kp_share'])}) × {KP_MIN_LOW:.0f}-{KP_MIN_HIGH:.0f} минут × час. "
-             "Диалоги, переданные менеджеру, в экономию не входят.")
-    s.append("\n### D. Чувствительность (чистая экономия в месяц, низкий / высокий сценарий)\n")
-    s.append(f"| Изменение | ₽ за диалог (модель) | {fmt(L1, 0)} диалогов | {fmt(L2, 0)} диалогов |")
-    s.append("|---|---|---|---|")
+        s.append(f"| {label} | {fmt(r['hourly'], 0)} ₽ | {r['minutes']:.0f} | {fmt(r['human_per_dialog'], 0)} ₽ | "
+                 f"{fmt(r['saving_per_dialog'], 2)} ₽ | "
+                 + " / ".join(fmt(r[L]['hours'], 0) for L in Ls) + " ч | "
+                 + " / ".join(fmt(r[L]['saving'], 0) for L in Ls) + " ₽ | "
+                 + " / ".join(fmt(r[L]['net'], 0) for L in Ls) + " ₽ |")
+    s.append(f"\nЭкономия = доля без менеджера ({pct(c['closed_share'])}) × минуты диалога × час менеджера. "
+             "Диалоги, переданные менеджеру, и время на КП в экономию не входят.")
+    s.append("\n### D. Чувствительность (чистый эффект в месяц, низкий / высокий сценарий)\n")
+    s.append("| Изменение | ₽ за диалог (модель) | " + " | ".join(load_head(c, i) for i in range(len(Ls))) + " |")
+    s.append("|---|---|" + "---|" * len(Ls))
     cases = [("База (замер)", {}, c["measured_rub"]),
              ("Цена модели ×3", {"model_mult": 3.0}, c["measured_rub"] * 3),
              ("Кэш промпта выключен", {"model_rub": c["list_rub"]}, c["list_rub"]),
              ("Диалоги вдвое длиннее (токены ×2, оценка)", {"model_mult": 2.0}, c["measured_rub"] * 2),
              ("Передач менеджеру на 20 п. п. больше", {"closed_delta": -0.20}, c["measured_rub"])]
-    for label, extra, rub in cases:
+    for label, extra, mr in cases:
         r = human(c, **kw, **extra)
-        s.append(f"| {label} | {fmt(rub, 2)} ₽ | {fmt(r['low'][L1]['net'], 0)} / {fmt(r['high'][L1]['net'], 0)} ₽ | "
-                 f"{fmt(r['low'][L2]['net'], 0)} / {fmt(r['high'][L2]['net'], 0)} ₽ |")
+        s.append(f"| {label} | {fmt(mr, 2)} ₽ | "
+                 + " | ".join(f"{fmt(r['low'][L]['net'], 0)} / {fmt(r['high'][L]['net'], 0)} ₽" for L in Ls) + " |")
     s.append("\n### E. Точка безубыточности\n")
-    s.append("| Сценарий | Экономия на диалог | Затраты модели на диалог | Диалогов в месяц, чтобы окупить сервер | "
-             f"Минимальная доля без менеджера при {fmt(L2, 0)} диалогах (без учёта КП) |")
-    s.append("|---|---|---|---|---|")
+    s.append("| Сценарий | Экономия на диалог | Диалогов в месяц, чтобы окупить сервер | "
+             + " | ".join(f"Мин. доля без менеджера при {LOAD_NAMES[i]} ({fmt(L, 0)})" for i, L in enumerate(Ls)) + " |")
+    s.append("|---|---|---|" + "---|" * len(Ls))
     for tag, label in (("low", "Низкий"), ("high", "Высокий")):
         r = h[tag]
-        s.append(f"| {label} | {fmt(r['saving_per_dialog'], 2)} ₽ | {fmt(c['measured_rub'], 2)} ₽ | "
-                 f"{fmt(r['break_even_dialogs'], 0)} | {pct(max(0.0, r['break_even_closed']))} |")
+        s.append(f"| {label} | {fmt(r['saving_per_dialog'], 2)} ₽ | {fmt(r['break_even_dialogs'], 0)} | "
+                 + " | ".join(pct(max(0.0, r[L]['break_even_closed'])) for L in Ls) + " |")
     s.append("\n### F. Другие контуры модели (те же токены на диалог)\n")
     s.append(cost_table_md(c).split("\n\n")[0])
     gpu = args.gpu_rub_month
     s.append(f"\nСвоя модель на арендованном GPU: {fmt(gpu, 0)} ₽ в месяц за сервер при любой нагрузке, то есть "
-             f"{fmt(gpu/L1, 2)} ₽ за диалог при {fmt(L1, 0)} и {fmt(gpu/L2, 2)} ₽ при {fmt(L2, 0)} (оценка). "
-             f"Модель через API при {fmt(L1, 0)} диалогах: {fmt(c['measured_rub']*L1, 0)} ₽.")
-    s.append(f"\nКоманда: `make -f Makefile -f tools/Makefile.inc docs` (или `tools/cost_sheet.py --usd-rub {c["usd_rub"]} --economics` с ценами из `tools/Makefile.inc`).")
+             + ", ".join(f"{fmt(gpu / L, 2)} ₽ за диалог при {LOAD_NAMES[i]}" for i, L in enumerate(Ls))
+             + f" (оценка). Модель через API при {fmt(Ls[-1], 0)} диалогах: {fmt(c['measured_rub'] * Ls[-1], 0)} ₽ в месяц.")
+    s.append(f"\nКоманда: `make docs` (или `tools/cost_sheet.py --usd-rub {c['usd_rub']} --economics` с ценами из "
+             f"`tools/Makefile.inc`).")
     return "\n".join(s)
+
+
+def form_section4(c: dict, args) -> str:
+    """Section 4 of docs/FORM.md (about 1,100 characters), every number from this run."""
+    Ls = c["loads"]
+    h = human(c, **_hkw(args))
+    k = {L: load_costs(c, L) for L in Ls}
+    lo, hi = h["low"], h["high"]
+    closed = c["closed_share"] or 0.0
+    tokens_day = " / ".join(tok(k[L]["tin_day"]) for L in Ls)
+    model_day = " / ".join(fmt(k[L]["model_day"], 2) for L in Ls)
+    month = " / ".join(fmt(k[L]["total_month"], 0) for L in Ls)
+    year = " / ".join(rub(k[L]["total_year"]) for L in Ls)
+    hours = " / ".join(f"{fmt(lo[L]['hours'], 0)}-{fmt(hi[L]['hours'], 0)}" for L in Ls)
+    saving = " / ".join(rub_range(lo[L]["saving"], hi[L]["saving"]) for L in Ls)
+    total_day = " / ".join(fmt(k[L]["total_day"], 0) for L in Ls)
+    return (
+        f"Единица: 1 диалог клиента. Замер на {c['n_dialogs']} диалогах eval: модель {fmt(c['measured_rub'], 2)} ₽ "
+        f"за диалог (счёт OpenRouter с кэшем промпта, без кэша {fmt(c['list_rub'], 2)} ₽), "
+        f"{tok(c['tokens_in_per_dialog'])} токенов на вход. Сервер 2 vCPU / 4 ГБ {fmt(c['server_rub_month'], 0)} ₽ "
+        f"в месяц.\n\n"
+        f"Диалогов в месяц: A {fmt(Ls[0], 0)} (~500 в чат за полгода, кик-офф), B {fmt(Ls[1], 0)} "
+        f"(карточка), C {fmt(Ls[2], 0)} (~500 в день, слайд). В день A / B / C: токены {tokens_day}, модель "
+        f"{model_day} ₽, с сервером {total_day} ₽. Модель + сервер: {month} ₽ в месяц, {year} в год.\n\n"
+        f"База заказчика: 500 × 30 минут = 250 часов за полгода. Агент закрывает без менеджера {pct(closed)} "
+        f"диалогов и освобождает {hours} часов в месяц (15-30 минут на диалог), экономия {saving} в месяц "
+        f"(час менеджера {fmt(lo['hourly'], 0)}-{fmt(hi['hourly'], 0)} ₽, наше допущение). При A главное не деньги, "
+        f"а ответ за секунды вместо 2 минут и круглосуточно.\n\n"
+        f"Потолок: 59 % позиций фида без цены, такие диалоги уходят менеджеру с готовой сводкой. "
+        f"Расчёт: docs/ECONOMICS.md.")
 
 
 def fetch_stats(url: str, token: str) -> dict:
@@ -427,7 +576,8 @@ def build(args) -> dict:
     per, kp_share = (dialog_usage(jsonl) if jsonl and jsonl.exists() else (None, None))
     c = compute(run, models, args.usd_rub, eval_usd_rub=args.eval_usd_rub, per=per, kp_share=kp_share,
                 db=Path(args.dialogs_db) if args.dialogs_db else None, extra=parse_extra(args.extra_price),
-                server_rub=args.server_rub_month, skip=tuple(args.skip_preset or ()))
+                server_rub=args.server_rub_month, skip=tuple(args.skip_preset or ()),
+                loads=(args.load_a, args.load_b, args.load_c), days_month=args.days_month)
     c["gpu_rub_month"] = args.gpu_rub_month
     if args.stats_url:
         st = fetch_stats(args.stats_url, args.manager_token or "")
@@ -459,6 +609,13 @@ def parser() -> argparse.ArgumentParser:
                    help="monthly price of one 2 vCPU / 4 GB server, RUB (docs/ECONOMICS.md)")
     p.add_argument("--gpu-rub-month", type=float, default=GPU_RUB_MONTH,
                    help="monthly price of one GPU server for an open-weight model, RUB (estimate)")
+    p.add_argument("--load-a", type=int, default=LOAD_A,
+                   help="load A, dialogs per month: ~500 chat requests per half-year (owner at the kick-off)")
+    p.add_argument("--load-b", type=int, default=LOAD_B,
+                   help="load B, dialogs per month: 1000-2000 a month in all channels (task card)")
+    p.add_argument("--load-c", type=int, default=LOAD_C,
+                   help="load C, dialogs per month: ~500 a day (task slide) x 30")
+    p.add_argument("--days-month", type=float, default=DAYS_MONTH, help="days per month for the per-day numbers")
     p.add_argument("--salary-low", type=float, default=SALARY_LOW)
     p.add_argument("--salary-high", type=float, default=SALARY_HIGH)
     p.add_argument("--employer-tax", type=float, default=EMPLOYER_TAX)
@@ -473,6 +630,8 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("--markdown", action="store_true", help="print only the README cost table")
     g.add_argument("--economics", action="store_true", help="print the tables of docs/ECONOMICS.md")
     g.add_argument("--json", action="store_true", help="print the summary as JSON")
+    g.add_argument("--loads", action="store_true", help="print the three-load table (README block LOAD_TABLE)")
+    g.add_argument("--form", action="store_true", help="print section 4 of docs/FORM.md")
     p.add_argument("--no-xlsx", action="store_true", help="do not write the xlsx")
     return p
 
@@ -493,6 +652,10 @@ def main(argv: list[str] | None = None) -> int:
         print(cost_table_md(c))
     elif args.economics:
         print(economics_md(c, args))
+    elif args.loads:
+        print(loads_md(c, args))
+    elif args.form:
+        print(form_section4(c, args))
     else:
         print(f"unit: {c['unit']}; run {c['date']}, {c['n_dialogs']} dialogs, commit {c['commit']}, {c['model']}")
         print(c["split_note"])
