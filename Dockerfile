@@ -23,7 +23,11 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY app ./app
 COPY web ./web
 COPY tests/__init__.py tests/fakes.py ./tests/
+# /proof: the guard list (app/api/proof.py serves it at /proof/guards.md)
+COPY docs/GUARDS.md ./docs/
 COPY Makefile ./
+# aggregated numbers only (no dialog text): the manager tab and the /proof page read them
+COPY eval/replay_summary.jso[n] eval/attacks_summary.jso[n] ./eval/
 
 RUN mkdir -p var/logs var/kp data && chown -R app:app /app/var /app/data
 USER app

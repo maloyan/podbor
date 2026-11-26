@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>var WEB_VERSION = "w8-20261127a"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
+<script>var WEB_VERSION = "w10-20261127spec4"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
   document.write('<link rel="stylesheet" href="brand.css?v=' + WEB_VERSION + '">');</script>
 <noscript><link rel="stylesheet" href="brand.css"></noscript>
 <title>Экран менеджера · Подбор · Софтлайн</title>
@@ -214,6 +214,55 @@
   .kbsave .hint { grid-column: 1 / -1; font-size: 12px; color: var(--muted); margin: 0; }
   .kbsave .hint.bad { color: var(--err); }
   .mock-badge { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 99; background: var(--text); color: #fff; font-weight: 700; font-size: 12px; letter-spacing: .04em; padding: 5px 12px; border-radius: 8px; pointer-events: none; }
+  /* tab «Спрос и разбор 495 обращений»: one wide view under the tabs (web/manager.js renderReplay) */
+  .layout.replay { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; max-height: none; flex: none; }
+  .layout.replay .detail { overflow: visible; }
+  .layout.replay .queue { border-right: 0; border-bottom: 1px solid var(--border); }
+  .layout.replay .search, .layout.replay .filter, .layout.replay .list { display: none; }
+  .layout.replay .detail { display: block; }
+  .rp { max-width: 1180px; margin: 0 auto; }
+  .rp h2 { font-size: 18px; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .rp .what { margin: 0 0 16px; font-size: 12.5px; color: var(--muted); }
+  .rp .sample { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); }
+  .rp-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .rp-tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--sl-radius-l); padding: 12px 14px; min-width: 0; }
+  .rp-tile b { display: block; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .rp-tile span { display: block; font-size: 12.5px; font-weight: 600; }
+  .rp-tile small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .rp-tile.good b { color: var(--ok); }
+  .rp-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; margin-bottom: 14px; }
+  .rp-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--sl-radius-l); padding: 12px 14px; min-width: 0; }
+  .rp-card h3 { font-size: 14px; margin: 0 0 2px; }
+  .rp-card .sub { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
+  .rp-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); margin-bottom: 8px; }
+  .rp-legend i, .rp-bar i { display: inline-block; }
+  .rp-legend i { width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .rp-row { display: grid; grid-template-columns: minmax(0, 210px) minmax(0, 1fr) 34px; gap: 8px; align-items: center; font-size: 12.5px; margin: 5px 0; }
+  .rp-row .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rp-row .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .rp-bar { display: flex; height: 14px; border-radius: 3px; overflow: hidden; background: var(--surface-2); }
+  .rp-bar i { height: 100%; }
+  .oc-offer { background: var(--sl-ok); } .oc-kb { background: var(--sl-blue); } .oc-question { background: var(--sl-black-low); }
+  .oc-refusal { background: var(--sl-gray); } .oc-handoff { background: var(--sl-crimson); } .oc-other { background: var(--sl-divider); }
+  .rp-reason { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 30px; gap: 8px; align-items: center; font-size: 12.5px; margin: 6px 0; }
+  .rp-reason .rp-bar i { background: var(--sl-crimson); }
+  .rp-reason .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .rp-tables { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .rp-t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .rp-t th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--border); padding: 4px 6px 4px 0; }
+  .rp-t td { border-bottom: 1px solid var(--border); padding: 5px 6px 5px 0; vertical-align: top; overflow-wrap: anywhere; }
+  .rp-t td.n, .rp-t th.n { text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rp-t .v { display: block; font-size: 11px; color: var(--muted); }
+  .rp-card .foot { font-size: 11.5px; color: var(--muted); margin: 8px 0 0; }
+  .rp-formula { font-size: 12px; color: var(--muted); margin: 14px 0 0; }
+  .rp-formula b { color: var(--text); font-variant-numeric: tabular-nums; }
+  @media (max-width: 1100px) { .rp-tables { grid-template-columns: minmax(0, 1fr); } .rp-grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 900px) {
+    .layout.replay .detail { padding: 14px 16px 32px; }
+    .rp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .rp-tile b { font-size: 20px; }
+    .rp-row { grid-template-columns: minmax(0, 120px) minmax(0, 1fr) 28px; }
+  }
   @media (max-width: 900px) {
     /* phone: the list and the dialog are two views; the header numbers stay on the list view only */
     body.has-detail .stats, body.has-detail .outcomes { display: none; }
@@ -225,6 +274,59 @@
     .tok input#mgr-name { flex: 1; width: auto; }
     .settings .pop { right: auto; left: 0; }
   }
+  /* pilot features (web/manager_pilot.js): review queue, copilot draft, demo view, catalog status, problem dialogs */
+  .demo-link { font-size: 12px; white-space: nowrap; }
+  .layout.pl-tab .search, .layout.pl-tab .filter { display: none; }
+  .demo-link[hidden], .tok[hidden] { display: none; }
+  .demo-banner { margin: 10px 20px 0; padding: 8px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--text); font-size: 13px; font-weight: 600; }
+  .demo-banner[hidden], .alert[hidden] { display: none; }
+  .alert.budget { background: var(--err); color: #fff; font-weight: 600; }
+  body.demo #detail .reply-box, body.demo .settings { opacity: .55; }
+  .pl-head { padding: 10px 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+  .pl-head label { color: var(--muted); font-weight: 600; }
+  .pl-head select { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 8px; padding: 5px 8px; font-size: 13px; }
+  .pl-head .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pl-head .hint { color: var(--muted); margin: 0; }
+  .pl-metrics { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .pl-metrics span { display: inline-flex; gap: 4px; align-items: baseline; padding: 1px 8px; border-radius: 9px; background: var(--surface-2); white-space: nowrap; }
+  .pl-metrics b { font-variant-numeric: tabular-nums; }
+  .pl-metrics .good { background: var(--ok-soft); }
+  .rv { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--warn); border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
+  .rv.late { border-left-color: var(--err); }
+  .rv h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--warn); margin: 0 0 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .rv.late h3 { color: var(--err); }
+  .rv .q { font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
+  .rv .draft-text { padding: 8px 12px; border-radius: 10px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 8px; }
+  .rv textarea { width: 100%; min-height: 110px; resize: vertical; border: 1px solid var(--accent); background: var(--surface); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; }
+  .rv .cards { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; font-size: 13px; }
+  .rv .cards .c { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .rv .cards .c:last-child { border-bottom: 0; }
+  .rv .cards .nm { font-weight: 600; overflow-wrap: anywhere; }
+  .rv .cards .pr { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rv .cards .sub { font-size: 12px; color: var(--muted); }
+  .rv .lock { font-size: 12px; color: var(--muted); margin: -4px 0 8px; }
+  .rv .facts { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .rv .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .rv .acts .btn.danger { background: transparent; color: var(--err); border-color: var(--err); }
+  .rv .kbline { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; margin-top: 8px; }
+  .rv .kbline input[type=text] { flex: 1; min-width: 200px; border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 5px 8px; }
+  .rv .err { color: var(--err); font-size: 13px; margin-top: 6px; }
+  .rv .err:empty { display: none; }
+  .rv details.steps { margin-bottom: 8px; }
+  .copilot-note { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; font-weight: 600; color: var(--accent); }
+  .copilot-note.wait { color: var(--muted); font-weight: 400; }
+  .copilot-note .src { font-weight: 400; color: var(--muted); }
+  .pr-item { padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .pr-item .rules { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+  .pr-item .rule { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--err-soft); color: var(--err); }
+  .pr-item .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+  .cat { padding: 12px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 10px; }
+  .cat dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; margin: 0; }
+  .cat dt { color: var(--muted); }
+  .cat dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .cat .res { padding: 8px 10px; border-radius: 8px; background: var(--ok-soft); }
+  .cat .res.bad { background: var(--err-soft); }
+  .cat .res.run { background: var(--warn-soft); }
 </style>
 </head>
 <body>
@@ -237,6 +339,7 @@
       <label for="mgr-name" class="status">Имя</label>
       <input id="mgr-name" type="text" autocomplete="name" placeholder="Ваше имя" maxlength="80">
       <button class="btn ghost" type="submit">Войти</button>
+      <a class="demo-link" id="demo-link" href="manager.html?demo=1">Посмотреть экран менеджера без входа (демо)</a>
     </form>
     <span class="status" id="status" aria-live="polite"></span>
     <details class="settings" id="settings">
@@ -245,6 +348,8 @@
         <p>Проверка канала: бот пришлёт тестовое сообщение в чат менеджеров в Telegram.</p>
         <button class="btn ghost sm" type="button" id="notify-test" hidden>Тест уведомления</button>
         <p class="status" id="notify-off">Уведомления в Telegram на этом стенде не настроены.</p>
+        <p>Журнал диалогов: одна строка на сообщение, текст клиента замаскирован.</p>
+        <button class="btn ghost sm" type="button" id="export-csv">Выгрузить CSV</button>
       </div>
     </details>
   </div>
@@ -256,6 +361,7 @@
     <div class="stat" id="s-first" hidden><b id="s-first-v">-</b><span>первые слова в среднем</span></div>
     <div class="stat"><b id="s-cost">-</b><span>стоимость диалога</span></div>
     <div class="stat"><b id="s-cache">-</b><span>токенов из кэша</span></div>
+    <div class="stat" id="s-review" hidden><b id="s-review-v">-</b><span>черновиков без правок</span><small id="s-review-sub"></small></div>
   </div>
   <div class="outcomes" id="outcomes" aria-label="Чем закончились диалоги">
     <span>Итоги:</span>
@@ -269,6 +375,8 @@
   <div class="outcomes reasons" id="reasons" aria-label="Передачи менеджеру по причинам"><span>Передачи по причинам:</span></div>
   <div class="outcomes reasons" id="paths" aria-label="Доли путей ответа" hidden></div>
 </header>
+<div id="demo-banner" class="demo-banner" role="status" hidden>Демо-режим: только показательные диалоги, действия отключены. Полный доступ — по ключу из описания решения.</div>
+<div id="budget-alert" class="alert budget" role="alert" hidden></div>
 <div id="alert" class="alert" hidden></div>
 <div class="layout" id="layout">
   <aside class="queue" aria-label="Очередь">
@@ -278,6 +386,10 @@
       <button class="tab" role="tab" data-tab="all" aria-selected="false">Все диалоги<span class="n" id="n-all">0</span></button>
       <button class="tab" role="tab" data-tab="unanswered" aria-selected="false">Вопросы без ответа<span class="n" id="n-unanswered">0</span></button>
       <button class="tab" role="tab" data-tab="kb" aria-selected="false">База знаний: ответы менеджеров<span class="n" id="n-kb">0</span></button>
+      <button class="tab" role="tab" data-tab="replay" aria-selected="false">Спрос и разбор 495 обращений</button>
+      <button class="tab" role="tab" data-tab="review" aria-selected="false">Черновики на проверке<span class="n" id="n-review">0</span></button>
+      <button class="tab" role="tab" data-tab="problems" aria-selected="false">Проблемные диалоги<span class="n" id="n-problems">0</span></button>
+      <button class="tab" role="tab" data-tab="catalog" aria-selected="false">Каталог</button>
     </div>
     <div class="search"><input id="search" type="search" placeholder="Поиск: слова клиента, продукт, номер диалога" aria-label="Поиск по диалогам"></div>
     <div class="filter" id="filter"><label for="reason-filter">Причина</label><select id="reason-filter"><option value="">Все причины</option></select></div>
@@ -290,9 +402,12 @@
 <script>
   // manager.js loads with ?v=WEB_VERSION (cache busting; the constant is at the top of <head>)
   (function () {
-    var s = document.createElement("script");
-    s.src = "manager.js?v=" + WEB_VERSION;
-    document.body.appendChild(s);
+    ["manager.js", "manager_pilot.js"].forEach(function (f) {
+      var s = document.createElement("script");
+      s.src = f + "?v=" + WEB_VERSION;
+      s.async = false; // in order: manager_pilot.js uses window.PodborMgr of manager.js
+      document.body.appendChild(s);
+    });
   })();
 </script>
 </body>

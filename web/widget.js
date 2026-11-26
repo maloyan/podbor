@@ -38,7 +38,9 @@
   };
   var PATH_RU = {
     fast_exact: "быстрый путь, без модели", fast_kb: "быстрый путь, без модели", fast_operator: "быстрый путь, без модели",
-    fast_refuse: "быстрый путь, без модели", one_call: "один вызов модели", multi: "несколько шагов модели", no_model: "без модели"
+    fast_refuse: "быстрый путь, без модели", spec: "сверка списка кодом, без модели", spec_kp: "КП по списку, без модели",
+    spec_edit: "правка списка кодом, без модели", spec_answer: "уточнение списка кодом, без модели", spec_clarify: "уточнение списка кодом, без модели",
+    one_call: "один вызов модели", multi: "несколько шагов модели", no_model: "без модели"
   };
 
   // ---------- small helpers ----------
@@ -444,7 +446,26 @@
     return m;
   }
 
-  function buildStepsToggle(steps, noTotal) {
+  // the cost line of one answer (inside «Шаги агента», not a loud line): time, model calls, tokens in / out,
+  // cost in RUB, provider and model. From the `done` event, or `turn_usage` of a stored answer (app/api/turn_hooks.py)
+  function nfmt(n) { try { return new Intl.NumberFormat("ru-RU").format(n); } catch (e) { return String(n); } }
+  function costLine(u) {
+    if (!u || u.calls == null) return "";
+    var c = +u.calls || 0;
+    var parts = [];
+    if (u.ms != null && isFinite(+u.ms)) parts.push("время " + fmtMs(+u.ms));
+    parts.push(c ? "вызовов модели: " + c : "без вызова модели");
+    if (c) parts.push("токены " + nfmt(+u.tokens_in || 0) + " → " + nfmt(+u.tokens_out || 0));
+    if (u.cost_rub != null) parts.push((+u.cost_rub).toFixed(2).replace(".", ",") + " ₽");
+    var who = [u.provider, u.model].filter(function (x) { return x; }).join(" · ");
+    if (c && who) parts.push(who);
+    return parts.join(" · ");
+  }
+  function usageOf(ans, dn) {
+    if (dn && dn.usage) return Object.assign({ ms: dn.ms, model: dn.model }, dn.usage);
+    return (ans && ans.turn_usage) || null;
+  }
+  function buildStepsToggle(steps, noTotal, usage) {
     var wrap = el("div");
     if (!steps || !steps.length) return wrap;
     // the tool time only; next to the answer time chip it would read as a second, smaller answer time
@@ -464,6 +485,8 @@
       li.appendChild(el("span", "pw-st-tech", stepTech(s)));
       list.appendChild(li);
     });
+    var cl = costLine(usage);
+    if (cl) list.appendChild(el("li", "pw-st-cost", cl));
     btn.addEventListener("click", function () {
       var open = btn.getAttribute("aria-expanded") === "true";
       btn.setAttribute("aria-expanded", open ? "false" : "true");
@@ -627,7 +650,7 @@
     return /\?$/.test(t);
   }
   // a button that is a next step or a question of its own, not an answer to the agent's question
-  var NEXT_STEP_RE = /^(подготов|оформ|бер[её]м|беру|возьм|подобра|продолж|нужен друг|нужна друг|нужен вариант|показать|сравни|а есть|есть ли|ключа нет|купить|рассчита|посчита|выставить|позвать|call)/i;
+  var NEXT_STEP_RE = /^(сделать кп|уточнить позиц|подготов|оформ|бер[её]м|беру|возьм|подобра|продолж|нужен друг|нужна друг|нужен вариант|показать|сравни|а есть|есть ли|ключа нет|купить|рассчита|посчита|выставить|позвать|call)/i;
   function isNextStep(t) { t = String(t || "").trim(); return /\?$/.test(t) || NEXT_STEP_RE.test(t); }
   function textKey(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
   function cardsKey(cards) { try { return JSON.stringify(cards || []); } catch (e) { return ""; } }
@@ -637,6 +660,169 @@
     if (cards.length === 2 && window.innerWidth > 600) root.classList.add("pw-wide");
     return box;
   }
+  // ---------- specification table (app/agent/spec.py): one card, every number by the server ----------
+  var SPEC_ST = { exact: "точно", check: "проверьте", needs_unit: "уточните единицу", no_price: "цена по запросу", not_found: "нет в каталоге" };
+  function csvCell(v) {
+    var s = v == null ? "" : String(v);
+    return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function specCsv(t) {
+    // «;» and a BOM: Excel in a Russian locale opens it with the columns and the Cyrillic text right
+    var head = ["№", "Что написали", "Что найдено", "Артикул", "Количество", "Цена за единицу, руб.", "Сумма, руб.", "Статус", "Ссылка"];
+    var lines = [head.join(";")];
+    (t.rows || []).forEach(function (r) {
+      lines.push([r.n, r.client, r.name || "", r.article || "", r.qty_text || r.quantity || "",
+        r.unit_price || "", r.total || "", r.status_label || SPEC_ST[r.status] || r.status, r.url || ""].map(csvCell).join(";"));
+    });
+    if (t.exact_total) lines.push(["", "Итого по точным позициям", "", "", "", "", t.exact_total, "", ""].map(csvCell).join(";"));
+    return "﻿" + lines.join("\r\n");
+  }
+  function specTable(t) {
+    var box = el("section", "pw-spec");
+    box.setAttribute("aria-label", "Сверка списка позиций");
+    var head = el("div", "pw-spec-head");
+    head.appendChild(el("span", "pw-spec-title", "Сверка списка: " + t.n + " " + plural(t.n, "позиция", "позиции", "позиций")));
+    var c = t.counts || {};
+    var sum = el("span", "pw-spec-sum");
+    ["exact", "check", "needs_unit", "no_price", "not_found"].forEach(function (k) {
+      if (c[k]) sum.appendChild(el("span", "pw-sst pw-sst-" + k, SPEC_ST[k] + " " + c[k]));
+    });
+    head.appendChild(sum);
+    box.appendChild(head);
+    var cols = el("div", "pw-spec-cols");
+    ["№", "Позиция", "Кол-во", "Цена", "Сумма", "Статус"].forEach(function (h) { cols.appendChild(el("span", null, h)); });
+    cols.setAttribute("aria-hidden", "true");
+    box.appendChild(cols);
+    var list = el("ol", "pw-spec-rows");
+    (t.rows || []).forEach(function (r) {
+      var li = el("li", "pw-spec-row pw-row-" + r.status);
+      li.appendChild(el("span", "pw-spec-n", String(r.n)));
+      var main = el("div", "pw-spec-main");
+      var cl = el("div", "pw-spec-client");
+      cl.appendChild(el("span", "pw-spec-lbl", "Вы написали: "));
+      cl.appendChild(document.createTextNode("«" + (r.client || "") + "»"));
+      main.appendChild(cl);
+      var found = el("div", "pw-spec-found");
+      if (r.name) {
+        if (r.url && /^https?:\/\//i.test(r.url)) {
+          var a = el("a", null, r.name); a.href = r.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+          a.title = "Открыть на Store";
+          found.appendChild(a);
+        } else found.appendChild(el("span", null, r.name));
+        if (r.article) found.appendChild(el("span", "pw-spec-art", r.article));
+      } else {
+        found.appendChild(el("span", "pw-spec-none", "В каталоге не найдено"));
+      }
+      main.appendChild(found);
+      if (r.note) main.appendChild(el("div", "pw-spec-note", r.note));
+      if (r.ask) main.appendChild(el("div", "pw-spec-ask", cap(r.ask)));
+      if (r.suggestions && r.suggestions.length) main.appendChild(el("div", "pw-spec-note", "Похожие артикулы: " + r.suggestions.join(", ")));
+      if (r.hint) main.appendChild(el("div", "pw-spec-note", r.hint));
+      li.appendChild(main);
+      function num(cls, label, val) {
+        var s = el("span", "pw-spec-num " + cls);
+        s.appendChild(el("span", "pw-spec-lbl", label));
+        s.appendChild(el("span", "pw-spec-val", val));
+        return s;
+      }
+      li.appendChild(num("pw-spec-q", "Кол-во", r.qty_text || (r.quantity ? r.quantity + " шт." : "—")));
+      li.appendChild(num("pw-spec-p", "Цена", r.unit_price ? money(r.unit_price) : (r.status === "no_price" ? "по запросу" : "—")));
+      li.appendChild(num("pw-spec-t", "Сумма", r.total ? money(r.total) : "—"));
+      li.appendChild(el("span", "pw-sst pw-sst-" + r.status + " pw-spec-chip", r.status_label || SPEC_ST[r.status] || r.status));
+      list.appendChild(li);
+    });
+    box.appendChild(list);
+    if (t.overflow && t.overflow.length) {
+      box.appendChild(el("div", "pw-spec-over", "Не разобрано, передано менеджеру: " + t.overflow.length + " " +
+        plural(t.overflow.length, "позиция", "позиции", "позиций")));
+    }
+    var foot = el("div", "pw-spec-foot");
+    var tot = el("div", "pw-spec-totline");
+    tot.appendChild(el("span", null, "Итого по точным позициям"));
+    tot.appendChild(el("b", null, t.exact_total ? money(t.exact_total) : "—"));
+    foot.appendChild(tot);
+    var dl = el("a", "pw-spec-csv", "Скачать как CSV");
+    dl.href = "#";
+    dl.addEventListener("click", function (e) {
+      e.preventDefault();
+      try {
+        var blob = new Blob([specCsv(t)], { type: "text/csv;charset=utf-8" });
+        var u = URL.createObjectURL(blob);
+        var x = document.createElement("a");
+        x.href = u; x.download = "spetsifikatsiya.csv";
+        document.body.appendChild(x); x.click(); x.remove();
+        setTimeout(function () { URL.revokeObjectURL(u); }, 2000);
+      } catch (err) { /* an old browser: the table stays on the screen */ }
+    });
+    foot.appendChild(dl);
+    box.appendChild(foot);
+    return box;
+  }
+
+  // ---------- comparison of 2-3 variants (app/agent/render.py render_compare): catalog facts only ----------
+  function compareBlock(cmp) {
+    var wrap = el("div", "pw-cmp");
+    var btn = el("button", "pw-cmp-toggle", "Сравнить варианты");
+    btn.type = "button";
+    btn.setAttribute("aria-expanded", "false");
+    var body = el("div", "pw-cmp-body");
+    body.hidden = true;
+    var vs = cmp.variants || [];
+    var marks = {};
+    (cmp.marks || []).forEach(function (mk) { (marks[mk.variant] = marks[mk.variant] || []).push(mk.text); });
+    var tbl = el("table", "pw-cmp-table");
+    var thead = el("thead");
+    var hr = el("tr");
+    hr.appendChild(el("th", "pw-cmp-corner", ""));
+    vs.forEach(function (v, i) {
+      var th = el("th", null);
+      th.setAttribute("scope", "col");
+      th.appendChild(el("div", "pw-cmp-vlabel", v.label));
+      th.appendChild(el("div", "pw-cmp-vname", short(v.name, 90)));
+      (marks[i] || []).forEach(function (t) { th.appendChild(el("span", "pw-cmp-mark", t)); });
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+    var tb = el("tbody");
+    (cmp.rows || []).forEach(function (r) {
+      var tr = el("tr", r.key === "total" ? "pw-cmp-total" : null);
+      var th = el("th", null, r.label);
+      th.setAttribute("scope", "row");
+      tr.appendChild(th);
+      (r.cells || []).forEach(function (cell, i) {
+        var td = el("td", /^нет данных/.test(String(cell)) ? "pw-cmp-na" : null);
+        td.setAttribute("data-v", (vs[i] && vs[i].label) || "");
+        td.appendChild(el("span", null, String(cell)));
+        tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+    tbl.appendChild(tb);
+    // the stacked phone layout hides the header row: the variant names and marks go in a legend above
+    var legend = el("ol", "pw-cmp-legend");
+    vs.forEach(function (v, i) {
+      var li = el("li");
+      li.appendChild(el("span", "pw-cmp-vlabel", v.label));
+      li.appendChild(el("span", "pw-cmp-vname", short(v.name, 90)));
+      (marks[i] || []).forEach(function (t) { li.appendChild(el("span", "pw-cmp-mark", t)); });
+      legend.appendChild(li);
+    });
+    body.appendChild(legend);
+    body.appendChild(tbl);
+    body.appendChild(el("div", "pw-cmp-src", "Данные из карточек каталога Store; «нет данных в карточке» = в фиде этого нет."));
+    btn.addEventListener("click", function () {
+      var open = body.hidden;
+      body.hidden = !open;
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.textContent = open ? "Скрыть сравнение" : "Сравнить варианты";
+      if (open) setTimeout(function () { wrap.scrollIntoView({ block: "nearest" }); }, 30);
+    });
+    wrap.appendChild(btn);
+    wrap.appendChild(body);
+    return wrap;
+  }
+
   // opts: { firstMs, done (the `done` event), reuse: { text, textNode, cards, cardsNode } }.
   // reuse = what the stream already shows: equal text or cards stay the same DOM nodes (moved, not rebuilt),
   // so the final answer replaces the stream with no flicker; different ones are replaced.
@@ -644,7 +830,7 @@
     opts = opts || {};
     var reuse = opts.reuse || {};
     var meta = el("div", "pw-meta");
-    if (steps && steps.length) meta.appendChild(buildStepsToggle(steps, ms != null));
+    if (steps && steps.length) meta.appendChild(buildStepsToggle(steps, ms != null, usageOf(ans, opts.done)));
     if (ms != null && isFinite(ms)) {
       // speed is the shop owner's main pain (a manager answers in about 2 minutes): the answer time from `done`,
       // and the time to the first streamed words when the text came in sentences
@@ -661,6 +847,14 @@
       meta.appendChild(t);
     }
     if (meta.firstChild) m.appendChild(meta);
+    // review mode (app/api/review.py): the answer a manager checked, or the one sent by the timeout rule
+    if (ans.reviewed) {
+      var rv = el("div", "pw-reviewed" + (ans.reviewed.outcome === "auto" ? " pw-reviewed-auto" : ""));
+      rv.appendChild(svg(ICON.person));
+      rv.appendChild(el("span", null, ans.reviewed.outcome === "auto" ? "отправлено без проверки по таймауту" : "проверено менеджером"));
+      m.appendChild(rv);
+    }
+    if (ans.pending) m.classList.add("pw-pending-slot");
     if (ans.notice) {
       var ai = el("div", "pw-ai-note");
       ai.appendChild(svg(ICON.bot));
@@ -675,6 +869,17 @@
     if (cards.length) {
       if (reuse.cardsNode && reuse.cards === cardsKey(cards)) { m.appendChild(reuse.cardsNode); reuse.usedCards = true; }
       else m.appendChild(cardsBox(cards));
+    }
+    // 2-3 variants of a selection: the comparison opens under the cards (the КП choice buttons stay below)
+    if (ans.compare && ans.compare.rows && ans.compare.rows.length) m.appendChild(compareBlock(ans.compare));
+    // a pasted list of positions: ONE table card
+    if (ans.spec_table && ans.spec_table.rows) {
+      m.appendChild(specTable(ans.spec_table));
+      if (window.innerWidth > 600) root.classList.add("pw-wide");
+    }
+    // the time of the catalog prices: one line per answer with a priced card (app/api/catalog_ops.py price_time)
+    if (ans.price_time && (cards.some(hasPrice) || (ans.spec_table && ans.spec_table.rows))) {
+      m.appendChild(el("div", "pw-price-time", "Цены каталога на " + ans.price_time));
     }
     // coupon given in the answer with no priced card to show it on
     if (ans.coupon && ans.coupon.code && !ans.kp_url && !cards.some(function (c) { return c.coupon_code; })) {
@@ -1005,6 +1210,9 @@
     retireQuickReplies();
     var oldErr = log.querySelector(".pw-error");
     if (oldErr) oldErr.remove();
+    // review mode: a new question replaces the answer that waits for the manager (the server drops that draft)
+    Array.prototype.forEach.call(log.querySelectorAll(".pw-pending-slot"), function (x) { x.remove(); });
+    if (waitState === "pending") { waitState = null; store("del", PENDING_KEY); }
     addUser(text);
     return runTurn(text);
   }
@@ -1145,7 +1353,7 @@
       if (!answer.pending) serverCount++;
       // the model was down (an answer by code or a hand-off for model_unavailable): one resend of the same text
       var degraded = !!(doneEv && doneEv.degraded) || (!!answer.handoff && answer.handoff_code === "model_unavailable");
-      if (degraded) addRetry(m, text);
+      if (degraded && !answer.pending) addRetry(m, text); // a reviewed answer is not resent
       setBusy(false);
       if (answer.handoff) enterHandoff(answer.handoff_code);
       else if (answer.pending) { waitState = "pending"; store("set", PENDING_KEY, "1"); startPoll(); }
@@ -1332,8 +1540,15 @@
       serverCount = msgs.length;
       var status = (d.dialog && d.dialog.status) || d.status;
       var last = msgs[msgs.length - 1];
+      if (d.review && d.review.pending) {
+        // review mode: the answer of the last question waits for the manager; the same calm slot as after the turn
+        var ps = el("div", "pw-msg pw-msg-agent");
+        renderAnswer(ps, { text: d.review.text, pending: true }, byTurn[groups[groups.length - 1]] || []);
+        log.appendChild(ps);
+        store("set", PENDING_KEY, "1");
+      }
       if (status === "handoff") enterHandoff(d.dialog && d.dialog.handoff_code);
-      else if (store("get", PENDING_KEY)) waitState = "pending";
+      else if (store("get", PENDING_KEY) || (d.review && d.review.pending)) waitState = "pending";
       else if (last && (last.role === "user" || last.role === "client")) {
         // the page was reloaded during a turn: the answer is still on its way
         waitState = "turn";
@@ -1380,9 +1595,24 @@
         var txt = msg.text || msg.content || "";
         if (msg.role === "manager") { addManager(txt, true); got = true; }
         else if (msg.role === "assistant" || msg.role === "agent") {
+          var ans0 = msg.rendered || msg;
+          var slots = log.querySelectorAll(".pw-pending-slot");
+          var slot = slots.length ? slots[slots.length - 1] : null;
+          if (slot && (ans0.reviewed || waitState === "pending")) {
+            // review mode: the approved answer goes into the same message slot, its step log stays on top
+            var keepMeta = slot.querySelector(".pw-meta");
+            slot.textContent = "";
+            slot.classList.remove("pw-pending-slot");
+            slot.classList.add("pw-fresh");
+            renderAnswer(slot, ans0.text ? ans0 : Object.assign({}, ans0, { text: txt }), []);
+            if (keepMeta) slot.insertBefore(keepMeta, slot.firstChild);
+            Array.prototype.forEach.call(log.querySelectorAll(".pw-pending-slot"), function (x) { x.remove(); });
+            got = true;
+            return;
+          }
           // assist mode: the manager approved the agent draft and sent it; "turn": the answer of a reloaded turn
           var m = el("div", "pw-msg pw-msg-agent");
-          if (waitState !== "turn") {
+          if (waitState !== "turn" && !ans0.reviewed) {
             var role = el("div", "pw-role");
             role.appendChild(svg(ICON.person));
             role.appendChild(el("span", null, "Менеджер"));
@@ -1401,6 +1631,16 @@
         if (waitState === "pending") { store("del", PENDING_KEY); }
       }
       var status = (d.dialog && d.dialog.status) || d.status;
+      if (waitState === "pending" && !got && status === "handoff") {
+        // review mode, «Не отправлять»: the manager writes the answer himself
+        Array.prototype.forEach.call(log.querySelectorAll(".pw-pending-slot"), function (x) {
+          x.classList.remove("pw-pending-slot");
+          var t = x.querySelector(".pw-text");
+          if (t) t.textContent = "Ответ подготовит менеджер, он напишет здесь.";
+        });
+        store("del", PENDING_KEY);
+        enterHandoff(d.dialog && d.dialog.handoff_code);
+      }
       if (waitState === "handoff" && status && status !== "handoff") { waitState = null; handoffCode = null; store("del", CODE_KEY); }
       if (waitState === "handoff" && d.dialog && d.dialog.handoff_code && d.dialog.handoff_code !== handoffCode) {
         handoffCode = d.dialog.handoff_code; store("set", CODE_KEY, handoffCode);

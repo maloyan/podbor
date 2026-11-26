@@ -84,6 +84,9 @@
     offer_id: "284573", name: "SolarWinds Security Event Manager, SEM (подписка на 1 год), до 800 узлов",
     article: "ID Store 284573", price: null, unit: "за комплект", url: "https://store.softline.ru/solarwinds/101844-284573/"
   });
+  // real catalog output (app/agent/render.py render_compare, app/agent/spec.py table), generated 2026-11-27
+  var COMPARE_KES_DRWEB = {"kind": "compare", "variants": [{"label": "Вариант 1", "offer_ids": ["4986"], "name": "Kaspersky Endpoint Security для бизнеса Стандартный базовая лицензия на 1 год. Количество узлов", "url": "https://store.softline.ru/kaspersky/kl4863laqfs-4986/"}, {"label": "Вариант 2", "offer_ids": ["229556"], "name": "Доктор Веб Комплексная защита + Центр управления на 1 год на 50 ПК", "url": "https://store.softline.ru/drweb/lbw-bc-12m-50-a3-229556/"}], "rows": [{"key": "covers", "label": "Что закрывает", "cells": ["файлы", "почта, файлы"]}, {"key": "unit", "label": "Единица лицензии", "cells": ["узел (защищаемое устройство)", "рабочее место (ПК)"]}, {"key": "term", "label": "Срок", "cells": ["1 год", "1 год"]}, {"key": "kind", "label": "Тип лицензии", "cells": ["новая, коммерческая", "новая"]}, {"key": "qty", "label": "Количество", "cells": ["50 шт., цена в диапазоне 50–99", "пакет ровно на 50"]}, {"key": "unit_price", "label": "Цена за единицу", "cells": ["2 715,30 ₽ за единицу", "80 818,40 ₽ за пакет на 50"]}, {"key": "total", "label": "Итого на 50", "cells": ["135 765 ₽", "80 818,40 ₽"]}, {"key": "platform", "label": "Платформа", "cells": ["Windows", "Windows"]}, {"key": "russian", "label": "Российский вендор", "cells": ["да", "да"]}, {"key": "delivery", "label": "Поставка", "cells": ["электронная", "электронная"]}, {"key": "missing", "label": "Чего нет в комплекте", "cells": ["почта", "—"]}, {"key": "why", "label": "Почему подходит", "cells": ["защищает рабочие места и файловые серверы Windows, отдельная защита почты Exchange не входит", "закрывает и файлы, и почту: в комплект входит защита почтового сервера, российский вендор"]}], "marks": [{"variant": 1, "text": "дешевле"}, {"variant": 1, "text": "закрывает больше"}]};
+  var SPEC_ANSWER = {"text": "Сверил 6 позиций: точно 3, уточните единицу 1, цена по запросу 1, нет в каталоге 1. Итого по точным позициям: 270 043,78 ₽.", "quick_replies": ["Сделать КП на точные позиции", "Уточнить позиции «проверьте»"], "spec_table": {"kind": "spec_table", "rows": [{"n": 1, "client": "1. KL4863RAQFS - 50 шт", "status": "exact", "status_label": "точно", "name": "Kaspersky Endpoint Security для бизнеса Стандартный базовая лицензия на 1 год. Количество узлов", "article": "KL4863RAQFS", "url": "https://store.softline.ru/kaspersky/kl4863laqfs-4986/", "offer_id": "4986", "quantity": 50, "qty_text": "50 шт.", "unit_label": "узел (защищаемое устройство)", "unit_price": "2715.30", "total": "135765", "note": "цена за 1 шт. в диапазоне 50–99", "ask": null, "suggestions": [], "hint": null}, {"n": 2, "client": "2. LBW-BC-12M-25-A3 на 20 ПК", "status": "exact", "status_label": "точно", "name": "Доктор Веб Комплексная защита + Центр управления на 1 год на 25 ПК", "article": "LBW-BC-12M-25-A3", "url": "https://store.softline.ru/drweb/lbw-bc-12m-25-a3-496198/", "offer_id": "496198", "quantity": 1, "qty_text": "1 шт. (пакет на 25)", "unit_label": "рабочее место (ПК)", "unit_price": "42934.78", "total": "42934.78", "note": "пакет на 25, с запасом", "ask": null, "suggestions": [], "hint": null}, {"n": 3, "client": "3. FQC-10572 x3", "status": "exact", "status_label": "точно", "name": "Microsoft Windows 11 Pro FQC-10572, электронный ключ", "article": "FQC-10572", "url": "https://store.softline.ru/microsoft/fqc-10572-380385/", "offer_id": "380385", "quantity": 3, "qty_text": "3 шт.", "unit_label": "рабочее место (ПК)", "unit_price": "30448", "total": "91344", "note": null, "ask": null, "suggestions": [], "hint": null}, {"n": 4, "client": "4. AnyDesk Standard на 1 год — 5 рабочих мест", "status": "needs_unit", "status_label": "уточните единицу", "name": "AnyDesk (лицензия на 1 год), Standard", "article": "ID Store 402266", "url": "https://store.softline.ru/anydesk/-402266/", "offer_id": "402266", "quantity": 5, "qty_text": "5 рабочих мест (не та единица)", "unit_label": "рабочее место администратора (оператора)", "unit_price": "58008", "total": null, "note": null, "ask": "Сколько администраторов (рабочих мест оператора) нужно?", "suggestions": [], "hint": null}, {"n": 5, "client": "5. XYZ-99999-ZZ 2 шт", "status": "not_found", "status_label": "нет в каталоге", "name": null, "article": null, "url": null, "offer_id": null, "quantity": 2, "qty_text": "2 шт.", "unit_label": null, "unit_price": null, "total": null, "note": null, "ask": null, "suggestions": [], "hint": null}, {"n": 6, "client": "6. AAA-10624 10 шт", "status": "no_price", "status_label": "цена по запросу", "name": "Microsoft 365 Бизнес базовый (подписка на 1 рабочее место), на 2 месяца", "article": "AAA-10624", "url": "https://store.softline.ru/microsoft/aaa-10624-98690/", "offer_id": "98690", "quantity": 10, "qty_text": "10 шт.", "unit_label": "рабочее место (ПК)", "unit_price": null, "total": null, "note": null, "ask": null, "suggestions": [], "hint": null}], "counts": {"exact": 3, "check": 0, "needs_unit": 1, "no_price": 1, "not_found": 1}, "n": 6, "exact_total": "270043.78", "exact_total_text": "270 043,78 ₽", "overflow": []}};
   // the 5 % coupon of the dialog (app/agent/render.py): price and total after it, rounded like Decimal ROUND_HALF_UP
   function r2(x) { return (Math.round(x * 100) / 100).toFixed(2).replace(/\.00$/, ""); }
   function withCoupon(c) {
@@ -150,7 +153,7 @@
       early: [KES_STD, DRWEB_50],
       answer: ans({
         text: "Два варианта на **50 сотрудников**, Windows и почта на Exchange, лицензия на 1 год.\n- **Kaspersky Endpoint Security Стандартный**: рабочие места и файловые серверы, цена за узел.\n- **Доктор Веб Комплексная защита**: рабочие места, файлы и почта в одном пакете на 50 ПК, с центром управления.",
-        cards: [KES_STD, DRWEB_50], sources: [SRC_FEED_KES, SRC_FEED_DRWEB],
+        cards: [KES_STD, DRWEB_50], sources: [SRC_FEED_KES, SRC_FEED_DRWEB], compare: COMPARE_KES_DRWEB,
         quick_replies: ["А есть российский аналог?", "Берём оба, подготовьте КП"]
       })
     },
@@ -288,6 +291,20 @@
         })
       };
     },
+    // a pasted list of positions (app/agent/spec.py): one table by code, no model call
+    spec: {
+      label: "Проверяю артикулы в каталоге: KL4863RAQFS, LBW-BC-12M-25-A3, FQC-10572", path: "spec",
+      steps: [{ tool: "spec_check", by: "code", args: { rows: 6 }, result_summary: "сверка списка: " + SPEC_ANSWER.text, ms: 212 }],
+      answer: ans(SPEC_ANSWER)
+    },
+    speckp: {
+      label: "Готовлю черновик КП на точные позиции", path: "spec_kp",
+      steps: [{ tool: "kp_draft", by: "code", args: { items: 3 }, result_summary: "КП KP-20261127-spec, 3 поз.", ms: 140 }],
+      answer: ans({
+        text: "Черновик КП на 3 точные позиции готов: итого 270 043,78 ₽. Менеджер проверит его и пришлёт финальную версию. 3 позиции без точного совпадения передал менеджеру одним запросом: он ответит здесь, в этом чате.",
+        kp_url: "mock-kp-spec.pdf", handoff: true, handoff_code: "low_confidence"
+      })
+    },
     noprice: {
       label: "Ищу в каталоге: SolarWinds SEM, 800 узлов", path: "multi", prefetch: ["catalog_search"],
       steps: [
@@ -315,6 +332,10 @@
 
   function pickScene(text, h) {
     var t = text.toLowerCase();
+    // 2+ lines with an article or a quantity: a pasted list (the server rule of app/agent/spec.py, simplified)
+    var listLines = String(text).split(/\n|;/).filter(function (l) { return /[a-z]{2,}[\w-]*\d|\d+\s*(шт|лиц|пк|польз|мест)|\bx\d/i.test(l); });
+    if (listLines.length >= 2) return "spec";
+    if (h.stage === "spec" && /кп|оформ/.test(t)) return "speckp";
     if (/российск|отечествен|аналог/.test(t) && /office|офис/.test(t)) return "office";
     if (/российск|отечествен|аналог/.test(t)) return "russian";
     if (/(^|[^а-яё])кп([^а-яё]|$)|коммерческ/.test(t)) return "kp";
@@ -409,7 +430,7 @@
         if (a.cards.length && !/^discount/.test(name)) h.cards = a.cards.filter(function (c) { return c.price; });
         emit("answer", a);
         h.last = name;
-        if (/^(need1|need2)$/.test(name)) h.stage = name;
+        if (/^(need1|need2|spec)$/.test(name)) h.stage = name;
         else if (name !== "lowconf") h.stage = "done";
         if (a.handoff && h.status !== "handoff") { h.status = "handoff"; h.handoffAt = Date.now(); h.code = a.handoff_code; }
         storeAnswer(h, a, scene);

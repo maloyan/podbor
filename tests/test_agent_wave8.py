@@ -405,7 +405,9 @@ def test_kp_delivery_row_from_feed_and_kb():
 def test_widget_queue_is_one_line_and_version_bumped():
     js = (ROOT / "web" / "widget.js").read_text(encoding="utf-8")
     assert "pw-queue-line" in js
-    assert 'WEB_VERSION = "w8-' in (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    import re
+    ver = re.search(r'WEB_VERSION = "w(\d+)-', (ROOT / "web" / "index.html").read_text(encoding="utf-8"))
+    assert ver and int(ver.group(1)) >= 8  # bumped at wave 8 and after
     assert "российский разработчик" not in (ROOT / "web" / "mock.js").read_text(encoding="utf-8")
 
 

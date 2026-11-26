@@ -5,6 +5,8 @@
 (function () {
   "use strict";
   var MOCK = /[?&]mock=1\b/.test(location.search);
+  // ?demo=1: the read-only demo view (GET /api/manager/demo/*, seeded demonstration dialogs only, no token)
+  var DEMO = !MOCK && /[?&]demo=1\b/.test(location.search);
   var API = "";
   var TOKEN_KEY = "podbor.manager_token";
   var POLL_MS = 5000;
@@ -123,6 +125,10 @@
   }
   function api(method, path, body) {
     if (MOCK) return loadMock().then(function () { return window.PodborMock.manager(method, path, body); });
+    if (DEMO) {
+      if (method !== "GET") return Promise.reject(new Error("демо-режим: действия отключены"));
+      path = path.replace(/^\/api\/manager\//, "/api/manager/demo/");
+    }
     var h = { "X-Manager-Token": store("get", TOKEN_KEY) || "" };
     if (body) h["Content-Type"] = "application/json";
     return fetch(API + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
@@ -356,6 +362,9 @@
   }
 
   function renderList() {
+    if (state.tab === "replay") { renderCounts(); return; } // the replay view lives in #detail (renderReplay)
+    // tabs «На проверке», «Проблемные диалоги», «Каталог» (web/manager_pilot.js)
+    if (window.PodborPilot && window.PodborPilot.owns(state.tab)) { renderCounts(); window.PodborPilot.renderList(state.tab, $("list")); return; }
     renderCounts();
     renderFilter();
     var list = $("list");
@@ -505,7 +514,7 @@
       box.appendChild(k);
     }
 
-    if (d.draft && d.draft.text) {
+    if (d.draft && d.draft.text && !d.draft.review) { // a review-mode draft: the panel of web/manager_pilot.js
       // AGENT_MODE=assist: the agent answer waits here; the manager sends it.
       var dr = el("div", "kp");
       var dt = el("div", "kp-text");
@@ -591,6 +600,7 @@
         if (m.sources && m.sources.length) extra.push("источник: " + m.sources.map(function (s) { return s.title || s; }).join(", "));
         if (m.kp_url) extra.push("приложен черновик КП");
         if (m.handoff) extra.push("передан менеджеру");
+        if (m.reviewed) extra.push(m.reviewed.outcome === "auto" ? "отправлено без проверки по таймауту" : "проверено менеджером" + (m.reviewed.outcome === "edited" ? " (с правкой)" : "") + (m.reviewed.by ? ": " + m.reviewed.by : ""));
         if (extra.length) w.appendChild(el("div", "extra", extra.join(" · ")));
         var st = m.steps || (!taken[turn] ? byTurn[turn] : null) || [];
         taken[turn] = true;
@@ -689,6 +699,8 @@
       var all = box.querySelectorAll("details.steps");
       for (var i = all.length - 1; i >= 0; i--) { if (all[i].querySelector("li")) { all[i].open = true; break; } }
     }
+    // review panel of a waiting draft, the copilot draft reply, the demo lock (web/manager_pilot.js)
+    if (window.PodborPilot) window.PodborPilot.afterDetail(d, box);
   }
 
   // «Взять в работу» / «Вернуть в очередь»: 6-8 managers share one queue; the name comes from the header field
@@ -1027,6 +1039,203 @@
     loadDialog(id).then(function () { $("detail").scrollTop = 0; if (window.innerWidth <= 900) window.scrollTo(0, 0); }, function (e) { alertMsg("Диалог не загружен: " + e.message); });
   }
 
+  // ---------- tab «Спрос и разбор 495 обращений»: GET /api/manager/replay (eval/replay_summary.json) ----------
+  // Numbers, record ids, codes and catalog names only: the text of the requests never reaches this screen.
+  var RP_OUT = [["offer", "подбор с ценой"], ["kb", "ответ из базы знаний"], ["question", "уточняющий вопрос"],
+    ["refusal", "не по теме"], ["handoff", "менеджеру"], ["other", "прочее"]];
+  function rpGroup(k) { return k === "unpriced_card" || k === "degraded" || k === "error" ? "other" : k; }
+  function rpPct(n, d) { return d ? Math.round(100 * n / d) + " %" : "-"; }
+  function rpSec(v) { return v == null ? "-" : String((+v).toFixed(1)).replace(".", ",") + " с"; }
+  function rpNum(v) { try { return new Intl.NumberFormat("ru-RU").format(v); } catch (e) { return String(v); } }
+  function rpLink(text, url) {
+    if (!url || !/^https:\/\/[a-z0-9.-]*softline\.ru\//.test(url)) return el("span", null, text);
+    var a = el("a", null, text);
+    a.href = url; a.target = "_blank"; a.rel = "noopener";
+    return a;
+  }
+  function rpBar(parts, total) {
+    var bar = el("div", "rp-bar");
+    parts.forEach(function (p) {
+      if (!p[1]) return;
+      var i = el("i", "oc-" + p[0]);
+      i.style.width = (100 * p[1] / total) + "%";
+      i.title = p[2] + ": " + p[1];
+      bar.appendChild(i);
+    });
+    return bar;
+  }
+  function rpTable(head, rows) {
+    var t = el("table", "rp-t");
+    var tr = el("tr");
+    head.forEach(function (h, i) { var th = el("th", i === head.length - 1 ? "n" : null, h); tr.appendChild(th); });
+    var th0 = el("thead"); th0.appendChild(tr); t.appendChild(th0);
+    var tb = el("tbody");
+    rows.forEach(function (r) {
+      var row = el("tr");
+      r.forEach(function (c, i) {
+        var td = el("td", i === r.length - 1 ? "n" : null);
+        if (c && c.nodeType) td.appendChild(c); else td.textContent = c == null ? "" : String(c);
+        row.appendChild(td);
+      });
+      tb.appendChild(row);
+    });
+    t.appendChild(tb);
+    return t;
+  }
+  function rpName(main, sub, url) {
+    var w = el("span");
+    w.appendChild(rpLink(main, url));
+    if (sub) w.appendChild(el("span", "v", sub));
+    return w;
+  }
+  function renderReplay(s) {
+    var box = $("detail");
+    box.textContent = "";
+    var rp = el("div", "rp");
+    box.appendChild(rp);
+    if (!s || !s.n) {
+      rp.appendChild(el("h2", null, "Спрос и разбор 495 обращений"));
+      rp.appendChild(el("p", "what", s && s.detail ? s.detail : MOCK ? "В демо-режиме без сервера разбора нет." : "Разбора обращений на этом стенде нет."));
+      return;
+    }
+    var n = s.n, run = s.run || {}, oc = s.outcomes || {}, tm = s.time_s || {}, f = s.facts || {}, d = s.demand || {};
+    var h = el("h2", null, "Спрос и разбор " + (s.total_records || 495) + " обращений");
+    if (s.sample) h.appendChild(el("span", "sample", "выборка " + n + " из " + (s.total_records || 495)));
+    rp.appendChild(h);
+    rp.appendChild(el("p", "what", "Исторические обращения из данных задачи, первый вопрос клиента, прогон " + dateRu(run.date) +
+      ", модель " + (run.model || "-") + ", код " + (run.commit || "-") + "; текст обращений на стенде не хранится."));
+
+    var tiles = el("div", "rp-tiles");
+    function tile(big, label, small, cls) {
+      var t = el("div", "rp-tile" + (cls ? " " + cls : ""));
+      t.appendChild(el("b", null, big)); t.appendChild(el("span", null, label));
+      if (small) t.appendChild(el("small", null, small));
+      tiles.appendChild(t);
+    }
+    tile(rpNum(n), "обращений проиграно", s.sample ? "выборка по всем файлам данных" : "все обращения из данных задачи");
+    tile(rpPct(s.answered_without_manager, n), "ответ сразу, без менеджера",
+      "закрыто в первом ответе " + rpPct(s.closed_first_turn, n) + (s.followup ? ", за два хода " + rpPct(s.followup.closed_in_two_turns, n) : ""), "good");
+    tile(rpSec(tm.answer_p50), "медиана полного ответа", "сейчас около 2 минут · первый шаг " + rpSec(tm.first_step_p50) + " · p90 " + rpSec(tm.answer_p90));
+    var bad = (f.wrong || 0) + (f.invented || 0);
+    tile(bad + " из " + rpNum(f.stated || 0), "неверных фактов в карточках", f.checked ? "цена, артикул, ссылка, сумма сверены с фидом кодом" : "проверка по фиду не запускалась", bad ? null : "good");
+    rp.appendChild(tiles);
+
+    var grid = el("div", "rp-grid");
+    var c1 = el("div", "rp-card");
+    c1.appendChild(el("h3", null, "Чем закончился первый ответ, по категориям заказчика"));
+    c1.appendChild(el("p", "sub", "Категории из разметки данных задачи; доля ответов каждого вида"));
+    var lg = el("div", "rp-legend");
+    RP_OUT.forEach(function (o) { var sp = el("span"); sp.appendChild(el("i", "oc-" + o[0])); sp.appendChild(document.createTextNode(o[1])); lg.appendChild(sp); });
+    c1.appendChild(lg);
+    Object.keys(s.by_category || {}).forEach(function (cat) {
+      var v = s.by_category[cat], g = {};
+      Object.keys(v).forEach(function (k) { if (k !== "n") g[rpGroup(k)] = (g[rpGroup(k)] || 0) + v[k]; });
+      var row = el("div", "rp-row");
+      var lb = el("span", "lbl", cat); lb.title = cat;
+      row.appendChild(lb);
+      row.appendChild(rpBar(RP_OUT.map(function (o) { return [o[0], g[o[0]] || 0, o[1]]; }), v.n));
+      row.appendChild(el("span", "num", String(v.n)));
+      c1.appendChild(row);
+    });
+    grid.appendChild(c1);
+    var c2 = el("div", "rp-card");
+    c2.appendChild(el("h3", null, "Почему передано менеджеру"));
+    var hr = s.handoff_reasons || {}, hmax = 0;
+    Object.keys(hr).forEach(function (k) { hmax = Math.max(hmax, hr[k]); });
+    c2.appendChild(el("p", "sub", (oc.handoff || 0) + " из " + n + " обращений, по коду причины"));
+    Object.keys(hr).forEach(function (k) {
+      var row = el("div", "rp-reason");
+      row.appendChild(el("span", null, REASON_RU[k] || k));
+      var bar = el("div", "rp-bar"), i = el("i");
+      i.style.width = (100 * hr[k] / (hmax || 1)) + "%";
+      bar.appendChild(i); row.appendChild(bar);
+      row.appendChild(el("span", "num", String(hr[k])));
+      c2.appendChild(row);
+    });
+    if (!Object.keys(hr).length) c2.appendChild(el("p", "sub", "Передач нет"));
+    if (s.followup) {
+      c2.appendChild(el("p", "foot", "Второй ход клиента по правилу (10 лицензий, новая, 1 год, юрлицо): после уточнения закрыто " +
+        s.followup.closed + " из " + s.followup.n + "."));
+    }
+    grid.appendChild(c2);
+    rp.appendChild(grid);
+
+    var tabs = el("div", "rp-tables");
+    var t1 = el("div", "rp-card");
+    t1.appendChild(el("h3", null, "Спрашивают, а цены нет"));
+    t1.appendChild(el("p", "sub", "Потерянная выручка: добавьте цену в фид, и агент продаст сам · " + (d.no_price_requests || 0) + " обращ."));
+    var np = (d.no_price || []).slice(0, 30);
+    if (np.length) t1.appendChild(rpTable(["Линейка", "Раз"], np.map(function (r) {
+      return [rpName(r.name || r.vendor || "-", r.name ? r.vendor : "вендор, линейка не названа", r.url), r.count];
+    })));
+    else t1.appendChild(el("p", "sub", "Таких обращений нет"));
+    var gaps = d.feed_gaps || [];
+    if (gaps.length) {
+      var gp = el("p", "foot", "Страницы магазина, которых нет в фиде: " + (d.feed_gap_requests || gaps.length) + " обращ. ");
+      gaps.slice(0, 5).forEach(function (g, i) {
+        if (i) gp.appendChild(document.createTextNode(", "));
+        gp.appendChild(rpLink(g.url.replace(/^https:\/\/store\.softline\.ru/, ""), g.url));
+      });
+      t1.appendChild(gp);
+    }
+    tabs.appendChild(t1);
+    var t2 = el("div", "rp-card");
+    t2.appendChild(el("h3", null, "Спрашивают, а в каталоге нет"));
+    t2.appendChild(el("p", "sub", "Продукты вне фида и их класс; агент предлагает продукты того же класса из каталога"));
+    var out = d.outside || [];
+    if (out.length) t2.appendChild(rpTable(["Продукт", "Раз"], out.map(function (r) {
+      return r.kind === "outside" ? [rpName(r.product, [r.vendor, r.class_title].filter(Boolean).join(" · ")), r.count]
+        : [rpName(r.vendor, "вендор есть, такого продукта нет"), r.count];
+    })));
+    else t2.appendChild(el("p", "sub", "Таких обращений нет"));
+    if (d.not_in_catalog_unnamed) t2.appendChild(el("p", "foot", "Ещё " + d.not_in_catalog_unnamed + " обращ. «нет в каталоге» без названия из справочников каталога."));
+    tabs.appendChild(t2);
+    var t3 = el("div", "rp-card");
+    t3.appendChild(el("h3", null, "Частые вопросы без ответа в базе знаний"));
+    t3.appendChild(el("p", "sub", (d.kb_no_answer || 0) + " обращ. без ответа в базе: дополните базу ответами менеджеров"));
+    var miss = d.kb_no_answer_by_category || {};
+    var mk = Object.keys(miss).sort(function (a, b) { return miss[b] - miss[a]; });
+    if (mk.length) t3.appendChild(rpTable(["Категория", "Раз"], mk.map(function (k) { return [k, miss[k]]; })));
+    var kt = (d.kb_topics || []).slice(0, 8);
+    if (kt.length) {
+      t3.appendChild(el("p", "sub", "Темы, на которые база ответила:"));
+      t3.appendChild(rpTable(["Тема", "Раз"], kt.map(function (r) { return [rpName(r.title || r.id, r.id), r.count]; })));
+    }
+    tabs.appendChild(t3);
+    rp.appendChild(tabs);
+
+    var mt = s.manager_time || {}, inp = mt.inputs || {};
+    var fm = el("p", "rp-formula");
+    fm.appendChild(document.createTextNode("Время менеджеров, формула, не обещание: закрыто без менеджера "));
+    fm.appendChild(el("b", null, String(mt.closed_without_manager || 0)));
+    fm.appendChild(document.createTextNode(" × " + (inp.minutes_per_request || 30) + " мин на обращение (оценка заказчика) = "));
+    fm.appendChild(el("b", null, rpNum(Math.round((mt.manager_minutes_saved || 0) / 60)) + " ч"));
+    fm.appendChild(document.createTextNode("; ответ сразу "));
+    fm.appendChild(el("b", null, String(mt.answered_at_once || 0)));
+    fm.appendChild(document.createTextNode(" × " + (inp.first_answer_wait_min || 2) + " мин ожидания = "));
+    fm.appendChild(el("b", null, rpNum(mt.wait_minutes_removed || 0) + " мин"));
+    var cost = s.cost_rub || {};
+    fm.appendChild(document.createTextNode(" клиентского ожидания. Модель: " + String(cost.per_request != null ? (+cost.per_request).toFixed(2).replace(".", ",") : "-") +
+      " ₽ на обращение, без вызова модели " + rpPct(Math.round((s.no_model_share || 0) * 1000), 1000) + "."));
+    rp.appendChild(fm);
+  }
+  function openReplay() {
+    state.current = null; state.currentJson = "";
+    $("layout").classList.add("replay"); $("layout").classList.remove("has-detail"); document.body.classList.remove("has-detail");
+    renderList();
+    $("detail").textContent = "";
+    $("detail").appendChild(el("div", "placeholder", "Загружаю разбор обращений…"));
+    api("GET", "/api/manager/replay").then(function (s) { if (state.tab === "replay") renderReplay(s); }, function (e) {
+      if (state.tab !== "replay") return;
+      renderReplay({ detail: e.auth ? "Неверный токен." : e.status === 404 ? e.message : "Разбор не загрузился: " + e.message });
+    });
+  }
+  function closeReplay() {
+    $("layout").classList.remove("replay");
+    $("detail").textContent = "";
+    $("detail").appendChild(el("div", "placeholder", "Выберите диалог слева"));
+  }
+
   // ---------- poll ----------
   var pollTimer = null;
   function refresh() {
@@ -1051,8 +1260,9 @@
       state.dialogs = items(r[2]).map(normRow);
       state.unanswered = items(r[3]).map(function (u) { return Object.assign({}, u, { created_at: iso(u.created_at || u.ts) }); });
       state.kb = items(r[4]);
+      if (window.PodborPilot) window.PodborPilot.onRefresh(r[0]);
       renderList();
-      $("status").textContent = (MOCK ? "мок-режим · " : "") + "обновлено " + new Date().toLocaleTimeString("ru-RU");
+      $("status").textContent = (MOCK ? "мок-режим · " : DEMO ? "демо-режим · " : "") + "обновлено " + new Date().toLocaleTimeString("ru-RU");
       if (openId) {
         var id = decodeURIComponent(openId);
         openId = null;
@@ -1075,8 +1285,11 @@
   // ---------- wire ----------
   Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) {
     t.addEventListener("click", function () {
+      var was = state.tab;
       state.tab = t.getAttribute("data-tab");
       Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (x) { x.setAttribute("aria-selected", x === t ? "true" : "false"); });
+      if (state.tab === "replay") { openReplay(); return; }
+      if (was === "replay") closeReplay();
       renderList();
     });
   });
@@ -1145,6 +1358,16 @@
       x.setAttribute("aria-selected", x.getAttribute("data-tab") === "all" ? "true" : "false");
     });
   }
-  if (MOCK || store("get", TOKEN_KEY)) startPoll();
+  // the shared helpers of the pilot features (web/manager_pilot.js loads after this file)
+  window.PodborMgr = { api: api, el: el, $: $, state: state, select: select, refresh: refresh, renderList: renderList,
+    money: money, alertMsg: alertMsg, myName: myName, richText: richText, isHandoff: isHandoff, mock: MOCK, demo: DEMO,
+    loadDialog: loadDialog, reasonRu: REASON_RU, confChip: confChip, when: when };
+  if (DEMO) {
+    document.body.classList.add("demo");
+    $("demo-banner").hidden = false;
+    $("tok-form").hidden = true;
+    $("demo-link").hidden = true;
+  }
+  if (MOCK || DEMO || store("get", TOKEN_KEY)) startPoll();
   else alertMsg("Введите токен менеджера, чтобы открыть очередь.");
 })();

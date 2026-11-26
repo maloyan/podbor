@@ -312,12 +312,25 @@ def reply(request: Request, dialog_id: str, body: Reply, x_manager_name: str | N
         if not draft:
             raise HTTPException(409, "нет черновика")
         text = body.text or draft["text"]
+        if draft.get("review"):  # review mode: the same path as «Отправить» of the review queue (number guard, log)
+            from app.api import review  # noqa: PLC0415
+            edited = " ".join(text.split()) != " ".join((draft.get("text") or "").split())
+            if edited and review.foreign_number(text, draft):
+                raise HTTPException(422, review.NUMBER_REFUSED.format(num=review.foreign_number(text, draft)))
+            review.deliver(st, dialog_id, draft, text, "edited" if edited else "sent",
+                           (body.author or x_manager_name or "менеджер")[:80])
+            return {"ok": True, "outcome": "edited" if edited else "sent"}
         rendered = {k: v for k, v in draft.items() if k != "meta"}
         rendered["text"] = text
         st.add_message(dialog_id, "assistant", text, meta={**draft.get("meta", {}), "rendered": rendered,
                                                            "approved_by_manager": True})
         st.set_draft(dialog_id, None)
     elif body.text:
+        if (d["draft"] or {}).get("review"):  # review mode: the manager wrote his own reply = the draft is rejected
+            from app.api import opsdb  # noqa: PLC0415
+            st.set_draft(dialog_id, None)
+            opsdb.execute(st, "UPDATE review_log SET outcome='rejected', decided=?, author=? WHERE dialog_id=? AND "
+                              "outcome='pending'", (time.time(), (x_manager_name or "")[:80] or None, dialog_id))
         st.add_message(dialog_id, "manager", body.text)
     else:
         raise HTTPException(422, "нужен text или send_draft")
@@ -384,4 +397,13 @@ async def notify_test(request: Request):
 
 @router.get("/stats", dependencies=[Depends(require_token)])
 def stats(request: Request):
-    return _agent(request).store.stats()
+    st = _agent(request).store
+    out = st.stats()
+    try:  # pilot exit numbers (review mode) and the daily spend cap
+        from app.api import budget, review  # noqa: PLC0415
+        review.auto_send_due(st)
+        out["review"] = review.stats(st)
+        out["budget"] = budget.status(st)
+    except Exception:  # noqa: BLE001  a store without the dialog database (tests with fakes)
+        pass
+    return out

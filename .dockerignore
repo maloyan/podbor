@@ -9,7 +9,9 @@
 **/*.pyc
 var
 data
-eval
+eval/*
+!eval/replay_summary.json
+!eval/attacks_summary.json
 docs
 *.sqlite
 *.db

@@ -167,6 +167,12 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         status = getattr(a.llm, "status", None)
         if callable(status):  # app/agent/failover.py: the provider chain and the providers marked down
             out["llm_chain"] = status()
+        from app.api import budget, catalog_ops  # noqa: PLC0415  (freshness of the catalog, daily spend cap)
+        try:
+            out["catalog"] = catalog_ops.public_status()
+            out["budget"] = budget.status(a.store)
+        except Exception as e:  # noqa: BLE001  the health answer never fails on a status block
+            log.warning("healthz status block failed: %s", e)
         return out
 
     @app.post("/api/chat")
@@ -185,8 +191,11 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         if did and not key_allows(a.store, did, sent_key(request, body.dialog_key)):
             raise HTTPException(403, NO_ACCESS)
 
+        from app.api import budget, turn_hooks  # noqa: PLC0415  (review mode, cost, price time, copilot)
+        budget.ensure_guard(a)
+
         async def stream():
-            async for ev in a.run_turn(did, msg, body.page_url):
+            async for ev in turn_hooks.wrap(a, did, a.run_turn(did, msg, body.page_url)):
                 yield ev.sse()
 
         return StreamingResponse(stream(), media_type="text/event-stream",
@@ -205,6 +214,9 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         out = await a.call_operator(dialog_id, via="button")
         if out is None:
             raise HTTPException(404, "нет диалога")
+        from app.api import copilot  # noqa: PLC0415  (draft reply for the manager, after the hand-off is stored)
+        if copilot.eager():
+            copilot.schedule(a, dialog_id)
         return {"ok": True, "dialog_id": dialog_id, "status": "handoff", **out}
 
     @app.get("/api/dialogs/{dialog_id}")
@@ -216,6 +228,8 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         raw = is_manager(request)
         if not raw and not st.check_key(dialog_id, sent_key(request)):
             raise HTTPException(403, NO_ACCESS)
+        from app.api import review  # noqa: PLC0415  (REVIEW_AUTO_SEND_MIN: drafts past the timeout go out now)
+        review.auto_send_due(st)
         d = st.get(dialog_id)
         if not d:
             raise HTTPException(404, "нет диалога")
@@ -227,8 +241,11 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
             for s_ in steps:
                 s_["args"] = _mask_args(s_["args"])
         public = {k: d.get(k) for k in ("id", "status", "created", "updated", "handoff_code", "confidence")}
-        return {"dialog": public, "status": public_status(d), "messages": msgs, "slots": d["slots"], "steps": steps,
-                "masked": not raw, "kp_customer": kp_customer.public_customer(kp_customer.get_customer(st, dialog_id))}
+        out = {"dialog": public, "status": public_status(d), "messages": msgs, "slots": d["slots"], "steps": steps,
+               "masked": not raw, "kp_customer": kp_customer.public_customer(kp_customer.get_customer(st, dialog_id))}
+        if (d.get("draft") or {}).get("review"):  # an answer waits for the manager: the widget shows the calm state
+            out["review"] = {"pending": True, "text": review.pending_text(), "sla_min": review.sla_min()}
+        return out
 
     @app.get("/version")
     def version():
@@ -253,10 +270,21 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         return FileResponse(kp_customer.kp_path(a, kp), media_type="application/pdf", filename=f"KP_{kp_id}.pdf",
                             headers={"Cache-Control": "no-cache"})
 
+    from app.api import catalog_ops, copilot, demo, mgr_tools, review  # noqa: PLC0415  (pilot features)
+    app.include_router(demo.router)  # read-only demo of the manager screen, before the manager routes
+    app.include_router(review.router)
+    app.include_router(copilot.router)
+    app.include_router(catalog_ops.router)
+    app.include_router(mgr_tools.router)
+    catalog_ops.start_scheduler()  # FEED_REFRESH_EVERY_H > 0: the daily feed refresh in this process
     app.include_router(manager.router)
     app.include_router(kp_customer.router)
+    from app.api.analytics import router as analytics_router  # noqa: PLC0415  (replay of the 495 requests, docs/REPLAY.md)
+    app.include_router(analytics_router)
     from app.webim.adapter import router as webim_router  # noqa: PLC0415  (Webim external bot, docs/WEBIM.md)
     app.include_router(webim_router)
+    from app.api.proof import router as proof_router  # noqa: PLC0415  (/proof: scripted-model checks, docs/GUARDS.md)
+    app.include_router(proof_router)
     web = Path(web_dir)
     web.mkdir(parents=True, exist_ok=True)
     app.mount("/", NoCacheStaticFiles(directory=str(web), html=True), name="web")
