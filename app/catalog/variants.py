@@ -47,7 +47,8 @@ _ORG_TEXT = {"commercial": "для коммерческих организаци
              "nonprofit": "для НКО", "home": "для дома"}
 _DIM_TEXT = {"edition": "редакция", "license_kind": "тип лицензии", "band": "количество", "term_months": "срок",
              "support_level": "уровень техподдержки", "support_months": "срок техподдержки", "purpose": "назначение",
-             "arch": "архитектура", "org_type": "тип организации", "delivery": "поставка", "variant": "вариант"}
+             "arch": "архитектура", "org_type": "тип организации", "delivery": "поставка", "variant": "вариант",
+             "client_type": "тип клиента"}
 
 
 def _norm_slot(name: str, value):
@@ -112,6 +113,10 @@ def _value(o: Offer, dim: str):
 def _match(o: Offer, dim: str, v) -> bool:
     if dim == "edition":
         return _edition_match(o, v)
+    if dim == "org_type" and v == "commercial":
+        # The feed names the organisation type only for some offers (Dr.Web «Комплексная защита»: 1 of 46 packs says
+        # «коммерческая»). An offer with no type is the ordinary commercial licence, not a different product.
+        return o.org_type in (None, "commercial")
     if dim in ("support_level", "purpose", "arch"):
         have = (getattr(o, dim) or "").lower()
         want = str(v).lower()
@@ -150,9 +155,31 @@ def value_text(dim: str, v) -> str:
     return str(v)
 
 
+def client_type(value) -> str | None:
+    """The client's type in the feed's words of the param «Пользователь»: Физлицо | Юрлицо | НКО."""
+    v = str(value or "").strip().lower()
+    if not v:
+        return None
+    if re.search(r"физ|частн|самозанят|дом", v):
+        return "Физлицо"
+    if re.search(r"нко|некоммерч", v):
+        return "НКО"
+    if re.search(r"юр|ооо|\bао\b|\bип\b|компан|организац", v):
+        return "Юрлицо"
+    return None
+
+
 def _apply_slots(offers: list[Offer], slots: dict):
-    """Filter by the given slots. Return (offers, failed_slot, value, values_before_fail)."""
+    """Filter by the given slots. Return (offers, failed_slot, value, values_before_fail).
+    client_type («физлицо», «самозанятый», «юрлицо»): offers whose «Пользователь» param names other client types only
+    are dropped; offers that do not state it stay."""
     rem = offers
+    ct = client_type(slots.get("client_type"))
+    if ct:
+        keep = [o for o in rem if not o.client_types or ct in o.client_types]
+        if not keep:
+            return rem, "client_type", slots.get("client_type"), sorted({t for o in rem for t in o.client_types})
+        rem = keep
     for dim in SLOT_ORDER:
         v = _norm_slot(dim, slots.get(dim))
         if v is None:
@@ -243,7 +270,49 @@ def _by_quantity(offers: list[Offer], q: int):
 
 
 def _open_dims(offers: list[Offer]) -> list[str]:
-    return [d for d in ASK_ORDER if len(_distinct(offers, d)) > 1]
+    out = []
+    for d in ASK_ORDER:
+        vals = _distinct(offers, d)
+        if d == "org_type":
+            vals = list(dict.fromkeys("commercial" if v is None else v for v in vals))  # unknown = commercial
+        if len(vals) > 1:
+            out.append(d)
+    return out
+
+
+def coverage(o: Offer | None, want: int | None, covers: int | None) -> str | None:
+    """How a priced offer covers the client's seats: exact (a pack of exactly that size), reserve (a bigger pack),
+    band (a per-seat band or tier that holds the quantity), None (goods, no quantity, or unknown seats)."""
+    if o is None or not want or covers is None:
+        return None
+    if o.price_unit == "per_pack":
+        return "exact" if covers == want else ("reserve" if covers > want else None)
+    lo, hi = qty_bounds(o)
+    if o.qty_max is not None and hi > lo or (o.qty_max is None and lo > 1):
+        return "band"
+    return "exact" if covers == want else None
+
+
+def coverage_text(res: PickResult, want: int | None) -> str:
+    """One sentence for the client about pack coverage (empty for bands and goods)."""
+    if res.coverage == "exact" and res.price_unit == "per_pack":
+        return f"Пакет ровно на {want}: точное совпадение."
+    if res.coverage == "reserve":
+        return f"Пакет на {res.covers} покрывает {want} с запасом (+{res.covers - want})."
+    return ""
+
+
+def with_coverage(res: PickResult, want: int | None) -> PickResult:
+    """Set res.coverage (and of its candidates) and add the coverage sentence to explain once."""
+    if not want:
+        return res
+    for r in [res, *res.candidates]:
+        if r.offer is not None and r.status in ("exact", "no_price"):
+            r.coverage = coverage(r.offer, int(want), r.covers)
+            t = coverage_text(r, int(want))
+            if t and t not in r.explain:
+                r.explain = f"{r.explain} {t}".strip()
+    return res
 
 
 def _rank(o: Offer):
@@ -651,6 +720,13 @@ def _pick_choice(cat: "Catalog", line, rem: list[Offer], fits: dict, q_eff, note
     ranked = sorted(rem, key=_rank, reverse=True)
     best = ranked[0]
     twins = {o.display_name for o in ranked if _rank(o) == _rank(best)}
+    if len(twins) > 1 and not slots.get("edition"):
+        # «… + Сертификат ФСТЭК» next to the plain licence with the same slots: the plain licence is the default
+        plain = [o for o in ranked if not _CERT_ADDON.search(o.name)]
+        if plain and len(plain) < len(ranked):
+            ranked = plain
+            best = ranked[0]
+            twins = {o.display_name for o in ranked if _rank(o) == _rank(best)}
     if len(twins) > 1:
         cands = _candidates([o for o in ranked if _rank(o) == _rank(best)], fits, None)
         q_eff = q_eff if q_eff is not None else (cands[0].quantity if cands else None)
@@ -667,6 +743,9 @@ def _pick_choice(cat: "Catalog", line, rem: list[Offer], fits: dict, q_eff, note
         head.append(f"срок {term_label(best.term_months)}")
 
     return priced(best, qty, cov, explain_head=", ".join(head) + ".", note=note)
+
+
+_CERT_ADDON = re.compile(r"\+\s*сертификат\w* фстэк", re.I)
 
 
 def platform_filter(offers: list[Offer], platform: list[str] | None) -> tuple[list[Offer], int]:
@@ -725,7 +804,7 @@ def pick_offer(cat: "Catalog", line_id: str, *, quantity: int | None = None, fam
         res.nearest["lines"] = [h.title for h in same_vendor]
         res.nearest["line_ids"] = [h.line_id for h in same_vendor]
         res.explain += " Линейки производителя в фиде: " + "; ".join(res.nearest["lines"][:8]) + "."
-    return res
+    return with_coverage(res, quantity)
 
 
 def price_offer(cat: "Catalog", offer_id: str, quantity: int | None = None) -> PickResult:
@@ -738,7 +817,7 @@ def price_offer(cat: "Catalog", offer_id: str, quantity: int | None = None) -> P
         return priced(o, qty, cov)
     f = fit(o, int(quantity))
     if f:
-        return priced(o, f[0], f[1])
+        return with_coverage(priced(o, f[0], f[1]), quantity)
     lo, hi = qty_bounds(o)
     pool = cat._offers_of(o.line_id)
     for sib in _family_lines(cat, o.line_id):

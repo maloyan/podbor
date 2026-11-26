@@ -73,6 +73,17 @@ BUCKETS_W6 = [
     ("kts_biz_all", r"Kaspersky Total Security для бизнеса", None),
 ]
 IDS_W6 = {"377116", "353874", "380385", "380389", "503755", "490128", "490129", "490130"}
+# Fix wave 7 (owner-juror facts): MDaemon add-on lines next to the server, Dr.Web packs for 50 and 60 seats.
+BUCKETS_W7 = [
+    ("mdaemon_activesync", r"^MDaemon Technologies.*MDaemon ActiveSync \(лицензия на 1 год\)", 6),
+    ("mdaemon_connector", r"^MDaemon Technologies.*MDaemon Connector for Outlook \(лицензия на 1 год\)", 6),
+    ("mdaemon_av", r"^MDaemon Technologies.*MDaemon AntiVirus \(лицензия на \d года?\)", 6),
+    ("msi_board", r"Материнская плата MSI", 3),
+]
+IDS_W7 = {"229556", "229557", "521938", "5320", "535670", "411567", "298568", "313567", "439345",
+          # items 9-15: remote access units, school antivirus for 150 seats, Revit with no price
+          "402265", "402266", "402267", "173820", "173821", "173822", "487234", "518158", "518159", "451862",
+          "5004", "413709", "229562", "5322", "4926", "4939", "4940", "4995", "4996", "11680", "11681", "528081"}
 
 
 def main(src: str, dst: str) -> None:
@@ -85,8 +96,9 @@ def main(src: str, dst: str) -> None:
     pats = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS]
     pats_w4 = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS_W4]
     pats_w6 = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS_W6]
-    counts = ({b: 0 for b, _, _ in BUCKETS + BUCKETS_W4 + BUCKETS_W6} | {k: 0 for k in EXTRA}
-              | {"ids": 0, "ids_w4": 0, "ids_w6": 0})
+    pats_w7 = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS_W7]
+    counts = ({b: 0 for b, _, _ in BUCKETS + BUCKETS_W4 + BUCKETS_W6 + BUCKETS_W7} | {k: 0 for k in EXTRA}
+              | {"ids": 0, "ids_w4": 0, "ids_w6": 0, "ids_w7": 0})
     out = []
     for _, el in ET.iterparse(src, events=("end",)):
         if el.tag != "offer":
@@ -120,6 +132,12 @@ def main(src: str, dst: str) -> None:
         if take is None:
             take = "ids_w6" if el.get("id") in IDS_W6 else None
             for b, rx, cap in ([] if take else pats_w6):
+                if rx.search(text) and (cap is None or counts[b] < cap):
+                    take = b
+                    break
+        if take is None:
+            take = "ids_w7" if el.get("id") in IDS_W7 else None
+            for b, rx, cap in ([] if take else pats_w7):
                 if rx.search(text) and (cap is None or counts[b] < cap):
                     take = b
                     break

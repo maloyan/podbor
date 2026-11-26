@@ -43,6 +43,12 @@ PAGE_MIN_TERMS_NO_HEAD = 3
 # open the page about subscription renewal.
 PAGE_GENERIC = ("приобр", "куп", "лиценз", "подписк", "microsoft", "срок", "верси", "продукт",
                 "программ", "организац", "интерес")
+# Another Softline service (Softline Подписки, subs.softline.com) answers only when the client names it; otherwise
+# its entries and pages score OTHER_SERVICE_WEIGHT times lower, so a Store entry about the order, key, documents or
+# cabinet ranks first.
+SERVICE_NAMED = {"subscriptions": re.compile(r"подписк|softline\s*подпис|подписк\w*\s+softline|сервис\w*\s+подпис|subs\.softline|"
+                                             r"панел\w*\s+управлени\w*\s+клиент|биллинг|облачн\w*\s+подпис", re.I)}
+OTHER_SERVICE_WEIGHT = 0.5
 CHUNK_MIN = 300
 CHUNK_MAX = 900
 QUOTE_MAX = 350
@@ -269,6 +275,7 @@ class KBHit:
     handoff: bool
     score: float
     kind: str = "entry"  # "entry" = curated answer, "page" = quote from a help page
+    service: str = "store"  # store | subscriptions (another Softline service)
 
 
 class KnowledgeBase:
@@ -344,6 +351,12 @@ class KnowledgeBase:
         match = " OR ".join(f'"{t}"*' for t in terms)
         entries = self._search_entries(terms, match)
         pages = self._search_pages(terms, match)
+        named = {sv for sv, rx in SERVICE_NAMED.items() if rx.search(query or "")}
+        for h in entries + pages:
+            if h.service != "store" and h.service not in named:
+                h.score = round(h.score * OTHER_SERVICE_WEIGHT, 4)
+        entries = [h for h in entries if h.score >= self.threshold]
+        pages = [h for h in pages if h.score >= PAGE_THRESHOLD * 0.5 or h.service == "store"]
         # Best score first; a page score already carries PAGE_WEIGHT, and an entry wins a tie.
         hits = sorted(entries + pages, key=lambda h: (-h.score, h.kind != "entry"))
         # When an entry passes, the top hit is always the best curated entry.
@@ -389,6 +402,7 @@ class KnowledgeBase:
                         source_title=e["source_title"],
                         handoff=bool(e.get("handoff", False)),
                         score=round(score, 4),
+                        service=e.get("service", "store"),
                     )
                 )
         return hits
@@ -449,6 +463,7 @@ class KnowledgeBase:
                     handoff=False,
                     score=score,
                     kind="page",
+                    service="subscriptions" if "/subscriptions/" in c["url"] else "store",
                 )
             )
         return hits

@@ -197,7 +197,7 @@ def test_line_titles_are_clean(cat):
 # ---------- 7. Russian source ----------
 def test_russian_source_is_a_sentence_with_a_url(cat):
     line = cat.search_lines("kaspersky endpoint security стандартный", limit=1)[0]
-    assert line.russian_source.startswith("Лаборатория Касперского — российский разработчик")
+    assert line.russian_source.startswith("Лаборатория Касперского — российский вендор")
     assert line.russian_url == "https://reestr.digital.gov.ru/reestr/?PROD_NAME=Kaspersky"
     o = cat.get_offer("488805")  # holds the registry number 369
     assert o.russian_source == "Запись № 369 в реестре российского ПО"

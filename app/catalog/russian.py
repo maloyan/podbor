@@ -6,7 +6,7 @@ Sources, in this order:
    (https://reestr.digital.gov.ru/reestr/?PROD_REESTR_NUM=369 opens the Astra Linux record; checked 2026-11-26).
 2. A feed category whose name has «(Импортозамещение)».
 3. The table russian_vendors.yaml (exact vendor strings of the feed).
-   Title «<Vendor> — российский разработчик (перечень поставщика; проверка в реестре российского ПО)»,
+   Title «<Vendor> — российский вендор (перечень поставщика; номера записи в реестре российского ПО в фиде нет)»,
    URL = the registry filter by product name (?PROD_NAME=Kaspersky lists the Kaspersky records; checked 2026-11-26).
 The source text is a sentence for the client, never a file name.
 """
@@ -22,6 +22,9 @@ REGISTRY_PARAM = "Номер записи в реестре отечествен
 REGISTRY_URL = "https://reestr.digital.gov.ru/reestr/"
 IMPORT_MARK = "(Импортозамещение)"
 _NONE = {"другое или отсутствует", "не определено", ""}
+# Said whenever the flag comes from the vendor table or a category: the feed has a registry number for 0.9 % of offers
+# and none for Kaspersky, Dr.Web, МойОфис. «В реестре» is said only with a number.
+NO_NUMBER = "номера записи в реестре российского ПО в фиде нет"
 
 
 @lru_cache(maxsize=1)
@@ -64,11 +67,11 @@ def russian_info(vendor: str, category_path: str | None, params: dict[str, list[
     if category_path and IMPORT_MARK in category_path:
         leaf = [p for p in category_path.split(" / ") if IMPORT_MARK in p][-1]
         who = _short_name(row["name"]) if row else (vendor or "Производитель")
-        return True, (f"{who}: позиция в разделе витрины Softline «{leaf}» "
-                      f"(проверка в реестре российского ПО)"), registry_search_url(query)
+        return True, (f"{who}: российский вендор, позиция в разделе витрины Softline «{leaf}» "
+                      f"({NO_NUMBER})"), registry_search_url(query)
     if row:
-        return True, (f"{_short_name(row['name'])} — российский разработчик "
-                      f"(перечень поставщика; проверка в реестре российского ПО)"), registry_search_url(query)
+        return True, (f"{_short_name(row['name'])} — российский вендор "
+                      f"(перечень поставщика; {NO_NUMBER})"), registry_search_url(query)
     return False, None, None
 
 

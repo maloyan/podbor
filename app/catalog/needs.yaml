@@ -37,7 +37,7 @@ cover_needs:
 needs:
   - id: mail_security
     title: Защита почты
-    words: [почт, mail, email, спам, фишинг, вложени, exchange, защит почт]
+    words: [почт, почтов, mail, email, спам, фишинг, вложени, exchange, защит почт]
     category_ids: [650, 3656]
     keywords: [почт, mail, спам, шлюз, gateway, exchange]
     preferred_lines: [drweb/комплексная-защита, kaspersky/kaspersky-total-security-для-бизнеса, kaspersky/kaspersky-security-для-почтовых-серверов, drweb/комплексная-защита-+-центр-управления, spamfighter/exchange, kaspersky/kaspersky-endpoint-security-для-бизнеса-расширенный]
@@ -48,7 +48,7 @@ needs:
       - "Нужна только защита почты или ещё и рабочих мест?"
   - id: endpoint_av
     title: Антивирус для компании (рабочие места и файлы)
-    words: [антивирус, вирус, защит, файл, компьютер, рабоч, endpoint, пк, ноутбук, шифровальщик, сотрудник]
+    words: [антивирус, вирус, защит, файл, файлов, компьютер, рабоч, endpoint, пк, ноутбук, шифровальщик, сотрудник]
     category_ids: [650, 687]
     keywords: [endpoint, антивирус, защита, security, рабоч, бизнес]
     preferred_lines: [kaspersky/kaspersky-endpoint-security-для-бизнеса-стандартный, drweb/комплексная-защита, kaspersky/kaspersky-small-office-security, drweb/антивирус-+-центр-управления, kaspersky/kaspersky-endpoint-security-для-бизнеса-расширенный, drweb/комплект-dr.web-малый-бизнес, pro32/endpoint-security-standard, kaspersky/kaspersky-total-security-для-бизнеса]
@@ -59,7 +59,7 @@ needs:
       - "Нужен централизованный центр управления?"
   - id: home_av
     title: Антивирус для дома
-    words: [дом, домашн, семь, личн, физлиц, ребен]
+    words: [дом, домашн, семь, личн, физлиц, ребенк, ребенок, ребён]
     category_ids: [3775]
     keywords: [антивирус, security, premium, standard]
     preferred_lines: [kaspersky/kaspersky-standard, drweb/dr.web-security-space, kaspersky/kaspersky-plus-+-who-calls, pro32/total-security]
@@ -91,7 +91,7 @@ needs:
       - "Нужна десктопная версия, серверная или обе?"
   - id: russian_office
     title: Российский офисный пакет (импортозамещение)
-    words: [мойофис, р7, импортозамещ, российск, отечествен, реестр]
+    words: [мойофис, мой офис, р7, r7, импортозамещ, российск, отечествен, реестр]
     category_ids: [222323]
     keywords: [офис, р7, мойофис]
     preferred_lines: [yandex/360-для-бизнеса, vkworkspace/тариф-базовый, vkworkspace/тариф-расширенный]
@@ -120,7 +120,7 @@ needs:
       - "Сколько серверов и рабочих станций?"
   - id: vks
     title: Видеоконференции (ВКС)
-    words: [вкс, видеоконференц, видеосвяз, конференц, созвон, zoom, зум, совещан]
+    words: [вкс, видеоконференц, видеоконференцсвяз, видеосвяз, конференц, конференцсвяз, созвон, zoom, зум, совещан]
     category_ids: [7437, 157991, 222324, 22298]
     keywords: [видео, конференц, trueconf, вкс, звонк, meeting]
     preferred_lines: [kontur/контур.толк, redhelper/бизнес]
@@ -166,7 +166,7 @@ needs:
       - "Какие каналы важны: почта, USB, мессенджеры?"
   - id: remote_access
     title: Удалённый доступ
-    words: [удален, удалён, remote, anydesk, teamviewer, тимвьюер, подключен, rdp]
+    words: [удален, удаленн, удалён, удалённ, remote, anydesk, teamviewer, тимвьюер, подключен, rdp]
     category_ids: [327029, 327030]
     keywords: [удален, remote, desk, доступ]
     preferred_lines: [peredovietechnologii/rudesktop, anydesk/x, litemanagerteam/litemanager, tektonit/rms-удаленный-доступ-7.1, safib/сафиб-ассистент]
@@ -209,7 +209,7 @@ needs:
       - "Нужны физические токены или программная двухфакторная аутентификация?"
   - id: staff_monitoring
     title: Контроль работы сотрудников
-    words: [контрол сотрудник, персонал, учет рабочего времени, мониторинг сотрудник, контроль работ]
+    words: [контрол сотрудник, контролир сотрудник, персонал, учет рабочего времени, мониторинг сотрудник, контроль работ]
     category_ids: [46673]
     keywords: [контроль, стахановец, staffcop, персонал]
     questions:
@@ -225,7 +225,7 @@ needs:
       - "Облако или свой сервер?"
   - id: accounting
     title: Бухгалтерия, склад, кадры
-    words: [бухгалтер, учет, склад, кадр, зарплат, 1с, торговл]
+    words: [бухгалтер, бухгалтерск, учет, склад, кадр, кадров, зарплат, 1с, торговл]
     category_ids: [12792, 11763, 41962, 11781]
     keywords: [бухгалт, склад, кадр, учет]
     questions:
@@ -241,7 +241,7 @@ needs:
       - "Облако или свой сервер?"
   - id: graphics
     title: Графика и дизайн
-    words: [график, дизайн, фото, photoshop, фотошоп, иллюстрац, вектор, 3d]
+    words: [график, графическ, дизайн, фото, фотограф, photoshop, фотошоп, иллюстрац, вектор, векторн, 3d]
     category_ids: [241, 186, 828]
     keywords: [график, photo, design, 3d]
     questions:
@@ -249,7 +249,7 @@ needs:
       - "Сколько рабочих мест?"
   - id: video
     title: Видео и аудио монтаж
-    words: [видео, монтаж, аудио, звук, запис]
+    words: [видео, видеомонтаж, видеоредактор, монтаж, аудио, звук, запис]
     category_ids: [495, 527]
     keywords: [video, видео, audio, монтаж]
     questions:
@@ -257,7 +257,7 @@ needs:
       - "Сколько рабочих мест?"
   - id: ocr
     title: Распознавание текста (OCR)
-    words: [распозна, ocr, скан, finereader, файнридер]
+    words: [распознаван, распознать, ocr, скан, сканирован, finereader, файнридер]
     category_ids: [6]
     keywords: [ocr, распозна, finereader, content]
     questions:
@@ -283,7 +283,7 @@ needs:
       - "Сколько разработчиков?"
   - id: gis
     title: ГИС и карты
-    words: [гис, карт, геоинформац, gis, кадастр]
+    words: [гис, карт, картограф, геоинформац, gis, кадастр, кадастров]
     category_ids: [5674, 262028, 262026, 36070]
     keywords: [гис, gis, карт, панорама]
     questions:
@@ -291,7 +291,7 @@ needs:
       - "Сколько рабочих мест?"
   - id: construction
     title: Сметы и строительство
-    words: [смет, строител, гранд, фер, тер, изыскан]
+    words: [смет, сметн, строител, строительн, строительств, гранд, фер, тер, изыскан]
     category_ids: [6718, 8740]
     keywords: [смет, строит, гранд]
     questions:

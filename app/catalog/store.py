@@ -8,7 +8,7 @@ import threading
 from collections import Counter
 from decimal import Decimal
 
-from .models import Category, LineHit, LookupHit, NeedHit, Offer, PickResult, VariantMatrix, VendorHit
+from .models import Category, LineHit, LookupHit, NeedHit, Offer, OutsideHit, PickResult, VariantMatrix, VendorHit
 from .names import BUYER_NOTES
 from .names import platform_fit, platform_hint
 from .names import platforms as _platforms
@@ -58,7 +58,182 @@ class Catalog:
                        n_offers=r[5], n_priced=r[6], n_available=r[7],
                        price_min=Decimal(r[8]) if r[8] else None, is_russian=bool(r[9]),
                        russian_source=r[10], russian_url=r[11], family_id=r[12], score=round(score, 3),
-                       n_priced_new=n_new, russian_registry_no=reg, platforms=plats, platform_unknown=not plats)
+                       n_priced_new=n_new, russian_registry_no=reg, platforms=plats, platform_unknown=not plats,
+                       **self._addon_info(r[0], r[1], r[2]), **self._line_unit_fields(r[0]))
+
+    def _line_unit_fields(self, line_id: str) -> dict:
+        from .units import UNIT_LABEL
+
+        k, src = self._line_unit(line_id)
+        return {"unit_kind": k, "unit_label": UNIT_LABEL[k], "unit_source": src}
+
+    def _vendor_lines(self, vendor: str) -> list[tuple[str, str, int]]:
+        cache = self.__dict__.setdefault("_vlines_cache", {})
+        if vendor not in cache:
+            cache[vendor] = self._con().execute(
+                "SELECT line_id, title, n_priced FROM lines WHERE vendor=?", (vendor,)).fetchall()
+        return cache[vendor]
+
+    def _addon_info(self, line_id: str, title: str, vendor: str) -> dict:
+        """{is_addon, addon_of}: the line is an add-on, connector, plug-in, module or support line by its title words
+        (ADDON_TITLE), or a base title of the same vendor + an add-on word («MDaemon AntiVirus», «MDaemon ActiveSync»).
+        addon_of = the longest base title of the vendor that starts this title, priced lines first."""
+        cache = self.__dict__.setdefault("_addon_cache", {})
+        if line_id in cache:
+            return cache[line_id]
+        tt = tokens(title)
+        base = None
+        for lid, t2, npr in sorted(self._vendor_lines(vendor), key=lambda x: (-len(tokens(x[1])), -x[2])):
+            bt = tokens(t2)
+            if lid == line_id or not bt or len(bt) >= len(tt) or tt[:len(bt)] != bt or ADDON_TITLE.search(t2):
+                continue
+            base = (t2, tt[len(bt):])
+            break
+        is_addon = bool(ADDON_TITLE.search(title)) or bool(base and ADDON_AFTER_BASE.match("".join(base[1])))
+        out = {"is_addon": is_addon, "addon_of": base[0] if (is_addon and base) else None}
+        cache[line_id] = out
+        return out
+
+    def exactly_named(self, query: str | None, h: LineHit) -> bool:
+        """The query names this line exactly: its title words without the vendor brand (and version numbers) are the
+        query words without licence and stop words («Revit» = «Autodesk Revit», «КриптоПро Ключ»)."""
+        from .names import vendor_brand
+
+        if not query:
+            return False
+        brand = {f for t in tokens(vendor_brand(h.vendor)) for f in _forms(t)}
+        q = [t for t in query_tokens(query) if t not in LICENCE_WORDS and t not in STOP_TITLE and not (_forms(t) & brand)]
+        tt = [t for t in tokens(h.title) if t not in STOP_TITLE and not (_forms(t) & brand)]
+        if not q:
+            return False
+        if len(q) == len(tt) and all(any(_tok_match(a, b) for b in tt) for a in q):
+            return True
+        # camel words split in the title («AutoCAD» = auto + cad) against one client word («автокад»)
+        return "".join(tt) in _forms("".join(q))
+
+    def _vendor_size(self, vendor: str) -> int:
+        cache = self.__dict__.setdefault("_vsize", {})
+        if vendor not in cache:
+            cache[vendor] = self._con().execute("SELECT count(*) FROM lines WHERE vendor=?", (vendor,)).fetchone()[0]
+        return cache[vendor]
+
+    def _owner_vendor(self, query: str | None, hits: list[LineHit]) -> str | None:
+        """The vendor that owns the product name of the query: among the hits whose title (without their brand)
+        starts with the query words or is exactly named, the vendor with the most lines in the catalog (Autodesk for
+        «Revit», not a maker of Revit plug-ins)."""
+        from .names import vendor_brand
+
+        q = [t for t in query_tokens(query or "") if t not in LICENCE_WORDS and t not in STOP_TITLE]
+        if not q:
+            return None
+        cands = []
+        for h in hits:
+            brand = {f for t in tokens(vendor_brand(h.vendor)) for f in _forms(t)}
+            tt = [t for t in tokens(h.title) if t not in STOP_TITLE and not (_forms(t) & brand)]
+            joined = "".join(tt)
+            if (tt and all(any(_tok_match(a, b) for b in tt[:len(q) + 1]) for a in q)) or \
+                    any(joined.startswith(f) for f in _forms("".join(q))):
+                cands.append(h.vendor)
+        return max(cands, key=self._vendor_size) if cands else None
+
+    def _priced_first(self, query: str | None, hits: list[LineHit]) -> list[LineHit]:
+        """Lines with a price first (stable); a line with no price stays in place only when the query names it
+        exactly (the client asked for that product: the agent says «есть в каталоге, цена по запросу»)."""
+        if not query or ASK_SPECIAL.search(query):
+            return hits  # legalization, upgrade, renewal, support: the generation and kind rules order the lines
+        named = {h.line_id for h in hits if self.exactly_named(query, h)}
+        head = [h for h in hits[:1] if h.why == "новая версия того же продукта"]  # the generation rule leads
+        rest = hits[len(head):]
+        if not rest:
+            return hits
+        owner = self._owner_vendor(query, rest)
+        lead = [h for h in rest if h.line_id in named and h.vendor == owner][:1]
+        if lead:  # the owner's line that the client named exactly («Revit» = Autodesk Revit), even with no price
+            rest = lead + [h for h in rest if h is not lead[0]]
+        # inside the vendor of the best hit only: another vendor's priced add-on («Modplus AutoCAD») never jumps over
+        # the product owner's lines
+        v0 = rest[0].vendor
+        pos = [i for i, h in enumerate(rest) if h.vendor == v0]
+        mine = sorted((rest[i] for i in pos), key=lambda h: (h.line_id not in named, h.n_priced == 0 and h.line_id not in named))
+        out = list(rest)
+        for i, h in zip(pos, mine):
+            out[i] = h
+        return head + out
+
+    def product_state(self, text: str) -> dict:
+        """Three states of a product the client names (item 15):
+        {"state": "priced" | "no_price" | "not_in_catalog", "line": LineHit | None, "vendor": VendorHit | None,
+         "say": one Russian sentence}. priced = a line that the text names has a price; no_price = the line is in the
+        catalog but has no price («есть в каталоге, цена по запросу у менеджера»); not_in_catalog = no line is named
+        (vendor tells whether the vendor itself is in the catalog)."""
+        v = self.vendor_known(text)
+        hits = self.search_lines(text, limit=8)
+        named = [h for h in hits if self.exactly_named(text, h)]
+        if not named:
+            qt = [t for t in query_tokens(text) if t not in LICENCE_WORDS and t not in STOP_TITLE]
+            named = [h for h in hits if qt and _cover(qt, tokens(h.title) + tokens(h.vendor)) == 1.0]
+        owner = self._owner_vendor(text, hits)
+        own = [h for h in hits if h.vendor == owner] if owner else []
+        named = [h for h in named if h.vendor == owner] or own[:1] or named
+        line = next((h for h in named if h.n_priced > 0), named[0] if named else None)
+        if line is not None and line.n_priced > 0:
+            return {"state": "priced", "line": line, "vendor": v,
+                    "say": f"«{line.title}» есть в каталоге, от {line.price_min} руб."}
+        if line is not None:
+            return {"state": "no_price", "line": line, "vendor": v,
+                    "say": f"«{line.title}» есть в каталоге, но цены в фиде нет: цена по запросу у менеджера."}
+        say = (f"Вендор {v.vendor} в каталоге есть, а такого продукта нет." if v
+               else "Такого продукта и вендора в каталоге нет.")
+        return {"state": "not_in_catalog", "line": None, "vendor": v, "say": say}
+
+    def _addon_order(self, query: str | None, hits: list[LineHit]) -> list[LineHit]:
+        """Base products before add-ons (stable), unless the query names the add-on's own words («MDaemon ActiveSync»).
+        Each add-on keeps a note «дополнение к «<base>», не сам продукт»."""
+        qt = query_tokens(query) if query else []
+        named = set()
+        for h in hits:
+            if not h.is_addon:
+                continue
+            rest = tokens(h.title)
+            if h.addon_of:
+                rest = rest[len(tokens(h.addon_of)):]
+            rest = [t for t in rest if t not in STOP_TITLE]
+            if qt and any(_tok_match(q, t) for q in qt for t in rest):
+                named.add(h.line_id)
+            else:
+                note = f"дополнение к «{h.addon_of}», не сам продукт" if h.addon_of else "дополнение или модуль, не сам продукт"
+                h.note = f"{h.note}; {note}" if h.note and note not in h.note else (h.note or note)
+        return sorted(hits, key=lambda h: h.is_addon and h.line_id not in named)
+
+    def _edition_flag(self, query: str | None, hits: list[LineHit]) -> None:
+        """An edition word of the query («Standard», «Pro», «Enterprise») that no hit title and no offer name of the
+        top hits holds: every hit gets edition_absent (the word as typed), closest (the first base hit) and a note."""
+        if not query or not hits:
+            return
+        from .variants import edition_forms
+
+        words = [t for t in query_tokens(query) if _EDITION_WORD.fullmatch(t)]
+        if not words:
+            return
+        top = [h for h in hits if h.vendor == hits[0].vendor][:5]  # the named product's vendor, not «PRO32 … Standard»
+        con = self._con()
+        for w in words:
+            forms = edition_forms(w)
+            if any(_tok_match(f, t) for h in top for t in tokens(h.title) for f in forms):
+                continue
+            ids = [h.line_id for h in top]
+            q = (f"SELECT 1 FROM offers WHERE line_id IN ({','.join('?' * len(ids))}) AND ("
+                 + " OR ".join("name_norm LIKE ?" for _ in forms) + ") LIMIT 1")
+            if con.execute(q, (*ids, *[f"%{f}%" for f in forms])).fetchone():
+                continue
+            m = re.search(re.escape(w), query, re.I)
+            typed = query[m.start():m.end()] if m else w
+            base = next((h for h in hits if not h.is_addon), hits[0])
+            for h in hits:
+                h.edition_absent, h.closest = typed, base.title
+                note = f"Редакции «{typed}» в каталоге нет; ближайшее: «{base.title}»"
+                h.note = f"{note}; {h.note}" if h.note else note
+            return
 
     def _line_extra(self, line_id: str) -> tuple[int, str | None, list[str]]:
         """(priced offers a new commercial buyer can buy, registry record number of any offer or None, platforms of
@@ -101,7 +276,50 @@ class Catalog:
             russian_source=r[28], russian_url=r[29], buyer=r[30], buyer_note=BUYER_NOTES.get(r[30]),
             support_level=r[31], support_months=r[32], purpose=r[33], arch=r[34], family_id=r[35],
             platforms=_platforms(r[2], r[25], json.loads(r[26] or "{}")),
+            **self._offer_unit(r),
+            client_types=[v for v in json.loads(r[26] or "{}").get("Пользователь", []) if v in ("Юрлицо", "Физлицо", "НКО")],
         )
+
+    def _offer_unit(self, r) -> dict:
+        from .units import UNIT_LABEL, offer_unit
+
+        title = self._title_of(r[1])
+        kind, src = offer_unit(r[2], json.loads(r[26] or "{}"), r[13], r[23], r[6], title)
+        if kind == "unknown":
+            lu = self._line_unit(r[1])
+            if lu[0] != "unknown":
+                kind, src = lu
+        return {"unit_kind": kind, "unit_label": UNIT_LABEL[kind], "unit_source": src}
+
+    def _title_of(self, line_id: str) -> str:
+        cache = self.__dict__.setdefault("_title_cache", {})
+        if line_id not in cache:
+            cache[line_id] = (self._con().execute("SELECT title FROM lines WHERE line_id=?", (line_id,)).fetchone() or [""])[0]
+        return cache[line_id]
+
+    def _line_unit(self, line_id: str) -> tuple[str, str]:
+        """Unit of a line: the most common unit of its offers' names and params (priced first), else the vendor rule."""
+        from .units import offer_unit
+
+        cache = self.__dict__.setdefault("_lunit_cache", {})
+        if line_id in cache:
+            return cache[line_id]
+        cache[line_id] = ("unknown", "unknown")  # no recursion through _offer
+        rows = self._con().execute(
+            "SELECT name, params_json, band_unit, product_type, vendor FROM offers WHERE line_id=? "
+            "ORDER BY price IS NULL LIMIT 60", (line_id,)).fetchall()
+        title = self._title_of(line_id)
+        got = Counter()
+        rule = None
+        for name, pj, bu, pt, vendor in rows:
+            k, src = offer_unit(name, json.loads(pj or "{}"), bu, pt, vendor, title)
+            if src in ("name", "param"):
+                got[(k, src)] += 1
+            elif src == "vendor_rule":
+                rule = (k, src)
+        res = got.most_common(1)[0][0] if got else (rule or ("unknown", "unknown"))
+        cache[line_id] = res
+        return res
 
     def _offers_where(self, where: str, args: tuple = (), limit: int | None = None) -> list[Offer]:
         sql = f"SELECT {_OFFER_COLS} FROM offers WHERE {where}"
@@ -148,8 +366,11 @@ class Catalog:
         minimum raise) and price_for_quantity when one exact default pick exists; lines that do not fit rank lower."""
         hits = self._search(query, category_ids=category_ids, vendor=vendor, russian_only=russian_only,
                             product_type=product_type, priced_only=priced_only,
-                            limit=max(limit, 30) if quantity else limit)
+                            limit=max(limit, 30) if quantity else max(limit, 12))  # rank add-ons and prices on 12+
         hits = self._generation_first(query, hits)
+        hits = self._addon_order(query, hits)
+        hits = self._priced_first(query, hits)
+        self._edition_flag(query, hits)
         hits = self._platform_order(hits, platform)
         if not (query and ASK_SPECIAL.search(query)) and not license_kind:
             for h in hits:
@@ -330,10 +551,14 @@ class Catalog:
         except sqlite3.OperationalError:
             return []
 
-    def lookup(self, codes: list[str]) -> list[LookupHit]:
+    def lookup(self, codes: list[str], vendor: str | None = None) -> list[LookupHit]:
         """Resolve each code: article (exact, prefix, * wildcard, one-typo fuzzy), offer id, shop URL,
-        URL slug or a name. Each hit carries the line of its first offer and the price status."""
-        return [self._with_line(self._lookup_one(c)) for c in codes]
+        URL slug or a name. Each hit carries the line of its first offer and the price status.
+        vendor (the vendor the client named): a fuzzy article match must belong to it.
+        A bare number is an offer id only with 4+ digits or after «артикул», «код», «ID», «sku»; a short number is a
+        quantity, never a code or a name. An article-like code («int-rst-pl», «MSI-B760-ZZZZ») never falls back to a
+        loose word search: not_found with suggestions (feed articles very close to it) instead."""
+        return [self._with_line(self._lookup_one(c, vendor)) for c in codes]
 
     def _with_line(self, h: LookupHit) -> LookupHit:
         if h.offers:
@@ -359,14 +584,43 @@ class Catalog:
             return q, codes[q], False
         if len(q) < 6:
             return None
-        hits = sorted(k for k in codes if abs(len(k) - len(q)) <= 1 and _edit1(q, k))
+        hits = sorted(k for k in codes if abs(len(k) - len(q)) <= 1 and _edit1(q, k) and _same_shape(q, k))
         if not hits:
             return None
         # Several articles one edit away: return them all, the agent asks which one.
         return hits[0], [i for k in hits for i in codes[k]], True
 
-    def _lookup_one(self, code: str) -> LookupHit:
+    def _vendor_ok(self, vendor: str | None):
+        """A predicate on offers: the offer's vendor is the vendor the client named (None = any)."""
+        if not vendor:
+            return lambda o: True
+        v = self.vendor_known(vendor)
+        name = v.vendor if v else vendor
+        low = name.lower()
+        return lambda o: o.vendor == name or low in o.vendor.lower()
+
+    def _suggest(self, c: str, limit: int = 3) -> list[str]:
+        """Feed articles very close to c (difflib ratio >= 0.85 on the squashed form): «did you mean»."""
+        import difflib
+
+        q = _squash(c)
+        if len(q) < 5:
+            return []
+        codes = self._codes()
+        pool = [k for k in codes if k[:2] == q[:2] and abs(len(k) - len(q)) <= 2]
+        keys = difflib.get_close_matches(q, pool, n=limit, cutoff=0.85)
+        out = []
+        for k in keys:
+            o = self.get_offer(codes[k][0])
+            if o and o.vendor_code and o.vendor_code not in out:
+                out.append(o.vendor_code)
+        return out
+
+    def _lookup_one(self, code: str, vendor: str | None = None) -> LookupHit:
         raw = fix_lookalikes((code or "").strip())
+        intro = re.match(r"^(?:артикул\w*|арт\.?|код\w*|sku|id\s*store|id|№)\s*[:№#.]?\s*", raw, re.I)
+        if intro and raw[intro.end():].strip():
+            raw = raw[intro.end():].strip()
         c = raw.lower()
         if not c:
             return LookupHit(code=code, status="not_found")
@@ -375,11 +629,18 @@ class Catalog:
             return LookupHit(code=code, status="found", kind=kind, offers=offers[:10],
                              n_matched=n if n is not None else len(offers), lines=lines or [], **kw)
 
-        m = re.fullmatch(r"(?:id\s*store\s*)?(\d+)", c)
-        if m:
-            o = self.get_offer(m.group(1))
-            if o:
-                return found("offer_id", [o])
+        if re.fullmatch(r"\d+", c):
+            # a bare number: an offer id (4+ digits, or any length after «ID», «код», «артикул») or an exact article
+            # after such a word; a short number is a quantity («50, я же писал»), never a code or a name
+            if intro or len(c) >= 4:
+                o = self.get_offer(c)
+                if o:
+                    return found("offer_id", [o])
+            if intro:
+                offers = self._offers_where("vendor_code_lc=?", (c,))
+                if offers:
+                    return found("article", offers)
+            return LookupHit(code=code, status="not_found")
         if c.startswith("http") or c.startswith("/") or "store.softline.ru" in c:
             hit = self._lookup_url(c)
             if hit:
@@ -390,7 +651,13 @@ class Catalog:
             offers = self._offers_where("vendor_code_lc GLOB ? OR url_code GLOB ?", (pat, pat), limit=200)
             if offers:
                 return found("wildcard", offers)
-        article_like = re.fullmatch(r"[0-9a-zа-я][0-9a-zа-я\-_./ ]{2,}", c) and re.search(r"\d", c) and len(c.split()) <= 2
+        sq = _squash(c)
+        article_like = (re.fullmatch(r"[0-9a-zа-я][0-9a-zа-я\-_./ ]{2,}", c) and re.search(r"\d", c) and len(c.split()) <= 2
+                        and (len(sq) >= 5 and re.search(r"[a-zа-я]", sq) or bool(intro)))
+        # a code, not a product name: one token with no Russian word («MSI-B760-ZZZZ», «int-rst-pl»); «компас-строитель
+        # v23» names a product and goes to the name search
+        code_like = bool(intro) or _CODE_LIKE.fullmatch(c) is not None or (
+            bool(article_like) and len(c.split()) == 1 and not re.search(r"[а-я]{3,}", c))
         if article_like:
             offers = self._offers_where("vendor_code_lc=? OR url_code=?", (c, c))
             if offers:
@@ -400,11 +667,22 @@ class Catalog:
                                         (c, hi, c, hi), limit=200)
             if offers:
                 return found("prefix", offers)
+        if article_like or code_like:
             fz = self._fuzzy_article(c)
             if fz:
-                offers = [o for o in (self.get_offer(i) for i in fz[1][:10]) if o]
-                return found("article", offers, n=len(fz[1]), fuzzy=fz[2],
-                             matched_code=offers[0].vendor_code if offers else fz[0])
+                ok = self._vendor_ok(vendor)
+                offers = [o for o in (self.get_offer(i) for i in fz[1][:40]) if o and ok(o)]
+                if offers:
+                    return found("article", offers, n=len(offers), fuzzy=fz[2],
+                                 matched_code=offers[0].vendor_code if offers else fz[0])
+        if code_like:
+            # an article the feed does not hold: only a line whose title holds every part of the code as a whole word
+            parts = [p for p in re.split(r"[-_./\s]+", c) if len(p) >= 2]
+            lines = self.search_lines(raw, limit=3) if parts else []
+            lines = [h for h in lines if all(p in {t.lower() for t in re.split(r"[-_.\s,()/]+", h.title)} for p in parts)]
+            if lines:
+                return LookupHit(code=code, status="found", kind="name", lines=lines, n_matched=len(lines))
+            return LookupHit(code=code, status="not_found", suggestions=self._suggest(c))
         lines = self.search_lines(raw, limit=3)
         qt = query_tokens(raw)
         if lines and lines[0].matched_offer_ids:  # the words live only in offer names
@@ -572,8 +850,44 @@ class Catalog:
     def line_variants(self, line_id: str, family: bool = True, **slots) -> VariantMatrix:
         return _line_variants(self, line_id, family=family, **slots)
 
+    def _unit_gate(self, res: PickResult, quantity: int | None, quantity_unit: str | None) -> PickResult:
+        """Licence unit check (item 9): when one шт. counts an administrator seat or a session (or the unit is unknown
+        and the client counted another unit), the client's number of PCs or people is not the quantity: no total,
+        status ambiguous, split_slot «unit_count», candidates = the price of ONE unit, unit_question to ask."""
+        from .units import ASK_UNITS, UNIT_QUESTION, same_unit, unit_from_text
+        from .variants import priced
+
+        o = res.offer
+        if o is None:
+            return res
+        res.unit_kind, res.unit_label = o.unit_kind, o.unit_label
+        if not quantity or int(quantity) <= 1 or res.status not in ("exact", "no_price"):
+            return res
+        want = unit_from_text(quantity_unit) if quantity_unit else None
+        if want and same_unit(want, o.unit_kind):
+            return res
+        block = o.unit_kind in ASK_UNITS or (o.unit_kind == "unknown" and want is not None)
+        if not block:
+            return res
+        one = priced(o, 1, 1 if o.unit_kind != "unknown" else None)
+        one.unit_kind, one.unit_label = o.unit_kind, o.unit_label
+        q = UNIT_QUESTION.get(o.unit_kind, UNIT_QUESTION["unknown"])
+        said = f"{quantity} {quantity_unit}" if quantity_unit else str(quantity)
+        return PickResult(status="ambiguous", line_id=res.line_id, quantity=None, price_unit=o.price_unit,
+                          split_slot="unit_count", split_values=[], candidates=[one], open_slots=["unit_count"],
+                          unit_kind=o.unit_kind, unit_label=o.unit_label, needs_unit_count=True, unit_question=q,
+                          explain=(f"Лицензия «{o.display_name}» считается на: {o.unit_label}. Число {said} — это "
+                                   f"другая единица, умножать на него нельзя. Цена за 1 шт.: {o.price} руб. {q}"))
+
     def pick_offer(self, line_id: str, *, quantity: int | None = None, family: bool = True,
-                   platform: list[str] | None = None, **slots) -> PickResult:
+                   platform: list[str] | None = None, quantity_unit: str | None = None, **slots) -> PickResult:
+        """See variants.pick_offer. quantity_unit = the client's word for what the quantity counts («ПК»,
+        «пользователей», «администраторов»): a licence of another unit gets no total (see _unit_gate)."""
+        return self._unit_gate(self._pick_offer_raw(line_id, quantity=quantity, family=family, platform=platform,
+                                                    **slots), quantity, quantity_unit)
+
+    def _pick_offer_raw(self, line_id: str, *, quantity: int | None = None, family: bool = True,
+                        platform: list[str] | None = None, **slots) -> PickResult:
         """See variants.pick_offer. When the client names no licence kind and the line has no priced new licence
         (only legalization, renewal, support, or no price), nearest["newer_lines"] names the nearest priced new
         version of the same product and the explain says it («новая версия того же продукта»)."""
@@ -590,10 +904,11 @@ class Catalog:
                            f"продукта: «{n.title}», от {n.price_min} руб.").strip()
         return res
 
-    def price_offer(self, offer_id: str, quantity: int | None = None) -> PickResult:
-        """Price ONE exact offer for a quantity (seats or pieces). Status exact | no_price | no_match |
-        quantity_out_of_band (nearest = offers of the same line and slots whose band holds the quantity)."""
-        return _price_offer(self, str(offer_id), quantity)
+    def price_offer(self, offer_id: str, quantity: int | None = None, quantity_unit: str | None = None) -> PickResult:
+        """Price ONE exact offer for a quantity OF ITS LICENCE UNIT (Offer.unit_kind). Status exact | no_price |
+        no_match | quantity_out_of_band (nearest = offers of the same line and slots whose band holds the quantity) |
+        ambiguous with split_slot «unit_count» (needs_unit_count: the quantity counts another unit, see _unit_gate)."""
+        return self._unit_gate(_price_offer(self, str(offer_id), quantity), quantity, quantity_unit)
 
     def family_lines(self, line_id: str) -> list[LineHit]:
         """The line and its sibling lines of the same product family («MDaemon» + «MDaemon Messaging Server»)."""
@@ -683,6 +998,94 @@ class Catalog:
     def need_variants(self, category_ids: list[int], quantity: int | None = None, n: int = 2,
                       text: str | None = None, hints: list[str] | None = None, need_id: str | None = None,
                       must_cover: list[str] | None = None, platform: list[str] | None = None, **slots) -> list[PickResult]:
+        """n proposals that FIT what the client said (wave 7, on top of _need_variants_core):
+        - a seat range in the text («130-150 компьютеров») is priced for its upper bound, and explain says so;
+        - licence kind = the client's (default new), term = the client's (default 1 year; perpetual and unknown pass),
+          organisation type fits the client: a school or university gets educational licences first and commercial
+          ones where a vendor has none; a commercial company never gets an academic, state or NGO licence;
+        - band: the offer holds the quantity (checked by the core);
+        - client_type («Физлицо» / «Юрлицо», slot): offers whose «Пользователь» param excludes the client are skipped;
+        - must_cover: a variant that misses a need is not a variant; when only one product covers all, the second
+          variant is a bundle of 2 lines that cover the rest (bundle = the items, total = the sum), else
+          only_one_covers=True on the single variant;
+        - nothing fits: the nearest offers come back with mismatch (the list of what does not fit), never silently."""
+        from .variants import _norm_slot
+
+        notes = []
+        rng = _RANGE.search(text or "")
+        if rng:
+            lo, hi = int(rng.group(1)), int(rng.group(2))
+            if lo < hi and (quantity is None or int(quantity) in (lo, hi)):
+                quantity = hi
+                notes.append(f"Клиент назвал диапазон {lo}-{hi}: цена на верхнюю границу, {hi}.")
+        edu = bool(_EDU.search(" ".join([text or "", *(hints or [])]))) or _norm_slot("org_type", slots.get("org_type")) == "academic"
+        org = _norm_slot("org_type", slots.get("org_type"))
+        if _CONSOLE.search(text or "") and not any(_CONSOLE.search(h or "") for h in hints or []):
+            hints = [*(hints or []), "центр управления"]  # «с центром управления»: lines that name the console first
+        kw = dict(text=text, hints=hints, need_id=need_id, must_cover=must_cover, platform=platform)
+        base = {k: v for k, v in slots.items() if k != "org_type"}
+        runs = []
+        if edu:
+            runs.append(self._need_variants_core(category_ids, quantity, n + 3, **kw, **base, org_type="academic"))
+            runs.append(self._need_variants_core(category_ids, quantity, n + 3, **kw, **base))
+        elif org in ("government", "nonprofit"):
+            runs.append(self._need_variants_core(category_ids, quantity, n + 3, **kw, **slots))
+            runs.append(self._need_variants_core(category_ids, quantity, n + 3, **kw, **base))
+        else:
+            runs.append(self._need_variants_core(category_ids, quantity, n + 3, **kw, **slots))
+        want_kind = _norm_slot("license_kind", slots.get("license_kind")) or "new"
+        want_term = _norm_slot("term_months", slots.get("term_months"))
+        from .variants import client_type as _ct
+
+        ct = _ct(slots.get("client_type"))
+        ok, near, seen = [], [], set()
+        for res in [r for run in runs for r in run]:
+            if res.offer is None or res.offer.id in seen:
+                continue
+            seen.add(res.offer.id)
+            res.mismatch = _mismatch(res, want_kind, want_term, edu, org, quantity, ct)
+            (near if res.mismatch or res.status != "exact" else ok).append(res)
+        keyed = any(r.covers_needs or r.missing_needs for r in ok + near)
+        out: list[PickResult] = []
+        vendors: set[str] = set()
+        full = [r for r in ok if not r.missing_needs]
+        for r in (full if keyed else ok):
+            if len(out) >= n:
+                break
+            if r.offer.vendor not in vendors:
+                vendors.add(r.offer.vendor)
+                out.append(r)
+        for r in (full if keyed else ok):  # one vendor only: another tier
+            if len(out) >= n:
+                break
+            if r not in out and r.total is not None and all(
+                    x.total and abs(r.total - x.total) >= Decimal("0.15") * max(r.total, x.total) for x in out):
+                out.append(r)
+        if keyed and len(out) < n:
+            part = [r for r in ok if r.missing_needs]
+            pair = _bundle(part, out)
+            if pair is not None:
+                out.append(pair)
+            elif out:
+                out[0].only_one_covers = True
+                out[0].explain = (out[0].explain + " Только один продукт в каталоге покрывает все задачи клиента: "
+                                  + ", ".join(out[0].covers_needs) + ".").strip()
+            elif part:
+                out = part[:n]  # nothing covers everything: partial variants, each says what it misses
+        if not out:
+            out = near[:n]
+            for r in out:
+                if r.mismatch:
+                    r.explain = (r.explain + " Не совпадает с запросом: " + "; ".join(r.mismatch) + ".").strip()
+        for r in out:
+            if notes:
+                r.explain = (" ".join(notes) + " " + r.explain).strip()
+        return out
+
+    def _need_variants_core(self, category_ids: list[int], quantity: int | None = None, n: int = 2,
+                            text: str | None = None, hints: list[str] | None = None, need_id: str | None = None,
+                            must_cover: list[str] | None = None, platform: list[str] | None = None,
+                            **slots) -> list[PickResult]:
         """n proposals for a need, each priced for the quantity with the default purchase (new licence, 12 months,
         commercial). Rules:
         - lines come from the need's categories plus its preferred_lines (needs.yaml); rank = hint match, then the
@@ -764,6 +1167,11 @@ class Catalog:
 
         def seat_ok(res: PickResult) -> bool:
             o = res.offer
+            from .variants import client_type as _ct
+
+            ct = _ct(slots.get("client_type"))
+            if ct and o.client_types and ct not in o.client_types:
+                return False
             if o.license_kind in NOT_DEFAULT_KINDS and not slots.get("license_kind"):
                 return False
             if not people:
@@ -781,7 +1189,15 @@ class Catalog:
         for r in ranked[:40]:
             if want_pl and platform_fit(self._line_extra(r[0])[2], want_pl) == 0:
                 continue
-            res = self.auto_pick(r[0], quantity, platform=platform, **slots)
+            res = self.auto_pick(r[0], quantity, platform=platform, **{k: v for k, v in slots.items() if k != "client_type"})
+            if res.status == "ambiguous" and res.split_slot == "unit_count" and res.candidates:
+                # a licence per administrator or session: the price of ONE unit, flagged; never × the client's PCs
+                one = res.candidates[0]
+                one.needs_unit_count, one.unit_question = True, res.unit_question
+                one.explain = res.explain
+                if one.status == "exact":
+                    good.append((one, r))
+                continue
             if res.status != "exact" or not seat_ok(res):
                 continue
             if want_pl and platform_fit(res.offer.platforms, want_pl) == 0:
@@ -843,6 +1259,11 @@ class Catalog:
             offs = self._offers_of(r[0])
             if not offs:
                 continue
+            wk = slots.get("license_kind") or "new"
+            wt = slots.get("term_months")
+            offs.sort(key=lambda o: (o.license_kind != wk and not (wk == "new" and o.license_kind in ("subscription", "other")),
+                                     wt is not None and o.term_months != wt, o.term_months not in (12, 0, None),
+                                     not (quantity and fit(o, int(quantity))), o.org_type in ("academic", "government")))
             none.append(PickResult(status="no_price", offer=offs[0], line_id=r[0], quantity=quantity,
                                    price_unit=offs[0].price_unit,
                                    explain=(f"«{r[1]}»: в каталоге есть, но цены в фиде нет (цена по запросу у менеджера). "
@@ -1182,7 +1603,9 @@ class Catalog:
             hit = None
             if slug and len(slug) >= 3 and slug.replace("-", "") in forms:
                 hit = forms[slug.replace("-", "")]
-            elif brand and all(len(t) >= 3 and (t in forms or cyr2lat(t) in forms) for t in brand):
+            # a brand word of 3+ letters, or a short brand with a digit («Р7» = R7)
+            elif brand and all((len(t) >= 3 or (len(t) == 2 and re.search(r"\d", t) and re.search(r"\D", t)))
+                               and (t in forms or cyr2lat(t) in forms) for t in brand):
                 hit = " ".join(forms.get(t) or forms.get(cyr2lat(t)) for t in brand)
             if hit and (best is None or n_lines > best[2]):
                 best = (vendor, hit, n_lines)
@@ -1191,6 +1614,57 @@ class Catalog:
         n, npr = con.execute("SELECT count(*), sum(price IS NOT NULL) FROM offers WHERE vendor=?", (best[0],)).fetchone()
         return VendorHit(vendor=best[0], matched=best[1], n_offers=n, n_priced=npr or 0, n_lines=best[2])
 
+    def outside_class(self, text: str, limit: int = 5, quantity: int | None = None) -> OutsideHit | None:
+        """A product the client names that the catalog does NOT sell (outside.yaml: Tableau, Power BI, Zoom, Veeam,
+        Jira, ... about 100 names) -> its software class and the catalog's priced lines of that class: Russian vendors
+        first, then lines a new buyer can buy, then known suites, at most 2 per vendor, no add-on lines. Each line has
+        why = «не аналог, а продукты того же класса: <class>». None when the text names no such product, or when the
+        catalog holds it (its vendor, or a line whose title holds the product name)."""
+        from .needs import load_needs
+        from .outside import NOTE, class_rx, find_product, load_outside
+
+        hit = find_product(text)
+        if hit is None:
+            return None
+        prod, form = hit
+        if self.vendor_known(form) is not None:
+            return None
+        ftoks = tokens(form)
+        for h in self.search_lines(form, limit=5):
+            tt = tokens(h.title)
+            if ftoks and all(t in tt for t in ftoks):
+                return None
+        cls = load_outside()["classes"][prod["class"]]
+        rx = class_rx(prod["class"])
+        need = next((n for n in load_needs() if n["id"] == cls.get("need")), None)
+        need_cats = set(need["category_ids"]) if need else set()
+        con = self._con()
+        rows = self.__dict__.get("_priced_lines")
+        if rows is None:
+            rows = con.execute(f"SELECT {_LINE_COLS} FROM lines WHERE n_priced>0").fetchall()
+            self._priced_lines = rows
+        cand = [r for r in rows if rx.search(r[1])]
+        if need_cats:
+            in_need = [r for r in cand if con.execute(
+                f"SELECT 1 FROM line_categories WHERE line_id=? AND category_id IN ({','.join('?' * len(need_cats))}) LIMIT 1",
+                (r[0], *need_cats)).fetchone()]
+            cand = in_need if len(in_need) >= min(limit, 2) else cand
+        hits = [self._line_hit(r) for r in cand]
+        hits = [h for h in hits if not h.is_addon]
+        hits.sort(key=lambda h: (not h.is_russian, h.n_priced_new == 0, -_known_bonus(h.title, h.vendor), -h.n_priced))
+        out, per_vendor = [], {}
+        for h in hits:
+            if per_vendor.get(h.vendor, 0) >= 2:
+                continue
+            per_vendor[h.vendor] = per_vendor.get(h.vendor, 0) + 1
+            h.why = f"{NOTE}: {cls['title']}"
+            out.append(h)
+            if len(out) >= limit:
+                break
+        self._price_new(out, quantity, None)
+        return OutsideHit(product=prod["name"], vendor=prod.get("vendor"), matched=form, class_id=prod["class"],
+                          class_title=cls["title"], note=NOTE, lines=out)
+
     def need_categories(self, text: str) -> list[NeedHit]:
         from .needs import match_needs
 
@@ -1198,6 +1672,58 @@ class Catalog:
 
 
 # ---------- helpers ----------
+_RANGE = re.compile(r"(\d{1,5})\s*(?:-|–|—|до)\s*(\d{1,5})\s*(?:шт|мест|рабоч|компьютер|пк|пользовател|сотрудник|устройств|узл|ящик|человек|лиценз)", re.I)
+_CONSOLE = re.compile(r"центр\w* управлени|консол\w* управлени|security center", re.I)
+_EDU = re.compile(r"школ|гимнази|лице[йя]|колледж|техникум|вуз|университет|институт|академи|образоват|учебн|детск\w* сад", re.I)
+
+
+def _mismatch(res: PickResult, want_kind: str, want_term, edu: bool, org: str | None, quantity, client_type) -> list[str]:
+    """What of the client's request the offer does not fit (empty = it fits)."""
+    from .variants import NEW_KINDS, value_text
+
+    o = res.offer
+    out = []
+    if want_kind == "new":
+        if o.license_kind not in NEW_KINDS:
+            out.append(f"тип лицензии: {value_text('license_kind', o.license_kind)}, а нужна новая")
+    elif o.license_kind != want_kind:
+        out.append(f"тип лицензии: {value_text('license_kind', o.license_kind)}, а нужно: {value_text('license_kind', want_kind)}")
+    if want_term is not None and o.term_months is not None and o.term_months != want_term:
+        out.append(f"срок {value_text('term_months', o.term_months)}, а нужен {value_text('term_months', want_term)}")
+    elif want_term is None and o.term_months not in (None, 0, 12) and o.license_kind in ("new", "subscription"):
+        out.append(f"срок {value_text('term_months', o.term_months)}, а по умолчанию нужен 1 год")
+    if not edu and o.org_type == "academic":
+        out.append("лицензия для образования, а клиент не образовательная организация")
+    if not edu and org not in ("government",) and o.org_type == "government":
+        out.append("лицензия для госорганизаций")
+    if org not in ("nonprofit",) and o.org_type == "nonprofit":
+        out.append("лицензия для НКО")
+    if quantity and res.covers is not None and res.covers < int(quantity):
+        out.append(f"покрывает {res.covers}, а нужно {quantity}")
+    if client_type and o.client_types and client_type not in o.client_types:
+        out.append(f"только для: {', '.join(o.client_types)}")
+    return out
+
+
+def _bundle(part: list[PickResult], full: list[PickResult]) -> PickResult | None:
+    """Two partial variants of different lines that together cover every need: one bundle variant."""
+    for i, a in enumerate(part):
+        for b in part[i + 1:]:
+            if a.line_id == b.line_id or a.total is None or b.total is None:
+                continue
+            if any(x in a.missing_needs and x in b.missing_needs for x in a.missing_needs):
+                continue
+            if full and a.offer.id == full[0].offer.id:
+                continue
+            cov = list(dict.fromkeys(a.covers_needs + b.covers_needs))
+            return PickResult(status="exact", offer=a.offer, line_id=a.line_id, quantity=a.quantity, covers=a.covers,
+                              total=a.total + b.total, price_unit=a.price_unit, bundle=[a, b], covers_needs=cov,
+                              missing_needs=[],
+                              explain=(f"Комплект из 2 позиций покрывает все задачи: «{a.offer.display_name}» "
+                                       f"({', '.join(a.covers_needs)}) + «{b.offer.display_name}» "
+                                       f"({', '.join(b.covers_needs)}). Итого {a.total + b.total} руб."))
+    return None
+
 def _cover(toks: list[str], title_toks: list[str]) -> float:
     """Share of query words that start a title word (any script form, 4-letter prefix)."""
     from .search import variants as _variants
@@ -1297,6 +1823,26 @@ def _squash(code: str) -> str:
     return re.sub(r"[\s\-_.]", "", code.lower().replace("ё", "е").translate(_TO_LAT))
 
 
+# An article-like code with no digit: Latin parts joined by dashes, dots or underscores («int-rst-pl»), or 3+ short
+# Latin parts with spaces («INT RST PL»).
+_CODE_LIKE = re.compile(r"[a-z0-9]+(?:[-_.][a-z0-9]+){2,}|[a-z0-9]{1,4}(?: [a-z0-9]{1,4}){2,}")
+
+
+_LOOKALIKE_DIGITS = [{"5", "s"}, {"0", "o"}, {"1", "l"}, {"1", "i"}, {"8", "b"}, {"2", "z"}, {"6", "g"}]
+
+
+def _same_shape(a: str, b: str) -> bool:
+    """A one-character substitution keeps the character class (digit for digit, letter for letter): «KL4863RANFV»
+    is a typo of «KL4863RANFW», «int-rst-pl» is not a typo of a model code."""
+    if len(a) != len(b):
+        return True
+    diff = [i for i in range(len(a)) if a[i] != b[i]]
+    if len(diff) != 1:
+        return True
+    x, y = a[diff[0]], b[diff[0]]
+    return x.isdigit() == y.isdigit() or {x, y} in _LOOKALIKE_DIGITS
+
+
 def _edit1(a: str, b: str) -> bool:
     """True when a and b differ by at most one substitution, insertion or deletion (or one swap)."""
     if a == b:
@@ -1314,6 +1860,21 @@ def _edit1(a: str, b: str) -> bool:
         i += 1
     return a[i:] == b[i + 1:]
 
+
+# Add-on lines by title: add-ons, plug-ins, connectors, modules, extensions, support and maintenance, migration
+# (checked on the line titles of the 30 biggest software vendors of the feed, 2026-11-26: Zoho «… Addons», VMware
+# «… Add-On», «Basic Support/Subscription …», IMSI «… Plug-in», Ipswitch «… Module», SOLIDWORKS «… Module», RSA
+# «SecurCare Extended Maintenance …», Rockwell «… Migration», MDaemon «ActiveSync», «Connector for Outlook»).
+ADDON_TITLE = re.compile(r"\badd-?ons?\b|\bplug-?ins?\b|плагин|дополнени|\bmodules?\b|модул[ьяиейю]\b|\bconnector\b|"
+                         r"коннектор|\bactivesync\b|\bextensions?\b|расширенн\w* поддержк|\bsupport\b|техподдерж|"
+                         r"maintenance|securcare|сертификат\w* (?:на )?(?:тех\w* )?поддержк|продлени|миграц|\bmigration\b|"
+                         r"\bcal\b|клиентск\w* лицензи", re.I)
+# Words that make an add-on when they follow a base title of the same vendor («MDaemon AntiVirus» = anti-virus of the
+# MDaemon mail server; «Kaspersky Anti-Virus» has no base line «Kaspersky» and stays a product).
+ADDON_AFTER_BASE = re.compile(r"(?:anti-?virus|antivirus|anti-?spam|antispam|webmail|outlook|for outlook)\b", re.I)
+_EDITION_WORD = re.compile(r"standard|standart|стандарт\w*|pro|professional|профессиональн\w*|enterprise|premium|"
+                           r"basic|базов\w*|ultimate|plus|плюс|advanced|расширенн\w*|select|essentials|business|бизнес",
+                           re.I)
 
 # Functional classes of products: an analog must share one with the line.
 _CLASS_RX = {

@@ -1,6 +1,7 @@
 """Client need -> feed categories, through needs.yaml. No model."""
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -75,15 +76,109 @@ def _hits(word: str, toks: list[str], text: str) -> bool:
     return any(t.startswith(w) for t in toks)
 
 
+# Russian inflection endings: a need stem matches a word only when the rest of the word is one of them
+# («почт» = почту, почтой; «карт» = карты, but not карточке or картридж; «дом» = дома, but not домен).
+_ENDINGS = set("""а я о е ы и у ю ь й ой ей ий ый ая яя ое ее ые ие ую юю ом ем ам ям ах ях ов ев ми ами ями ого его ому
+ему ым ыми ими ых их ия ию ии ием иям иях иями ть ить ать ять еть ут ют ит ат ят ите ил ила или ный ная ное ные ного ной
+ному ным ных ную ными ний ние ния нию нием ниями ниях""".split())
+_LATIN_ENDINGS = {"", "s", "es"}
+
+
+def word_hit(stem: str, tok: str) -> bool:
+    """tok is the stem itself or the stem + an inflection ending (whole word, never a substring of another word)."""
+    if tok == stem:
+        return True
+    if not tok.startswith(stem):
+        return False
+    tail = tok[len(stem):]
+    if re.search(r"[a-z0-9]", stem):
+        return tail in _LATIN_ENDINGS
+    return tail in _ENDINGS
+
+
+def _word_hits(word: str, toks: list[str]) -> bool:
+    """A need word or phrase in the client's tokens: every part a whole word with its inflections, in order."""
+    parts = word.lower().replace("ё", "е").split()
+    i = 0
+    for t in toks:
+        if i < len(parts) and word_hit(parts[i], t):
+            i += 1
+    return i == len(parts)
+
+
 def score_need(need: dict, text: str) -> float:
-    toks = tokens(text)
-    low = " ".join(toks)
-    return float(sum(1 for w in need.get("words", []) if _hits(w, toks, low)))
+    toks = [t.replace("ё", "е") for t in tokens(text)]
+    return float(sum(1 for w in need.get("words", []) if _word_hits(w, toks)))
+
+
+def _anchor(text: str, cat: "Catalog") -> tuple[str, dict[int, int]] | None:
+    """The vendor or product line the text names, and its categories with the number of its lines in each.
+    Vendor first (vendor_known: «Р7-Офис», «Касперский», «Dr.Web»); else the best line of search_lines whose first
+    product word (not the brand, not a need word) is a whole word of the text («Компас», «MDaemon»)."""
+    from collections import Counter
+
+    con = cat._con()
+    v = cat.vendor_known(text)
+    if v is not None:
+        rows = con.execute("SELECT lc.category_id, count(*) FROM lines l JOIN line_categories lc ON lc.line_id=l.line_id "
+                           "WHERE l.vendor=? AND l.n_priced>0 GROUP BY lc.category_id", (v.vendor,)).fetchall()
+        if not rows:
+            rows = con.execute("SELECT lc.category_id, count(*) FROM lines l JOIN line_categories lc ON lc.line_id=l.line_id "
+                               "WHERE l.vendor=? GROUP BY lc.category_id", (v.vendor,)).fetchall()
+        if rows:
+            return v.vendor, dict(rows)
+    toks = [t.replace("ё", "е") for t in tokens(text)]
+    need_words = [w for n in load_needs() for w in n.get("words", [])]
+    try:
+        hits = cat.search_lines(text, limit=3)
+    except Exception:  # noqa: BLE001 - a search error must not stop the need map
+        hits = []
+    from .names import vendor_brand
+
+    for h in hits[:1]:
+        brand = set(tokens(vendor_brand(h.vendor)))
+        core = [t for t in tokens(h.title) if t not in brand and len(t) >= 4 and not t.isdigit()]
+        if core and core[0] in toks and not any(_word_hits(w, [core[0]]) for w in need_words):
+            cats = Counter(r[0] for r in con.execute("SELECT category_id FROM line_categories WHERE line_id=?", (h.line_id,)))
+            if cats:
+                return h.title, dict(cats)
+    return None
 
 
 def match_needs(text: str, cat: "Catalog", limit: int = 5) -> list[NeedHit]:
-    """Needs found in the text, best first, with the categories that hold offers (priced first)."""
+    """Needs found in the text, best first, with the categories that hold offers (priced first).
+    Order of evidence: 1) a vendor or product line named in the text: only needs whose categories hold that vendor's
+    (line's) lines, ranked by the need words, then by how many of the vendor's lines the need's categories hold; when no
+    need holds them, one hit for the vendor's own categories (need_id «vendor:<name>»); 2) else need words, each a whole
+    word with its inflections («карточке» is not «карты»)."""
     info = {c.id: c for c in cat.categories()}
+    anchor = _anchor(text, cat)
+    if anchor is not None:
+        name, vcats = anchor
+        scored = []
+        for n in load_needs():
+            own = set(n["category_ids"])
+            weight = sum(k for c, k in vcats.items() if c in own)
+            if not weight:
+                continue
+            jac = len(own & set(vcats)) / len(own | set(vcats))
+            scored.append((score_need(n, text), weight, jac, n))
+        scored.sort(key=lambda x: (-x[0], -x[1], -x[2]))
+        out = []
+        for s, w, j, n in scored[:limit]:
+            ids = [c for c in n["category_ids"] if c in info]
+            ids.sort(key=lambda c: (c not in vcats, info[c].n_priced == 0, -info[c].n_priced))
+            if ids:
+                out.append(NeedHit(need_id=n["id"], title=n["title"], category_ids=ids,
+                                   categories=[info[c].path for c in ids], questions=n.get("questions", []),
+                                   score=10.0 + s))
+        if out:
+            return out
+        ids = sorted((c for c in vcats if c in info), key=lambda c: (-vcats[c], -info[c].n_priced))
+        if ids:
+            leaf = info[ids[0]].path.split(" / ")[-1]
+            return [NeedHit(need_id=f"vendor:{name}", title=leaf, category_ids=ids[:4],
+                            categories=[info[c].path for c in ids[:4]], questions=[], score=10.0)]
     out: list[NeedHit] = []
     for n in load_needs():
         s = score_need(n, text)

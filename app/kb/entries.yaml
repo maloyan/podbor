@@ -1,8 +1,11 @@
 # Knowledge base for non-selection questions (module D).
 # Every answer uses facts ONLY from the page in source_url (copies in app/kb/pages/).
 # handoff: true = the pages do not answer fully, the agent hands the dialog to a manager.
+# service: store = the Store (store.softline.ru, lk.softline.ru); subscriptions = Softline Подписки (subs.softline.com),
+#   another service: its entries rank below Store entries unless the client names that service (kb.SERVICE_NAMED).
 
 - id: how_to_order
+  service: store
   question_forms:
     - Как оформить заказ на сайте?
     - Как у вас купить программу?
@@ -22,6 +25,7 @@
   handoff: false
 
 - id: order_as_company
+  service: store
   question_forms:
     - Какие данные нужны для заказа на юридическое лицо?
     - Как оформить заказ на организацию?
@@ -37,6 +41,7 @@
   handoff: false
 
 - id: payment_methods
+  service: store
   question_forms:
     - Как оплатить заказ?
     - Какие способы оплаты есть?
@@ -54,6 +59,7 @@
   handoff: false
 
 - id: get_invoice
+  service: store
   question_forms:
     - Как получить счет на оплату?
     - Выставьте счет на организацию
@@ -72,6 +78,7 @@
   handoff: false
 
 - id: get_kp
+  service: store
   question_forms:
     - Как получить коммерческое предложение?
     - Можно получить КП?
@@ -89,6 +96,7 @@
   handoff: false
 
 - id: request_waiting
+  service: store
   question_forms:
     - Когда ответят на мой запрос КП?
     - Отправил запрос цены, ответа нет
@@ -104,6 +112,7 @@
   handoff: true
 
 - id: price_vat
+  service: store
   question_forms:
     - Цены указаны с НДС?
     - Цена включает НДС?
@@ -119,6 +128,7 @@
   handoff: false
 
 - id: seller_entity
+  service: store
   question_forms:
     - От какого юрлица выставляете документы?
     - Кто продавец, ПАО Софтлайн или ООО Софтлайн Решения?
@@ -136,11 +146,13 @@
   handoff: true
 
 - id: electronic_delivery_time
+  service: store
   question_forms:
+    - Когда придет лицензия после оплаты счета?
+    - Куда пришлют ключ после оплаты?
     - Как быстро придет ключ?
     - Сколько ждать электронную лицензию?
     - Когда я получу ключ активации?
-    - Как доставляется программа после покупки?
     - Срок доставки электронного ключа
   answer: >-
     Электронные лицензии отправляются на e-mail заказчика. Срок доставки электронных лицензий —
@@ -153,6 +165,7 @@
   handoff: false
 
 - id: key_not_received
+  service: store
   question_forms:
     - Оплатили счет, ключ не пришел
     - Не приходит ссылка для установки программы
@@ -174,6 +187,7 @@
   handoff: false
 
 - id: physical_delivery
+  service: store
   question_forms:
     - Есть ли доставка в другой регион?
     - Как доставляете оборудование?
@@ -191,6 +205,7 @@
   handoff: false
 
 - id: delivery_cost
+  service: store
   question_forms:
     - Сколько стоит доставка?
     - Есть ли бесплатная доставка?
@@ -207,6 +222,7 @@
   handoff: false
 
 - id: accounting_documents
+  service: store
   question_forms:
     - Как получить закрывающие документы?
     - Каким образом доставят бухгалтерские документы?
@@ -228,6 +244,7 @@
   handoff: false
 
 - id: edo
+  service: store
   question_forms:
     - Работаете по ЭДО?
     - Как подключить электронный документооборот?
@@ -243,6 +260,7 @@
   handoff: false
 
 - id: contract_offer
+  service: store
   question_forms:
     - Как получить договор к счету?
     - Нужен договор на покупку
@@ -259,6 +277,7 @@
   handoff: true
 
 - id: private_person_buy
+  service: store
   question_forms:
     - Может ли физлицо купить лицензию?
     - Хочу купить для домашнего использования
@@ -276,6 +295,7 @@
   handoff: false
 
 - id: personal_license_in_company
+  service: store
   question_forms:
     - Можно купить лицензию на физлицо для работы в организации?
     - Могу ли я как физлицо купить лицензию для юрлица?
@@ -292,6 +312,7 @@
   handoff: false
 
 - id: private_person_documents
+  service: store
   question_forms:
     - Нужны документы на покупку физлицом
     - Покупал как физлицо, нужен чек и акт
@@ -305,6 +326,7 @@
   handoff: false
 
 - id: self_employed_ip
+  service: store
   question_forms:
     - Может ли самозанятый купить лицензию?
     - Покупаю для ИП, как оформить?
@@ -320,6 +342,7 @@
   handoff: true
 
 - id: renewal
+  service: store
   question_forms:
     - Как продлить лицензию?
     - Лицензия заканчивается, что купить?
@@ -338,6 +361,7 @@
   handoff: false
 
 - id: subscription_payment
+  service: subscriptions
   question_forms:
     - Оплатили подписку, когда она восстановится?
     - Как оплатить продление подписки?
@@ -356,6 +380,7 @@
   handoff: false
 
 - id: resale_marketplace
+  service: store
   question_forms:
     - Можно купить у вас для перепродажи?
     - Хочу продавать на маркетплейсе
@@ -371,6 +396,7 @@
   handoff: true
 
 - id: public_procurement
+  service: store
   question_forms:
     - Закупка по 44-ФЗ, можете участвовать?
     - Мы бюджетная организация, как купить?
@@ -387,6 +413,7 @@
   handoff: true
 
 - id: postpayment
+  service: store
   question_forms:
     - Можно оплатить после поставки?
     - Есть постоплата?
@@ -401,6 +428,7 @@
   handoff: true
 
 - id: discounts
+  service: store
   question_forms:
     - Как получить скидку?
     - Есть ли скидка при покупке?
@@ -417,6 +445,7 @@
   handoff: false
 
 - id: refund
+  service: store
   question_forms:
     - Можно вернуть лицензию?
     - Как вернуть деньги?
@@ -434,6 +463,7 @@
   handoff: false
 
 - id: cancel_change_order
+  service: store
   question_forms:
     - Как отменить заказ?
     - Как изменить счет?
@@ -449,11 +479,13 @@
   handoff: false
 
 - id: order_status
+  service: store
   question_forms:
+    - Можно ли отследить заказ в личном кабинете?
+    - Отследить заказ
+    - В каком статусе мой заказ?
     - Как узнать статус заказа?
     - Где мой заказ?
-    - На какой стадии заказ?
-    - Отслеживание заказа
     - Что значит статус заказа?
   answer: >-
     Откройте личный кабинет (lk.softline.ru), раздел «Счета и платежи», найдите заказ —
@@ -467,6 +499,7 @@
   handoff: false
 
 - id: preorder
+  service: store
   question_forms:
     - Что значит предзаказ?
     - Товара нет в наличии, можно заказать?
@@ -481,6 +514,7 @@
   handoff: false
 
 - id: tech_support_install
+  service: store
   question_forms:
     - Поможете установить программу?
     - Есть ли техподдержка после покупки?
@@ -497,6 +531,7 @@
   handoff: false
 
 - id: trial
+  service: store
   question_forms:
     - Можно получить пробную версию?
     - Есть триал для тестирования?
@@ -511,6 +546,7 @@
   handoff: false
 
 - id: foreign_buyer
+  service: store
   question_forms:
     - Можно купить из Казахстана?
     - Доставляете в другие страны?
@@ -527,7 +563,9 @@
 # questions after a purchase closed from the cabinet help, with the exact place in lk.softline.ru).
 
 - id: lk_login
+  service: store
   question_forms:
+    - Как зайти в личный кабинет магазина?
     - Как войти в личный кабинет?
     - Забыл пароль от личного кабинета
     - Как зарегистрироваться в личном кабинете Softline?
@@ -545,6 +583,7 @@
   handoff: false
 
 - id: pay_invoice_lk
+  service: store
   question_forms:
     - Как оплатить выставленный счет в личном кабинете?
     - Где кнопка «Оплатить онлайн»?
@@ -563,6 +602,7 @@
   handoff: false
 
 - id: download_invoice
+  service: store
   question_forms:
     - Где скачать счет по заказу?
     - Счет отсутствует, где его найти?
@@ -579,6 +619,7 @@
   handoff: false
 
 - id: reconciliation_act
+  service: store
   question_forms:
     - Нужен акт сверки
     - Как запросить акт сверки взаиморасчетов?
@@ -593,6 +634,7 @@
   handoff: false
 
 - id: subscription_closing_documents
+  service: subscriptions
   question_forms:
     - Где закрывающие документы по подписке?
     - Нужна счет-фактура по подписке
@@ -609,7 +651,9 @@
   handoff: false
 
 - id: orders_not_visible
+  service: store
   question_forms:
+    - Заказ не отображается в кабинете
     - Не вижу свой заказ в личном кабинете
     - Почему заказа нет в кабинете?
     - Как видеть заказы всех сотрудников компании?
@@ -625,6 +669,7 @@
   handoff: false
 
 - id: store_contacts
+  service: store
   question_forms:
     - Как связаться с менеджером магазина?
     - Не могу дозвониться до отдела продаж

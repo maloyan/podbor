@@ -263,7 +263,10 @@ def test_linux_hint_returns_linux_mail_products(full_cat):
     for r in res:
         print("Linux:", r.offer.article, r.line_id, r.total, r.offer.platforms, r.covers_needs, r.missing_needs)
     assert res and all("Linux" in r.offer.platforms or r.offer.platform_unknown for r in res)
-    assert any(r.offer.vendor_code == "KL4313RAQFS" for r in res)
+    # wave 7: a variant that misses a need is not a variant; the Linux mail server product comes as an item of a
+    # bundle that covers mail AND files
+    assert any(x.offer.vendor_code == "KL4313RAQFS" for r in res for x in [r, *r.bundle])
+    assert all(not r.missing_needs for r in res)
     hits = full_cat.search_lines("Kaspersky Security для почтовых серверов", platform=["Exchange"])
     assert all(h.line_id != "kaspersky/kaspersky-security-для-почтовых-серверов" for h in hits)
     r = full_cat.pick_offer("kaspersky/kaspersky-security-для-почтовых-серверов", quantity=50, platform=["Windows"],

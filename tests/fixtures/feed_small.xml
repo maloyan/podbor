@@ -10754,6 +10754,94 @@ SYSTEM "shops.dtd">
 <param name="Тип продукта">софт</param>
 <param name="Тип поставки">физическая</param>
 </offer>
+<offer id="298568" group_id="172032" available="true">
+	<name>Loginom Server (лицензии), версия Standard На 1 сервер</name>
+	<vendor>Loginom</vendor>
+	<vendorUrl>https://store.softline.ru/basegroup-labs/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/basegroup-labs/-298568/</url>
+	<price>4790000</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>1140</categoryId>
+	<picture>https://img.softline.com/mcf/3b70723332dd224a0eedf23c08fcda61/2b55b5d32882a2b55e02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Платформа: Windows • Тип лицензии: полная версия • Минимальная покупка: от 1 шт.</description>
+	<group_id>172032</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Срок действия">Не определено</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="313567" group_id="244387" available="false">
+	<name>Zoho Corporation Pvt. Ltd. Zoho ManageEngine Analytics Plus (подписка Professional Edition Model Annual), fee for</name>
+	<vendor>Zoho Corporation Pvt. Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/zoho/</vendorUrl>
+	<vendorCode>42101.0S2</vendorCode>
+	<url>https://store.softline.ru/zoho/42101-0s2-313567/</url>
+	<price>73137</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>2942</categoryId>
+	<picture>https://img.softline.com/mcf/7c8b7587d61013a920b7d8756cacdba6/c69045ee9e0cec690802/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: подписка • К-во пользователей: 3 • Минимальная покупка: от 1 шт.</description>
+	<group_id>244387</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">3</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Пользователь">не определено</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Подписка</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="411567" group_id="172032" available="true">
+	<name>Loginom (годовая техническая поддержка), версия Server Enterprise + Integrator Enterprise SLA Стандарт на 2 сервера</name>
+	<vendor>Loginom</vendor>
+	<vendorUrl>https://store.softline.ru/basegroup-labs/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/basegroup-labs/-411567/</url>
+	<price>2398000</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>1140</categoryId>
+	<picture>https://img.softline.com/mcf/3b70723332dd224a0eedf23c08fcda61/2b55b5d32882a2b55e02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: техподдержка • Минимальная покупка: от 1 шт.</description>
+	<group_id>172032</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Тип лицензии">Техподдержка</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
 <offer id="493279" group_id="401438" available="true">
 	<name>Сотбит: B2B (лицензия), Crm – оптовая платформа с интеграцией Битрикс24</name>
 	<vendor>Сотбит</vendor>
@@ -10809,6 +10897,35 @@ SYSTEM "shops.dtd">
 <param name="Пользователь">не определено</param>
 <param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
 <param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="535670" group_id="440876" available="true">
+	<name>Яндекс Yandex DataLens (годовая подписка On-premises), Creator</name>
+	<vendor>Яндекс</vendor>
+	<vendorUrl>https://store.softline.ru/yandex/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/yandex/-535670/</url>
+	<price>48000</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>2942</categoryId>
+	<picture>https://img.softline.com/mcf/e91d87e98a35d62fc5364fb34c59a5de/877256a604e148772b01/scale-dec-168x168.jpg</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Тип лицензии: подписка • Минимальная покупка: от 1 шт.</description>
+	<group_id>440876</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Пользователь">не определено</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Подписка</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
 <param name="Совместимая архитектура/платформа">другое или отсутствует</param>
 <param name="Версия">другое или отсутствует</param>
 <param name="Тип продукта">софт</param>
@@ -13876,6 +13993,366 @@ SYSTEM "shops.dtd">
 <param name="Тип продукта">софт</param>
 <param name="Тип поставки">электронная</param>
 </offer>
+<offer id="359835" group_id="17067" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon Connector for Outlook (лицензия на 1 год), 5 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359835/</url>
+	<price>11923</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>369</categoryId>
+	<picture>https://img.softline.com/mcf/667a967e239b07c006d19c382a340a75/e8cf95d31d983e8d0001/scale-dec-168x168.jpg</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: юрлицо • К-во пользователей: 5 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17067</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="К-во пользователей до">5</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359836" group_id="17067" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon Connector for Outlook (лицензия на 1 год), 6 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359836/</url>
+	<price>13891</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>369</categoryId>
+	<picture>https://img.softline.com/mcf/667a967e239b07c006d19c382a340a75/e8cf95d31d983e8d0001/scale-dec-168x168.jpg</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: юрлицо • К-во пользователей: 6 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17067</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">6</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359837" group_id="17067" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon Connector for Outlook (лицензия на 1 год), 7 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359837/</url>
+	<price>15858</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>369</categoryId>
+	<picture>https://img.softline.com/mcf/667a967e239b07c006d19c382a340a75/e8cf95d31d983e8d0001/scale-dec-168x168.jpg</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: юрлицо • К-во пользователей: 7 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17067</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">7</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359838" group_id="17067" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon Connector for Outlook (лицензия на 1 год), 8 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359838/</url>
+	<price>17827</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>369</categoryId>
+	<picture>https://img.softline.com/mcf/667a967e239b07c006d19c382a340a75/e8cf95d31d983e8d0001/scale-dec-168x168.jpg</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: юрлицо • К-во пользователей: 8 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17067</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">8</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359839" group_id="17067" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon Connector for Outlook (лицензия на 1 год), 9 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359839/</url>
+	<price>19679</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>369</categoryId>
+	<picture>https://img.softline.com/mcf/667a967e239b07c006d19c382a340a75/e8cf95d31d983e8d0001/scale-dec-168x168.jpg</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: юрлицо • К-во пользователей: 9 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17067</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">9</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359840" group_id="17067" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon Connector for Outlook (лицензия на 1 год), 10 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359840/</url>
+	<price>21646</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>369</categoryId>
+	<picture>https://img.softline.com/mcf/667a967e239b07c006d19c382a340a75/e8cf95d31d983e8d0001/scale-dec-168x168.jpg</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: юрлицо • К-во пользователей: 10 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17067</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">10</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359880" group_id="17104" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon ActiveSync (лицензия на 1 год), 8 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359880/</url>
+	<price>20836</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>7413</categoryId>
+	<picture>https://img.softline.com/mcf/c9eecc0c8ef37e11f1145962d5e63fdd/293955d31d9842939a02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • К-во пользователей: 8 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17104</group_id>
+<param name="Версия">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="К-во пользователей до">8</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359881" group_id="17104" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon ActiveSync (лицензия на 1 год), 9 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359881/</url>
+	<price>21299</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>7413</categoryId>
+	<picture>https://img.softline.com/mcf/c9eecc0c8ef37e11f1145962d5e63fdd/293955d31d9842939a02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • К-во пользователей: 9 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17104</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">9</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359882" group_id="17104" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon ActiveSync (лицензия на 1 год), 10 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359882/</url>
+	<price>21762</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>7413</categoryId>
+	<picture>https://img.softline.com/mcf/c9eecc0c8ef37e11f1145962d5e63fdd/293955d31d9842939a02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • К-во пользователей: 10 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17104</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">10</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359883" group_id="17104" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon ActiveSync (лицензия на 1 год), 20 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359883/</url>
+	<price>25003</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>7413</categoryId>
+	<picture>https://img.softline.com/mcf/c9eecc0c8ef37e11f1145962d5e63fdd/293955d31d9842939a02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • К-во пользователей: 20 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17104</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">20</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359884" group_id="17104" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon ActiveSync (лицензия на 1 год), 30 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359884/</url>
+	<price>27897</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>7413</categoryId>
+	<picture>https://img.softline.com/mcf/c9eecc0c8ef37e11f1145962d5e63fdd/293955d31d9842939a02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • К-во пользователей: 30 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17104</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">30</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="359885" group_id="17104" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon ActiveSync (лицензия на 1 год), 40 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-359885/</url>
+	<price>30560</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>7413</categoryId>
+	<picture>https://img.softline.com/mcf/c9eecc0c8ef37e11f1145962d5e63fdd/293955d31d9842939a02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • К-во пользователей: 40 • Минимальная покупка: от 1 шт.</description>
+	<group_id>17104</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">40</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
 <offer id="383027" group_id="312889" available="true">
 	<name>1С-Битрикс24 (лицензия на 12 месяцев), Интернет-магазин + CRM</name>
 	<vendor>1С-Битрикс</vendor>
@@ -14134,6 +14611,65 @@ SYSTEM "shops.dtd">
 <param name="Совместимая архитектура/платформа">другое или отсутствует</param>
 <param name="Пользователь">Физлицо</param>
 <param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="439345" group_id="337262" available="true">
+	<name>СКБ Контур Контур.Толк (лицензия Бизнес), для 1 виртуальной комнаты на 12 месяцев</name>
+	<vendor>СКБ Контур</vendor>
+	<vendorUrl>https://store.softline.ru/kontur/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/kontur/-439345/</url>
+	<price>18700</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>7437</categoryId>
+	<picture>https://img.softline.com/mcf/7526f096cee27bc425dcc16739e40f21/21cab6454b6c921cb102/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Минимальная покупка: от 1 шт.</description>
+	<group_id>337262</group_id>
+<param name="Версия">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="451862" group_id="5508" available="true">
+	<name>Фаматек Radmin 3 (корпоративная лицензия),</name>
+	<vendor>Фаматек</vendor>
+	<vendorUrl>https://store.softline.ru/famatech/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/famatech/-451862/</url>
+	<price>522</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>3205</categoryId>
+	<picture>https://img.softline.com/mcf/38b13d881222b09864b0d85709dbe7fa/5564b5d31d9075565102/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: бессрочная лицензия • Платформа: Windows • Тип лицензии: полная версия • Минимальная покупка: от 16000 до 4294967295 шт.</description>
+	<sales_notes>Кол-во от 16000 до 65535 шт. </sales_notes>
+	<group_id>5508</group_id>
+<param name="Версия">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Срок действия">бессрочная</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
 <param name="Тип продукта">софт</param>
 <param name="Тип поставки">электронная</param>
 </offer>
@@ -33338,6 +33874,37 @@ SYSTEM "shops.dtd">
 <param name="Тип продукта">софт</param>
 <param name="Тип поставки">электронная</param>
 </offer>
+<offer id="229562" group_id="4069" available="true">
+	<name>Доктор Веб Комплексная защита + Центр управления на 1 год на 150 ПК</name>
+	<vendor>Доктор Веб</vendor>
+	<vendorUrl>https://store.softline.ru/drweb/</vendorUrl>
+	<vendorCode>LBW-BC-12M-150-A3</vendorCode>
+	<url>https://store.softline.ru/drweb/lbw-bc-12m-150-a3-229562/</url>
+	<price>212148.30</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>650</categoryId>
+	<picture>https://img.softline.com/mcf/fbd02e50939c22f8ea43c3b1089fcf0a/a0786663a1e37a078b01/scale-dec-168x168.jpg</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Платформа: MS Windows 8/Windows 10/Windows 8.1 • Тип лицензии: базовая • Тип клиента: юрлицо</description>
+	<sales_notes>Кол-во от 1 до 1 шт. </sales_notes>
+	<group_id>4069</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">150</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Центр управления">Да</param>
+<param name="Тип лицензии">Базовая</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
 <offer id="229642" group_id="4115" available="true">
 	<name>Доктор Веб Антивирус + Центр Управления лицензия на 1 год на 1 год на 50 ПК</name>
 	<vendor>Доктор Веб</vendor>
@@ -44290,6 +44857,192 @@ SYSTEM "shops.dtd">
 <param name="Тип продукта">софт</param>
 <param name="Тип поставки">электронная</param>
 </offer>
+<offer id="477878" group_id="367165" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon AntiVirus (лицензия на 2 года), 100 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-477878/</url>
+	<price>129183</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>687</categoryId>
+	<picture>https://img.softline.com/mcf/1a5801b6a255a897dbeffa1665d7720f/cad13659fe2bbcad1902/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 24 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: физлицо, юрлицо • К-во пользователей: 100 • Минимальная покупка: от 1 шт.</description>
+	<group_id>367165</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">100</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Пользователь">Физлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">24 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="477879" group_id="367165" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon AntiVirus (лицензия на 2 года), 90 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-477879/</url>
+	<price>121080</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>687</categoryId>
+	<picture>https://img.softline.com/mcf/1a5801b6a255a897dbeffa1665d7720f/cad13659fe2bbcad1902/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 24 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: физлицо, юрлицо • К-во пользователей: 90 • Минимальная покупка: от 1 шт.</description>
+	<group_id>367165</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">90</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Пользователь">Физлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">24 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="477880" group_id="367165" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon AntiVirus (лицензия на 2 года), 80 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-477880/</url>
+	<price>112746</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>687</categoryId>
+	<picture>https://img.softline.com/mcf/1a5801b6a255a897dbeffa1665d7720f/cad13659fe2bbcad1902/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 24 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: физлицо, юрлицо • К-во пользователей: 80 • Минимальная покупка: от 1 шт.</description>
+	<group_id>367165</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">80</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Пользователь">Физлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">24 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="477881" group_id="367165" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon AntiVirus (лицензия на 2 года), 70 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-477881/</url>
+	<price>104643</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>687</categoryId>
+	<picture>https://img.softline.com/mcf/1a5801b6a255a897dbeffa1665d7720f/cad13659fe2bbcad1902/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 24 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: физлицо, юрлицо • К-во пользователей: 70 • Минимальная покупка: от 1 шт.</description>
+	<group_id>367165</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">70</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Пользователь">Физлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">24 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="477882" group_id="367165" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon AntiVirus (лицензия на 2 года), 60 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-477882/</url>
+	<price>96309</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>687</categoryId>
+	<picture>https://img.softline.com/mcf/1a5801b6a255a897dbeffa1665d7720f/cad13659fe2bbcad1902/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 24 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: физлицо, юрлицо • К-во пользователей: 60 • Минимальная покупка: от 1 шт.</description>
+	<group_id>367165</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">60</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Пользователь">Физлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">24 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="477883" group_id="367165" available="true">
+	<name>MDaemon Technologies, Ltd. MDaemon AntiVirus (лицензия на 2 года), 50 пользователей</name>
+	<vendor>MDaemon Technologies, Ltd.</vendor>
+	<vendorUrl>https://store.softline.ru/alt-n-technologies-ltd/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/alt-n-technologies-ltd/-477883/</url>
+	<price>87974</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>687</categoryId>
+	<picture>https://img.softline.com/mcf/1a5801b6a255a897dbeffa1665d7720f/cad13659fe2bbcad1902/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 24 мес. • Платформа: Windows • Тип лицензии: полная версия • Тип клиента: физлицо, юрлицо • К-во пользователей: 50 • Минимальная покупка: от 1 шт.</description>
+	<group_id>367165</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">50</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Пользователь">Физлицо</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">24 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
 <offer id="478140" group_id="413744" available="true">
 	<name>Актив Рутокен ЭЦП 3.0 3120, версия 3.0 3120 C, сертификат ФСБ</name>
 	<vendor>Актив</vendor>
@@ -51122,6 +51875,37 @@ SYSTEM "shops.dtd">
 <param name="Срок действия">12 мес.</param>
 <param name="Совместимая архитектура/платформа">другое или отсутствует</param>
 <param name="Версия">другое или отсутствует</param>
+<param name="Тип лицензии">Базовая</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="521938" group_id="4069" available="true">
+	<name>Доктор Веб Комплексная защита, без компонентов на 1 год на 60 ПК</name>
+	<vendor>Доктор Веб</vendor>
+	<vendorUrl>https://store.softline.ru/drweb/</vendorUrl>
+	<vendorCode>LBW-BK-12M-60-A3</vendorCode>
+	<url>https://store.softline.ru/drweb/lbw-bk-12m-60-a3-521938/</url>
+	<price>96982.08</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>650</categoryId>
+	<picture>https://img.softline.com/mcf/fbd02e50939c22f8ea43c3b1089fcf0a/a0786663a1e37a078b01/scale-dec-168x168.jpg</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Платформа: MS Windows 8/Windows 10/Windows 8.1 • Тип лицензии: базовая • Тип клиента: юрлицо</description>
+	<sales_notes>Кол-во от 1 до 1 шт. </sales_notes>
+	<group_id>4069</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="К-во пользователей до">60</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Пользователь">Юрлицо</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Центр управления">Нет</param>
 <param name="Тип лицензии">Базовая</param>
 <param name="Тип продукта">софт</param>
 <param name="Тип поставки">электронная</param>
@@ -76546,6 +77330,98 @@ SYSTEM "shops.dtd">
 <param name="Тип продукта">софт</param>
 <param name="Тип поставки">электронная</param>
 </offer>
+<offer id="11680" group_id="269068" available="false">
+	<name>Autodesk Revit (продление электронной версии), локальная лицензия на 1 год</name>
+	<vendor>Autodesk</vendor>
+	<vendorUrl>https://store.softline.ru/autodesk/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/autodesk/829i1-001355-l890-11680/</url>
+	<price>0.00</price>
+	<oldprice>0.00</oldprice>
+	<currencyId>RUR</currencyId>
+	<categoryId>6718</categoryId>
+	<picture>https://img.softline.com/mcf/1753fac624147961bdd7a40485c4add9/56c55649d9ab856c5c02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Язык интерфейса: все азиатские языки, русская версия • Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: продление • Минимальная покупка: от 1 шт.</description>
+	<group_id>269068</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Пользователь">не определено</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Продление</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Язык интерфейса">Русская версия</param>
+<param name="Язык интерфейса">Все азиатские языки</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="11681" group_id="269068" available="false">
+	<name>Autodesk Revit (продление электронной версии), локальная лицензия на 2 года</name>
+	<vendor>Autodesk</vendor>
+	<vendorUrl>https://store.softline.ru/autodesk/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/autodesk/829i1-005123-t159-11681/</url>
+	<price>0.00</price>
+	<oldprice>0.00</oldprice>
+	<currencyId>RUR</currencyId>
+	<categoryId>6718</categoryId>
+	<picture>https://img.softline.com/mcf/1753fac624147961bdd7a40485c4add9/56c55649d9ab856c5c02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Язык интерфейса: все азиатские языки, русская версия • Срок действия: 24 мес. • Платформа: Windows • Тип лицензии: продление • Минимальная покупка: от 1 шт.</description>
+	<group_id>269068</group_id>
+<param name="Способ доставки">Электронный</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Пользователь">не определено</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Продление</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">24 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Язык интерфейса">Русская версия</param>
+<param name="Язык интерфейса">Все азиатские языки</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="528081" group_id="51119" available="true">
+	<name>НТП Трубопровод Трубопровод «Revit - СТАРТ» (коробочная версия), локальное рабочее место</name>
+	<vendor>НТП Трубопровод</vendor>
+	<vendorUrl>https://store.softline.ru/truboprovod/</vendorUrl>
+	<vendorCode>RVT-STRT-S-000</vendorCode>
+	<url>https://store.softline.ru/truboprovod/rvt-strt-s-000-528081/</url>
+	<price>100000</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>6718</categoryId>
+	<picture>https://img.softline.com/mcf/b576e10598bf5f209cf04c9a83df3880/b8c146086ce88b8c1a02/scale-dec-168x168.png</picture>
+	<delivery>true</delivery>
+	<pickup>false</pickup>
+	<description>Платформа: Windows • Минимальная покупка: от 1 шт.</description>
+	<group_id>51119</group_id>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Способ доставки">Физический</param>
+<param name="Срок действия">Не определено</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип лицензии">Постоянные лицензии (лицензия на срок действия иск</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">физическая</param>
+</offer>
 <offer id="534929" group_id="11657" available="true">
 	<name>АСКОН КОМПАС-График V25 (лицензия), Бессрочная лицензия</name>
 	<vendor>АСКОН</vendor>
@@ -77764,6 +78640,275 @@ SYSTEM "shops.dtd">
 <param name="Тип продукта">софт</param>
 <param name="Тип поставки">электронная</param>
 </offer>
+<offer id="173820" group_id="33846" available="true">
+	<name>TektonIT RMS Удалённый доступ 7.1 (лицензия), Классическая лицензия. Количество компьютеров</name>
+	<vendor>TektonIT</vendor>
+	<vendorUrl>https://store.softline.ru/tektonit/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/tektonit/-173820/</url>
+	<price>700</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>327029</categoryId>
+	<picture>https://img.softline.com/mcf/60fc4b3c6aea127170a1e8efc2644fac/bae706239ac68bae7902/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Язык интерфейса: английский • Платформа: Android/Apple Mac OS/Debian/iOS/Linux/MS Windows 2000 Server/MS Windows 7/MS Windows 8/MS Windows Vista/MS Windows XP/RedHat/Ubuntu/Windows 10/Windows 11 • Тип лицензии: полная версия • Минимальная покупка: от 10 до 49 шт.</description>
+	<sales_notes>Кол-во от 10 до 49 шт. </sales_notes>
+	<group_id>33846</group_id>
+<param name="Версия">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Срок действия">Не определено</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Язык интерфейса">Английский</param>
+<param name="Пользователь">не определено</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="173821" group_id="33846" available="true">
+	<name>TektonIT RMS Удалённый доступ 7.1 (лицензия), Классическая лицензия. Количество компьютеров</name>
+	<vendor>TektonIT</vendor>
+	<vendorUrl>https://store.softline.ru/tektonit/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/tektonit/-173821/</url>
+	<price>650</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>327029</categoryId>
+	<picture>https://img.softline.com/mcf/60fc4b3c6aea127170a1e8efc2644fac/bae706239ac68bae7902/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Язык интерфейса: английский • Платформа: Android/Apple Mac OS/Debian/iOS/Linux/MS Windows 2000 Server/MS Windows 7/MS Windows 8/MS Windows Vista/MS Windows XP/RedHat/Ubuntu/Windows 10/Windows 11 • Тип лицензии: полная версия • Минимальная покупка: от 50 до 99 шт.</description>
+	<sales_notes>Кол-во от 50 до 99 шт. </sales_notes>
+	<group_id>33846</group_id>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Срок действия">Не определено</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Язык интерфейса">Английский</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="173822" group_id="33846" available="true">
+	<name>TektonIT RMS Удалённый доступ 7.1 (лицензия), Классическая лицензия. Количество компьютеров</name>
+	<vendor>TektonIT</vendor>
+	<vendorUrl>https://store.softline.ru/tektonit/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/tektonit/-173822/</url>
+	<price>600</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>327029</categoryId>
+	<picture>https://img.softline.com/mcf/60fc4b3c6aea127170a1e8efc2644fac/bae706239ac68bae7902/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Язык интерфейса: английский • Платформа: Android/Apple Mac OS/Debian/iOS/Linux/MS Windows 2000 Server/MS Windows 7/MS Windows 8/MS Windows Vista/MS Windows XP/RedHat/Ubuntu/Windows 10/Windows 11 • Тип лицензии: полная версия • Минимальная покупка: от 100 до 199 шт.</description>
+	<sales_notes>Кол-во от 100 до 199 шт. </sales_notes>
+	<group_id>33846</group_id>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Срок действия">Не определено</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Язык интерфейса">Английский</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="402265" group_id="306539" available="true">
+	<name>AnyDesk (лицензия на 1 год), Solo</name>
+	<vendor>AnyDesk</vendor>
+	<vendorUrl>https://store.softline.ru/anydesk/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/anydesk/-402265/</url>
+	<price>37358</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>327030</categoryId>
+	<picture>https://img.softline.com/mcf/75a5d1ac864b50385bddd2b472392dfe/8d63d64ad59e78d64302/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Минимальная покупка: от 1 шт.</description>
+	<group_id>306539</group_id>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Пользователь">не определено</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="402266" group_id="306539" available="true">
+	<name>AnyDesk (лицензия на 1 год), Standard</name>
+	<vendor>AnyDesk</vendor>
+	<vendorUrl>https://store.softline.ru/anydesk/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/anydesk/-402266/</url>
+	<price>58008</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>327030</categoryId>
+	<picture>https://img.softline.com/mcf/75a5d1ac864b50385bddd2b472392dfe/8d63d64ad59e78d64302/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Минимальная покупка: от 1 шт.</description>
+	<group_id>306539</group_id>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Пользователь">не определено</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="402267" group_id="306539" available="true">
+	<name>AnyDesk (лицензия на 1 год), Advanced</name>
+	<vendor>AnyDesk</vendor>
+	<vendorUrl>https://store.softline.ru/anydesk/</vendorUrl>
+	<vendorCode />
+	<url>https://store.softline.ru/anydesk/-402267/</url>
+	<price>127468</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>327030</categoryId>
+	<picture>https://img.softline.com/mcf/75a5d1ac864b50385bddd2b472392dfe/8d63d64ad59e78d64302/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: полная версия • Минимальная покупка: от 1 шт.</description>
+	<group_id>306539</group_id>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Пользователь">не определено</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Тип лицензии">Полная версия</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="487234" group_id="360667" available="true">
+	<name>RuDesktop, Удаленный доступ (облачная версия, подписка 1 год), Конкурентное подключение</name>
+	<vendor>RuDesktop</vendor>
+	<vendorUrl>https://store.softline.ru/peredovietechnologii/</vendorUrl>
+	<vendorCode>LRD01</vendorCode>
+	<url>https://store.softline.ru/peredovietechnologii/lrd2501-487234/</url>
+	<price>14000</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>327029</categoryId>
+	<picture>https://img.softline.com/mcf/70245a5093aa0cd06d0cb92c161604a0/d1d4563eb591ad1d4c02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Срок действия: 12 мес. • Тип лицензии: подписка • Минимальная покупка: от 1 шт.</description>
+	<group_id>360667</group_id>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Номер записи в реестре отечественного ПО">другое или отсутствует</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Тип лицензии">Подписка</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="518158" group_id="360667" available="true">
+	<name>RuDesktop, Удаленный доступ (локальная версия на 1 год), Управляющий сервер</name>
+	<vendor>RuDesktop</vendor>
+	<vendorUrl>https://store.softline.ru/peredovietechnologii/</vendorUrl>
+	<vendorCode>LRD02</vendorCode>
+	<url>https://store.softline.ru/peredovietechnologii/lrd02-518158/</url>
+	<price>138000</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>327029</categoryId>
+	<picture>https://img.softline.com/mcf/70245a5093aa0cd06d0cb92c161604a0/d1d4563eb591ad1d4c02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Язык интерфейса: русский • Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: подписка • Минимальная покупка: от 1 шт.</description>
+	<group_id>360667</group_id>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Номер записи в реестре отечественного ПО">15913</param>
+<param name="Тип лицензии">Подписка</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Язык интерфейса">Русский</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
+<offer id="518159" group_id="360667" available="true">
+	<name>RuDesktop, Удаленный доступ (локальная версия на 1 год), Конкурентное подключение</name>
+	<vendor>RuDesktop</vendor>
+	<vendorUrl>https://store.softline.ru/peredovietechnologii/</vendorUrl>
+	<vendorCode>LRD05</vendorCode>
+	<url>https://store.softline.ru/peredovietechnologii/lrd05-518159/</url>
+	<price>15000</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>327029</categoryId>
+	<picture>https://img.softline.com/mcf/70245a5093aa0cd06d0cb92c161604a0/d1d4563eb591ad1d4c02/scale-dec-168x168.png</picture>
+	<delivery>false</delivery>
+	<pickup>false</pickup>
+	<description>Язык интерфейса: русский • Срок действия: 12 мес. • Платформа: Windows • Тип лицензии: подписка • Минимальная покупка: от 1 шт.</description>
+	<group_id>360667</group_id>
+<param name="Компоненты пакетов">другое или отсутствует</param>
+<param name="Лицензионная программа">другое или отсутствует</param>
+<param name="Модель лицензирования">другое или отсутствует</param>
+<param name="Тип организации">Коммерческая</param>
+<param name="Пользователь">не определено</param>
+<param name="Сертификаты и стандарты">другое или отсутствует</param>
+<param name="Срок действия">12 мес.</param>
+<param name="Совместимая архитектура/платформа">другое или отсутствует</param>
+<param name="Способ доставки">Электронный</param>
+<param name="Номер записи в реестре отечественного ПО">15913</param>
+<param name="Язык интерфейса">Русский</param>
+<param name="Тип лицензии">Подписка</param>
+<param name="Версия">другое или отсутствует</param>
+<param name="Тип продукта">софт</param>
+<param name="Тип поставки">электронная</param>
+</offer>
 <offer id="459235" available="true">
 	<name>МиниПК Инферит  SMBox, IFNTP3Q32</name>
 	<vendor>Инферит</vendor>
@@ -78339,6 +79484,105 @@ SYSTEM "shops.dtd">
 <param name="Частота памяти" unit="МГц">3200</param>
 <param name="Товар для геймеров">Нет</param>
 <param name="Тип комплектации">RTL (Kit)</param>
+<param name="Тип продукта">электроника</param>
+<param name="Тип поставки">физическая</param>
+</offer>
+<offer id="425534" available="true">
+	<name>Материнская плата MSI Intel B760 PRO B760M-P</name>
+	<vendor>MSI</vendor>
+	<vendorUrl>https://store.softline.ru/msi/</vendorUrl>
+	<vendorCode>PRO B760M-P</vendorCode>
+	<url>https://store.softline.ru/msi/pro-b760m-p-425534/</url>
+	<price>11526</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>75936</categoryId>
+	<picture>https://img.softline.com/mcf/2573573ac347d5708726ae22440e089f/40c40649b72fc40c5202/scale-dec-168x168.png</picture>
+	<delivery>true</delivery>
+	<pickup>false</pickup>
+	<description>MSI PRO B760M-P DDR5 &amp;mdash; это современная материнская плата формата микро-ATX на чипсете B760, разработанная для работы с высокоскоростной памятью DDR5 и новейшими процессорами Intel. Устройство идеально подходит для игровых компьютеров, рабочих станций и мультимедийных систем, где важны максимальная пропускная способность памяти, стабильная работа под нагрузкой и эффективное охлаждение критических компонентов.Процессор&amp;nbsp;и памятьПлата оснащена сокетом LGA 1700 для установки процессоров Intel Core 14‑го, 13‑го и 12‑го поколений, а также Pentium Gold и Celeron, обеспечивая высокую производительность для игр, видеомонтажа и многозадачности. Поддерживается двухканальная архитектура памяти DDR5 с частотой до 6800 Мегагерц в режиме разгона, что значительно увеличивает скорость обработки данных по сравнению с DDR4. Технология Memory Boost с защитой от электромагнитных помех повышает стабильность модулей памяти, расширяет совместимость и предотвращает сбои при длительной работе на предельных скоростях.Система питанияТехнология Core Boost с премиальной разводкой силовых цепей оптимизирована для стабильного питания многоядерных процессоров даже при пиковых нагрузках в современных играх и профессиональных приложениях.Усиленная конструкцияУсиленные слоты PCI-E Steel Armor защищают видеокарты от физических повреждений и электромагнитных помех, обеспечивая надежную работу мощных графических ускорителей с несколькими слотами питания. Такая конструкция продлевает срок службы компонентов и упрощает установку тяжелых видеокарт без дополнительного крепления.Высокоскоростные интерфейсы и накопителиMSI PRO B760M-P DDR5 предлагает слоты расширения PCIe 4.0 для современных видеокарт и периферийных устройств, а также высокоскоростной слот M.2 Lightning Gen4 x4 со скоростью передачи данных до 64 Гигабайт в секунду. Система охлаждения M.2 Shield Frozr предотвращает перегрев твердотельных накопителей NVMe, сохраняя максимальную производительность при интенсивной записи и чтении данных. Аудиосистема AUDIO BOOST с качественными аудиочипами обеспечивает объемное звучание с высокой детализацией звуковых эффектов, улучшая игровой процесс и работу с мультимедиа.Система охлажденияРадиатор M.2 Shield Frozr эффективно отводит тепло от накопителя в слоте M.2, исключая троттлинг и падение скорости при длительных нагрузках, а также защищает устройство от механических повреждений. Увеличенный чипсетный радиатор без вентилятора минимизирует накопление пыли и уровень шума, поддерживая стабильную работу чипсета B760 даже в компактных корпусах с ограниченной циркуляцией воздуха. Эти решения обеспечивают долговечность компонентов и тихую работу системы при круглосуточной эксплуатации.</description>
+<param name="Назначение">Для процессоров Intel</param>
+<param name="Производитель CPU">Intel</param>
+<param name="Форм-фактор">другое или отсутствует</param>
+<param name="Сокет">LGA 1700</param>
+<param name="Семейство процессоров">Celeron</param>
+<param name="Семейство процессоров">Pentium Gold</param>
+<param name="Чипсет">Intel B760</param>
+<param name="К-во слотов памяти">4</param>
+<param name="Тип памяти">DDR5</param>
+<param name="Макс. объем памяти" unit="ГБ">128</param>
+<param name="Графическое ядро">другое или отсутствует</param>
+<param name="Аудиокодек">другое или отсутствует</param>
+<param name="КонтроллерLAN">другое или отсутствует</param>
+<param name="Контроллер сис. хранения">Provided by CPU</param>
+<param name="Контроллер сис. хранения">Intel B760</param>
+<param name="ТипBIOS">AMI</param>
+<param name="Товар для геймеров">Нет</param>
+<param name="Тип продукта">электроника</param>
+<param name="Тип поставки">физическая</param>
+</offer>
+<offer id="432868" available="true">
+	<name>Материнская плата MSI AMD A520 A520M PRO</name>
+	<vendor>MSI</vendor>
+	<vendorUrl>https://store.softline.ru/msi/</vendorUrl>
+	<vendorCode>A520M PRO</vendorCode>
+	<url>https://store.softline.ru/msi/a520m-pro-432868/</url>
+	<price>6523</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>75936</categoryId>
+	<picture>https://img.softline.com/mcf/7759edbe7f186d45e8d3b1268e165c20/ec9b6654e16cfec9bc02/scale-dec-168x168.png</picture>
+	<delivery>true</delivery>
+	<pickup>false</pickup>
+	<description>mATX, 1×Socket AM4, AMD A520, DDR4, GbE, USB 3.0, SATA3, HDMI, VGA, звук4.0/5.1/7.1/Стерео 2.0, 3 × audio jack, COM</description>
+<param name="Форм-фактор">mATX</param>
+<param name="Производитель CPU">AMD</param>
+<param name="Сокет">Socket AM4</param>
+<param name="Семейство процессоров">Ryzen</param>
+<param name="Тип памяти">DDR4</param>
+<param name="Графическое ядро">другое или отсутствует</param>
+<param name="ТипBIOS">AMI</param>
+<param name="КонтроллерLAN">Realtek RTL8111H</param>
+<param name="К-во слотов памяти">2</param>
+<param name="Макс. объем памяти" unit="ГБ">64</param>
+<param name="Товар для геймеров">Нет</param>
+<param name="Аудиокодек">Realtek ALC897</param>
+<param name="Назначение">Для процессоров AMD</param>
+<param name="Назначение">Для офисного ПК</param>
+<param name="Чипсет">AMD A520</param>
+<param name="Контроллер сис. хранения">AMD A520</param>
+<param name="Тип продукта">электроника</param>
+<param name="Тип поставки">физическая</param>
+</offer>
+<offer id="470483" available="true">
+	<name>Материнская плата MSI AMD B650 B650M PROJECT ZERO</name>
+	<vendor>MSI</vendor>
+	<vendorUrl>https://store.softline.ru/msi/</vendorUrl>
+	<vendorCode>B650M PROJECT ZERO</vendorCode>
+	<url>https://store.softline.ru/msi/b650m-project-zero-470483/</url>
+	<price>21634</price>
+	<currencyId>RUR</currencyId>
+	<categoryId>75936</categoryId>
+	<picture>https://img.softline.com/mcf/8a8312a5d9d9c4023a04631e4c4eb102/73e08670d22ff73e0d02/scale-dec-168x168.png</picture>
+	<delivery>true</delivery>
+	<pickup>false</pickup>
+	<description>mATX, 1×Socket AM5, AMD B650, DDR5, USB 3.0, SATA3, HDMI, звук7.1, 3 × audio jack</description>
+<param name="Форм-фактор">mATX</param>
+<param name="Производитель CPU">AMD</param>
+<param name="Семейство процессоров">Ryzen</param>
+<param name="Графическое ядро">другое или отсутствует</param>
+<param name="ТипBIOS">AMI</param>
+<param name="КонтроллерLAN">Realtek RTL8125BG</param>
+<param name="К-во слотов памяти">4</param>
+<param name="Товар для геймеров">Нет</param>
+<param name="Макс. объем памяти" unit="ГБ">256</param>
+<param name="Аудиокодек">Realtek ALC897</param>
+<param name="Тип памяти">DDR5</param>
+<param name="Назначение">Для процессоров AMD</param>
+<param name="Назначение">Для офисного ПК</param>
+<param name="Контроллер сис. хранения">Provided by CPU</param>
+<param name="Контроллер сис. хранения">AMD B650</param>
+<param name="Сокет">Socket AM5</param>
+<param name="Чипсет">AMD B650</param>
+<param name="Протоколы Wi-Fi">Wi-Fi 802.11ac</param>
 <param name="Тип продукта">электроника</param>
 <param name="Тип поставки">физическая</param>
 </offer>

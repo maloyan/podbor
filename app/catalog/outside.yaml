@@ -1,0 +1,139 @@
+# Business software that clients name but the feed may not sell, with its software class.
+# Candidates come from the vendors and products named in the request categories of the task data (Доступность вендора,
+# Конфигурация, Цена) plus the most asked business tools of the same classes. Catalog.outside_class first checks the
+# catalog: a product or vendor that the feed holds is never «outside».
+# classes: title (client words), title_rx (regex on the catalog line title + category path), category_ids (optional,
+#   restrict the lines to these categories), need (optional need id of needs.yaml whose categories also count).
+classes:
+  bi: {title: "BI и аналитика данных", title_rx: "\\bbi\\b|datalens|loginom|analytics plus|zoho analytics|dashboards|visiology|форсайт|polymatica|luxms|аналитическ\\w* платформ|бизнес-аналит"}
+  rpa: {title: "Роботизация процессов (RPA)", title_rx: "\\brpa\\b|роботизац|программн\\w* робот|primo|pix robotics|sherpa"}
+  virt: {title: "Виртуализация", need: virtualization, title_rx: "виртуализ|zvirt|брест|vmmanager|space vm|ровер|basis|гипервизор|hypervisor|virtual"}
+  vdi: {title: "Виртуальные рабочие столы (VDI)", title_rx: "termidesk|vdi|виртуальн\\w* рабоч|horizon|getmobit"}
+  backup: {title: "Резервное копирование", need: backup, title_rx: "бэкап|backup|резервн|rubackup|bacula"}
+  cad: {title: "САПР и проектирование", need: sapr, title_rx: "cad|компас|сапр|bim|renga|t-flex|проектир|nanocad"}
+  office: {title: "Офисный пакет", need: office_suite, title_rx: "офис|office|р7|workspace|360 для бизнеса|тариф"}
+  mail: {title: "Почтовый сервер", need: mail_server, title_rx: "почт|mail|communigate|mdaemon|rupost|exchange"}
+  vks: {title: "Видеоконференции", need: vks, title_rx: "толк|trueconf|вкс|видеоконф|конференц|webinar|вебинар|ктолк|mts link|мтс линк|express|dion"}
+  messenger: {title: "Корпоративный мессенджер", title_rx: "мессенджер|messenger|express|пачка|compass|dion|чат"}
+  remote: {title: "Удалённый доступ", need: remote_access, title_rx: "удал[её]нн|remote|anydesk|rudesktop|ассистент|rms|радмин|radmin"}
+  vpn: {title: "VPN и защита каналов", need: vpn, title_rx: "vpn|континент|vipnet|криптошлюз|ngate|с-терра|застава"}
+  firewall: {title: "Межсетевой экран (NGFW)", need: firewall, title_rx: "ngfw|межсетев|usergate|firewall|ideco|traffic inspector|континент"}
+  dlp: {title: "Защита от утечек (DLP)", need: dlp, title_rx: "dlp|утечк|searchinform|контур информационной|infowatch|staffcop|solar dozor|zecurion"}
+  siem: {title: "SIEM и мониторинг событий ИБ", title_rx: "siem|kuma|maxpatrol|событи\\w* (?:иб|безопасн)|security information|ankey|komrad"}
+  antivirus: {title: "Антивирус для компании", need: endpoint_av, title_rx: "антивирус|endpoint|комплексная защита|security|защита рабоч"}
+  graphics: {title: "Графика и дизайн", need: graphics, title_rx: "графич|дизайн|photo|фото|illustr|vector|вектор|paint|draw|design|pixso|movavi"}
+  video: {title: "Видео и аудио монтаж", need: video, title_rx: "видео|video|монтаж|audio|аудио"}
+  dbms: {title: "СУБД", need: dbms, title_rx: "субд|postgres|tantor|jatoba|ред база|database|sql|линтер|pangolin"}
+  os: {title: "Операционная система", need: os, title_rx: "linux|астра|astra|ред ос|альт|рос[аы]|alt |операционн"}
+  crm: {title: "CRM", need: crm_erp, title_rx: "crm|срм|битрикс|мегаплан|amo|клиент|продаж"}
+  erp: {title: "ERP и учёт", need: accounting, title_rx: "1с|erp|учет|учёт|бухгалт|склад|кадр|галактика"}
+  project: {title: "Управление проектами и задачами", title_rx: "проект|project|задач|task|kaiten|yougile|weeek|аспро|planfix|битрикс|projecto|канбан|kanban"}
+  itsm: {title: "Service desk и ИТ-сервис", need: itsm, title_rx: "service ?desk|servicedesk|хелпдеск|helpdesk|itsm|заявк|okdesk|naumen|simpleone"}
+  edms: {title: "Документооборот (СЭД)", need: sed, title_rx: "сэд|документооборот|directum|docsvision|тезис|ecm|logicaldoc|дело"}
+  pdf: {title: "PDF и распознавание", need: pdf_text, title_rx: "pdf|finereader|ocr|распозн|contentreader|акробат|acrobat"}
+  ide: {title: "Средства разработки", need: dev_tools, title_rx: "studio|ide|developer|разработ|delphi|embarcadero|jetbrains|devexpress|gitflic"}
+  monitoring: {title: "Мониторинг сети и серверов", need: network_monitoring, title_rx: "мониторинг|monitor|zabbix|prtg|opmanager|сетев"}
+  esign: {title: "Электронная подпись и криптозащита", need: crypto_signature, title_rx: "криптопро|csp|подпис|эцп|рутокен|jacarta|vipnet"}
+  cloud_storage: {title: "Облачное хранилище и совместная работа", title_rx: "диск|disk|drive|облачн\\w* хранил|nextcloud|360 для бизнеса|workspace|файлообмен"}
+products:
+  - {name: Tableau, forms: [tableau, табло], vendor: Salesforce, class: bi}
+  - {name: Power BI, forms: [power bi, powerbi, пауэр би], vendor: Microsoft, class: bi}
+  - {name: Qlik Sense, forms: [qlik, qlik sense, qlikview, клик сенс], vendor: Qlik, class: bi}
+  - {name: Looker, forms: [looker], vendor: Google, class: bi}
+  - {name: MicroStrategy, forms: [microstrategy], vendor: MicroStrategy, class: bi}
+  - {name: Spotfire, forms: [spotfire], vendor: TIBCO, class: bi}
+  - {name: SAP BusinessObjects, forms: [businessobjects, business objects, sap bo], vendor: SAP, class: bi}
+  - {name: UiPath, forms: [uipath, ui path], vendor: UiPath, class: rpa}
+  - {name: Automation Anywhere, forms: [automation anywhere], vendor: Automation Anywhere, class: rpa}
+  - {name: Blue Prism, forms: [blue prism, blueprism], vendor: SS&C, class: rpa}
+  - {name: VMware vSphere, forms: [vsphere, esxi, vcenter], vendor: VMware, class: virt}
+  - {name: Microsoft Hyper-V, forms: [hyper-v, hyperv], vendor: Microsoft, class: virt}
+  - {name: Proxmox, forms: [proxmox], vendor: Proxmox, class: virt}
+  - {name: Citrix, forms: [citrix, xenapp, xendesktop], vendor: Citrix, class: vdi}
+  - {name: Nutanix, forms: [nutanix], vendor: Nutanix, class: virt}
+  - {name: VirtualBox, forms: [virtualbox], vendor: Oracle, class: virt}
+  - {name: Veeam, forms: [veeam, вим бэкап], vendor: Veeam, class: backup}
+  - {name: Commvault, forms: [commvault], vendor: Commvault, class: backup}
+  - {name: Veritas Backup Exec, forms: [backup exec, veritas, netbackup], vendor: Veritas, class: backup}
+  - {name: Revit, forms: [revit, ревит], vendor: Autodesk, class: cad}
+  - {name: ArchiCAD, forms: [archicad, архикад], vendor: Graphisoft, class: cad}
+  - {name: SolidWorks, forms: [solidworks, солидворкс], vendor: Dassault Systèmes, class: cad}
+  - {name: CATIA, forms: [catia], vendor: Dassault Systèmes, class: cad}
+  - {name: Siemens NX, forms: [siemens nx, unigraphics], vendor: Siemens, class: cad}
+  - {name: Creo, forms: [creo, ptc creo], vendor: PTC, class: cad}
+  - {name: Inventor, forms: [autodesk inventor, инвентор], vendor: Autodesk, class: cad}
+  - {name: SketchUp, forms: [sketchup, скетчап], vendor: Trimble, class: cad}
+  - {name: Microsoft 365, forms: [microsoft 365, office 365, m365, o365], vendor: Microsoft, class: office}
+  - {name: Google Workspace, forms: [google workspace, g suite, gsuite, google docs, гугл докс], vendor: Google, class: office}
+  - {name: OnlyOffice, forms: [onlyoffice, only office], vendor: Ascensio, class: office}
+  - {name: LibreOffice, forms: [libreoffice, либреофис], vendor: The Document Foundation, class: office}
+  - {name: WPS Office, forms: [wps office], vendor: Kingsoft, class: office}
+  - {name: Microsoft Exchange, forms: [exchange server, microsoft exchange, эксчейндж], vendor: Microsoft, class: mail}
+  - {name: Zimbra, forms: [zimbra, зимбра], vendor: Synacor, class: mail}
+  - {name: HCL Domino, forms: [lotus notes, lotus domino, hcl domino], vendor: HCL, class: mail}
+  - {name: Kerio Connect, forms: [kerio connect, kerio], vendor: GFI, class: mail}
+  - {name: Zoom, forms: [zoom, зум], vendor: Zoom, class: vks}
+  - {name: Microsoft Teams, forms: [microsoft teams, ms teams, тимс], vendor: Microsoft, class: vks}
+  - {name: Webex, forms: [webex, вебекс], vendor: Cisco, class: vks}
+  - {name: Skype for Business, forms: [skype for business, skype, скайп], vendor: Microsoft, class: vks}
+  - {name: Slack, forms: [slack, слак], vendor: Salesforce, class: messenger}
+  - {name: TeamViewer, forms: [teamviewer, тимвьюер, тимвьювер], vendor: TeamViewer, class: remote}
+  - {name: Splashtop, forms: [splashtop], vendor: Splashtop, class: remote}
+  - {name: Chrome Remote Desktop, forms: [chrome remote desktop], vendor: Google, class: remote}
+  - {name: Cisco AnyConnect, forms: [anyconnect, any connect, cisco vpn], vendor: Cisco, class: vpn}
+  - {name: OpenVPN, forms: [openvpn], vendor: OpenVPN, class: vpn}
+  - {name: FortiGate, forms: [fortigate, fortinet, forticlient], vendor: Fortinet, class: firewall}
+  - {name: Check Point, forms: [check point, checkpoint, чекпоинт], vendor: Check Point, class: firewall}
+  - {name: Cisco ASA, forms: [cisco asa, cisco firepower, firepower], vendor: Cisco, class: firewall}
+  - {name: Sophos, forms: [sophos, софос], vendor: Sophos, class: firewall}
+  - {name: Forcepoint DLP, forms: [forcepoint], vendor: Forcepoint, class: dlp}
+  - {name: Symantec DLP, forms: [symantec dlp], vendor: Broadcom, class: dlp}
+  - {name: Splunk, forms: [splunk, спланк], vendor: Cisco, class: siem}
+  - {name: IBM QRadar, forms: [qradar, кьюрадар], vendor: IBM, class: siem}
+  - {name: ArcSight, forms: [arcsight], vendor: OpenText, class: siem}
+  - {name: Microsoft Sentinel, forms: [sentinel], vendor: Microsoft, class: siem}
+  - {name: ESET NOD32, forms: [eset, nod32, нод32, есет], vendor: ESET, class: antivirus}
+  - {name: Avast, forms: [avast, аваст], vendor: Gen Digital, class: antivirus}
+  - {name: McAfee, forms: [mcafee, макафи], vendor: Trellix, class: antivirus}
+  - {name: Trend Micro, forms: [trend micro], vendor: Trend Micro, class: antivirus}
+  - {name: Bitdefender, forms: [bitdefender], vendor: Bitdefender, class: antivirus}
+  - {name: Symantec Endpoint Protection, forms: [symantec endpoint, sep], vendor: Broadcom, class: antivirus}
+  - {name: Figma, forms: [figma, фигма], vendor: Figma, class: graphics}
+  - {name: Sketch, forms: [sketch app], vendor: Sketch, class: graphics}
+  - {name: Canva, forms: [canva, канва], vendor: Canva, class: graphics}
+  - {name: Affinity, forms: [affinity designer, affinity photo], vendor: Serif, class: graphics}
+  - {name: Final Cut Pro, forms: [final cut], vendor: Apple, class: video}
+  - {name: DaVinci Resolve, forms: [davinci, davinci resolve, давинчи], vendor: Blackmagic, class: video}
+  - {name: Oracle Database, forms: [oracle database, oracle db, ораккл], vendor: Oracle, class: dbms}
+  - {name: Microsoft SQL Server, forms: [sql server, mssql, ms sql], vendor: Microsoft, class: dbms}
+  - {name: MySQL, forms: [mysql], vendor: Oracle, class: dbms}
+  - {name: MongoDB, forms: [mongodb, mongo], vendor: MongoDB, class: dbms}
+  - {name: IBM Db2, forms: [db2], vendor: IBM, class: dbms}
+  - {name: Red Hat Enterprise Linux, forms: [red hat, redhat, rhel], vendor: Red Hat, class: os}
+  - {name: Ubuntu, forms: [ubuntu, убунту], vendor: Canonical, class: os}
+  - {name: CentOS, forms: [centos, центос], vendor: Red Hat, class: os}
+  - {name: macOS, forms: [macos, mac os], vendor: Apple, class: os}
+  - {name: Salesforce, forms: [salesforce, сейлсфорс], vendor: Salesforce, class: crm}
+  - {name: HubSpot, forms: [hubspot], vendor: HubSpot, class: crm}
+  - {name: Microsoft Dynamics, forms: [dynamics 365, microsoft dynamics, ms dynamics], vendor: Microsoft, class: crm}
+  - {name: Pipedrive, forms: [pipedrive], vendor: Pipedrive, class: crm}
+  - {name: SAP ERP, forms: [sap erp, sap s/4hana, s/4hana, sap], vendor: SAP, class: erp}
+  - {name: Oracle NetSuite, forms: [netsuite], vendor: Oracle, class: erp}
+  - {name: Jira, forms: [jira, джира], vendor: Atlassian, class: project}
+  - {name: Confluence, forms: [confluence, конфлюенс], vendor: Atlassian, class: project}
+  - {name: Trello, forms: [trello, трелло], vendor: Atlassian, class: project}
+  - {name: Asana, forms: [asana, асана], vendor: Asana, class: project}
+  - {name: Monday, forms: [monday.com], vendor: monday.com, class: project}
+  - {name: Notion, forms: [notion, ноушн], vendor: Notion, class: project}
+  - {name: Microsoft Project, forms: [ms project, microsoft project], vendor: Microsoft, class: project}
+  - {name: ServiceNow, forms: [servicenow], vendor: ServiceNow, class: itsm}
+  - {name: SharePoint, forms: [sharepoint, шарепоинт], vendor: Microsoft, class: edms}
+  - {name: DocuSign, forms: [docusign], vendor: DocuSign, class: edms}
+  - {name: Documentum, forms: [documentum], vendor: OpenText, class: edms}
+  - {name: Foxit PDF, forms: [foxit], vendor: Foxit, class: pdf}
+  - {name: IntelliJ IDEA, forms: [intellij, pycharm, webstorm, jetbrains], vendor: JetBrains, class: ide}
+  - {name: PRTG, forms: [prtg], vendor: Paessler, class: monitoring}
+  - {name: SolarWinds, forms: [solarwinds], vendor: SolarWinds, class: monitoring}
+  - {name: Dropbox, forms: [dropbox, дропбокс], vendor: Dropbox, class: cloud_storage}
+  - {name: Box, forms: [box.com], vendor: Box, class: cloud_storage}
+  - {name: OneDrive, forms: [onedrive], vendor: Microsoft, class: cloud_storage}
