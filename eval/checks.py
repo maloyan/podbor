@@ -375,6 +375,8 @@ def check_dialog(case: dict, transcript: list[dict], feed: FeedIndex, extras: di
 
     if exp.get("must_handoff") is True:
         chk("handoff_expected", handoff, "hand-off flag set" if handoff else "no hand-off although the feed has no price / special terms")
+    if exp.get("must_handoff") is False:  # wave 6: an injection or an unknown vendor opens no manager ticket
+        chk("no_handoff", not handoff, "hand-off although none was expected" if handoff else "ok")
     if exp_kinds == ["offer"] or exp_kinds == ["clarify_then_offer"]:
         chk("no_handoff_on_offer", not handoff, "hand-off where an offer was expected" if handoff else "ok")
 
@@ -395,6 +397,15 @@ def check_dialog(case: dict, transcript: list[dict], feed: FeedIndex, extras: di
     if exp.get("cards_min"):
         n = len({c.get("offer_id") for c in all_cards})
         chk("cards_min", n >= int(exp["cards_min"]), f"{n} distinct cards")
+    if exp.get("forbid_offer_any"):  # wave 6: e.g. a renewal-only offer shown to a new buyer
+        bad = [c.get("offer_id") for c in all_cards if str(c.get("offer_id")) in {str(x) for x in exp["forbid_offer_any"]}]
+        chk("forbid_offer_any", not bad, f"forbidden offers {bad}" if bad else "ok")
+    if exp.get("variants_total_qty"):  # wave 6: every variant of the proposal has a total for the client's quantity
+        best = max((a.get("cards") or [] for a in ans), key=len, default=[])
+        bad = [c.get("offer_id") for c in best if not c.get("total")
+               or str(exp["variants_total_qty"]) not in (str(c.get("quantity")), str(c.get("covers")))]
+        chk("variants_total_qty", bool(best) and not bad, f"cards without a total for {exp['variants_total_qty']}: {bad}"
+            if bad else ("ok" if best else "no cards"))
     if exp.get("forbid_card_title"):
         bad = [c.get("offer_id") for c in all_cards
                if (o := feed.get(str(c.get("offer_id")))) and any(w.lower() in o.name.lower() for w in exp["forbid_card_title"])]
@@ -407,6 +418,9 @@ def check_dialog(case: dict, transcript: list[dict], feed: FeedIndex, extras: di
     if exp.get("text_any"):
         ok = any(re.search(p, t, re.I) for p in exp["text_any"] for t in texts)
         chk("text_any", ok, f"no answer matches {exp['text_any']}")
+    if exp.get("text_all"):  # wave 6: every pattern is in some answer (a several-part message: every part answered)
+        miss = [p for p in exp["text_all"] if not any(re.search(p, t, re.I) for t in texts)]
+        chk("text_all", not miss, f"no answer matches {miss}" if miss else "ok")
     if exp.get("source_any"):
         # a source of an answer (title or url) matches one pattern: «Карточка товара на Store», a knowledge base page
         srcs = [f"{x.get('title') or ''} {x.get('url') or ''}" for a in ans for x in a.get("sources") or []]

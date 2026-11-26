@@ -80,6 +80,22 @@ class TelegramNotifier:
             log.warning("telegram notice failed dialog=%s: %s", dialog_id, type(e).__name__)
             return False
 
+    async def send_text(self, text: str) -> tuple[bool, str]:
+        """Send one plain text to the manager chat (the self-test). Returns (sent, reason); never raises.
+        The reason never holds the token."""
+        if not self.enabled:
+            return False, "not configured: TELEGRAM_BOT_TOKEN / TELEGRAM_MANAGER_CHAT_ID not set"
+        url = f"https://api.telegram.org/bot{self.token}/sendMessage"
+        payload = {"chat_id": self.chat_id, "text": text, "disable_web_page_preview": True}
+        try:
+            await asyncio.wait_for(self.transport(url, payload, self.timeout), timeout=self.timeout + 1)
+        except Exception as e:  # noqa: BLE001  report the type only: a message may hold the URL with the token
+            self.failed += 1
+            log.warning("telegram self-test failed: %s", type(e).__name__)
+            return False, f"send failed: {type(e).__name__}"
+        self.sent += 1
+        return True, "ok"
+
     def notify(self, dialog_id: str, code: str, summary: str,
                on_sent: Callable[[], Any] | None = None) -> asyncio.Task | None:
         """Start the send in the background; return the task (tests may await it)."""

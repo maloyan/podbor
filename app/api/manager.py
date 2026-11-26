@@ -120,6 +120,19 @@ def unanswered(request: Request):
     return {"items": out}
 
 
+NOTIFY_TEST_TEXT = "Проверка уведомлений стенда Подбор"
+
+
+@router.post("/notify-test", dependencies=[Depends(require_token)])
+async def notify_test(request: Request):
+    """Self-test of the Telegram notice: one fixed text to the manager chat. {"sent": bool, "reason": str}."""
+    notifier = getattr(_agent(request), "notifier", None)
+    if notifier is None or not getattr(notifier, "enabled", False):
+        return {"sent": False, "reason": "not configured: TELEGRAM_BOT_TOKEN / TELEGRAM_MANAGER_CHAT_ID not set"}
+    sent, reason = await notifier.send_text(NOTIFY_TEST_TEXT)
+    return {"sent": sent, "reason": reason}
+
+
 @router.get("/stats", dependencies=[Depends(require_token)])
 def stats(request: Request):
     return _agent(request).store.stats()

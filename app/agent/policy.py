@@ -69,8 +69,14 @@ BIG_TERMS_RE = re.compile(r"оптов|цен\w*\s+за\s+объ[её]м|объ[
                           r"контрактн\w+\s+цен|volume\s+(?:price|discount)|partner\s+price|special\s+price|"
                           r"скидк\w*\s+(?:больше|побольше|выше|покрупнее)|(?:больш|максимальн|хорош)\w+\s+скидк",
                           re.IGNORECASE)
-TENDER_RE = re.compile(r"госзакуп|гос\.\s*закуп|тендер|аукцион|котировк|44[-\s]?фз|223[-\s]?фз|\bеис\b|zakupki|"
-                       r"электронн\w+\s+площадк|конкурсн\w+\s+процедур|запрос\w*\s+котировок|tender", re.IGNORECASE)
+TENDER_RE = re.compile(r"госзакуп|гос\.\s*закуп|тендер|аукцион|котиров|44[-\s]?фз|223[-\s]?фз|\bфз[-\s]?(?:44|223)\b|"
+                       r"\bеис\b|zakupki|\bнмцк\b|начальн\w+\s+(?:\(?максимальн\w+\)?\s+)?цен\w+\s+контракт|"
+                       r"электронн\w+\s+(?:торгов\w+\s+)?площадк|конкурсн\w+\s+(?:процедур|документац|заявк)|"
+                       r"конкурентн\w+\s+(?:закупк|процедур|отбор)|закупк\w*\s+(?:\w+\s+){0,2}конкурентн|"
+                       r"(?<![\w])конкурс(?:\w*)?(?![\w])|"
+                       r"закупк\w*\s+у\s+единственн\w+\s+поставщик|единственн\w+\s+поставщик|"
+                       r"запрос\w*\s+(?:котировок|предложений)\s+(?:в|на)\s+(?:электронн|еис|площадк)|tender",
+                       re.IGNORECASE)
 DOCS_RE = re.compile(r"(?:наш\w*|сво\w*|их)\s+(?:форм\w+\s+|бланк\w*\s+)?договор|договор\w*\s+(?:с\s+печат|на\s+бумаг|"
                      r"в\s+двух|поставки)|подпис\w*\s+(?:наш\w*\s+|сво\w*\s+)?договор|(?:типов\w+|рамочн\w+)\s+договор|"
                      r"протокол\w*\s+разноглас|гарантийн\w*\s+письм|спецификаци\w*\s+к\s+договор|"
@@ -235,8 +241,8 @@ def first_reaction(text: str, *, vendors: dict[str, str] | None = None, need: st
                     found.append(w)
                     break
     parts += found[:2]
-    if need and not found:
-        parts.append(need.lower())
+    if need and not found and _need_in_words(need, low):
+        parts.append(need.lower())  # only a need the client's own words name: a label never says a guess
     m = QTY_RE.search(t)
     if m:
         parts.append(f"{m.group(1)} {m.group(2).lower()}")
@@ -248,33 +254,149 @@ def first_reaction(text: str, *, vendors: dict[str, str] | None = None, need: st
     return None
 
 
-def step_label(tool: str, args: dict) -> str:
-    """A human line for a tool step (the widget shows it while the agent works)."""
+def _need_in_words(need: str, low: str) -> bool:
+    words = [w for w in re.findall(r"[а-яa-z]{4,}", need.lower().replace("ё", "е"))
+             if w not in ("защита", "защиты", "решение", "система", "программа", "лицензия")]
+    stems = {w[:5] for w in re.findall(r"[а-яa-z]{4,}", low)}
+    return bool(words) and all(w[:5] in stems for w in words)
+
+
+# ---------------------------------------------------------------- sub-questions of one client message (wave 6, G)
+
+_Q_WORD_RE = re.compile(r"(?:^|\s)(?:сколько|какой|какая|какие|каков\w*|как|можно\s+ли|можно|есть\s+ли|есть|будет\s+ли|"
+                        r"нужен\s+ли|нужна\s+ли|входит\s+ли|подойд[её]т\s+ли|подходит\s+ли|когда|где|почему|зачем|"
+                        r"чем|что|ли)\b", re.IGNORECASE)
+_SQ_STOP = {"сколько", "какой", "какая", "какие", "можно", "есть", "будет", "нужен", "нужна", "нужно", "входит",
+            "подойдет", "подойдёт", "подходит", "когда", "почему", "зачем", "через", "также", "тоже", "вообще",
+            "пожалуйста", "подскажите", "скажите", "стоит", "стоимость", "цена", "добрый", "день", "здравствуйте",
+            "спасибо", "хотим", "хочу", "нужны", "надо", "этот", "этого", "такой", "такая", "который", "лицензия",
+            "лицензии", "вопрос", "вопросы", "пару", "несколько"}
+
+
+def sub_questions(text: str) -> list[str]:
+    """The separate questions of one client message: clauses that end with «?», plus a question clause with no «?»
+    in front of them («ключ сразу?» counts; «нужен антивирус на 30» does not). [] when the message holds one ask."""
+    t = " ".join((text or "").split())
+    if t.count("?") < 1:
+        return []
+    out: list[str] = []
+    for chunk in re.split(r"(?<=\?)", t):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if not chunk.endswith("?"):
+            continue
+        # «офис 2021 для дома, ключ сразу?»: a short clause after the last comma is its own question, and the
+        # part before it is the first ask
+        m = re.match(r"^(.*\S)\s*[,;]\s*([^,;]{3,40}\?)$", chunk)
+        if m and q_keywords(m.group(1)) and len(out) == 0:
+            out += [m.group(1).strip(" ,;"), m.group(2).strip()]
+        elif m:
+            out.append(m.group(2).strip())
+        else:
+            out.append(chunk.strip(" ,;"))
+    out = [q for q in out if q_keywords(q)]
+    return out if len(out) >= 2 else []
+
+
+def q_keywords(q: str) -> list[str]:
+    """Content words of a sub-question (5-letter stems; Latin abbreviations like EDR, KSC, НДС as they are)."""
+    out = []
+    for w in re.findall(r"[A-Za-zА-Яа-яЁё0-9]{3,}", q or ""):
+        lw = w.lower().replace("ё", "е")
+        if lw in _SQ_STOP or lw.isdigit():
+            continue
+        if len(lw) == 3 and not (w.isupper() or re.match(r"[a-z]", lw)):
+            continue
+        out.append(lw[:5])
+    return list(dict.fromkeys(out))
+
+
+def uncovered(subqs: list[str], answer_text: str, card_names: list[str] | None = None) -> list[str]:
+    """Sub-questions whose keywords appear nowhere in the answer (text and card names). Loose by design."""
+    hay = " ".join([answer_text or ""] + list(card_names or [])).lower().replace("ё", "е")
+    hay = re.sub(r"карточк\w*", "ктчк", hay)  # «в карточке» does not answer «можно картой?»
+    stems = {w[:5] for w in re.findall(r"[a-zа-я0-9]{3,}", hay)}
+    return [q for q in subqs if not any(k in stems for k in q_keywords(q))]
+
+
+# Every label template, by tool. A label is built AFTER the step from what it really did: the tool, its real
+# arguments and the real result counts (wave 6, H). Fields: {q} query, {qty} quantity, {n} count, {name} offer name.
+STEP_LABELS: dict[str, dict[str, str]] = {
+    "catalog_search": {"ok": "Каталог по запросу «{q}»: найдено линеек {n}", "empty": "В каталоге по запросу «{q}» ничего нет"},
+    "lookup_list": {"ok": "Проверил позиции: найдено {n} из {total}", "empty": "Проверил позиции: в каталоге не найдены"},
+    "line_variants": {"ok": "Проверил редакции и сроки: вариантов {n}", "empty": "Проверил редакции и сроки: такого варианта нет"},
+    "pick_offer": {"ok": "Подобрал позицию: {name}", "empty": "Точной позиции нет: {why}"},
+    "price_offer": {"ok": "Посчитал цену: {name}", "empty": "Цену не посчитать: {why}"},
+    "need_variants": {"ok": "Подобрал варианты под задачу: {n}", "empty": "Вариантов с ценой под задачу нет"},
+    "find_analogs": {"ok": "Нашёл аналоги: {n}", "empty": "Аналогов в каталоге нет"},
+    "kb_search": {"ok": "База знаний: найдено записей {n}", "empty": "В базе знаний ответа нет"},
+    "kp_draft": {"ok": "Собрал черновик КП: позиций {n}", "empty": "КП не собран: {why}"},
+    "handoff": {"ok": "Передал диалог менеджеру", "empty": "Диалог не передан: {why}"},
+    "product_page": {"ok": "Прочитал карточку товара: фрагментов {n}", "empty": "Карточка товара не открылась"},
+    "need_categories": {"ok": "Определил задачу: {name}", "empty": "Задача не определена"},
+    "checker": {"ok": "Проверил ответ: исправляю", "empty": "Проверил ответ: исправляю"},
+    "guard": {"ok": "Проверил ответ по правилам магазина", "empty": "Проверил ответ по правилам магазина"},
+}
+_WHY = {"no_match": "такого значения нет", "no_price": "цена по запросу", "quantity_out_of_band": "другое количество",
+        "ambiguous": "нужно уточнение"}
+
+
+def _short(x: object, n: int = 50) -> str:
+    t = " ".join(str(x or "").split())
+    return t if len(t) <= n else t[: n - 1].rstrip() + "…"
+
+
+def step_label(tool: str, args: dict, data: dict | None = None, ok: bool = True) -> str:
+    """A human line for a tool step, from the real arguments and the real result (data = the tool's JSON for the
+    model). Without data (a call not run yet) only a neutral line of the tool."""
     a = args or {}
-    q = str(a.get("query") or "").strip()
-    qty = a.get("quantity")
+    t = STEP_LABELS.get(tool)
+    if t is None:
+        return "Работаю над ответом"
+    if data is None:
+        return {"catalog_search": "Ищу в каталоге", "lookup_list": "Проверяю позиции", "kb_search": "Ищу в базе знаний",
+                "kp_draft": "Проверяю данные для КП", "handoff": "Проверяю, нужен ли менеджер"}.get(
+            tool, t["ok"].split(":")[0].split(" {")[0])
+    d = data or {}
+    if not ok or d.get("error"):
+        why = _short(str(d.get("error") or "ошибка").split(":")[0], 60)
+        return t["empty"].format(q=_short(a.get("query")), n=0, why=why, name="", total=0)
+    fields: dict = {"q": _short(a.get("query")), "qty": a.get("quantity") or ""}
     if tool == "catalog_search":
-        return "Ищу в каталоге" + (f": {q[:60]}" if q else "") + (f", {qty} шт." if qty else "")
-    if tool == "lookup_list":
-        items = a.get("items") or []
-        codes = [str(i.get("code") if isinstance(i, dict) else i) for i in items][:3]
-        return "Проверяю позиции: " + ", ".join(c[:40] for c in codes) if codes else "Проверяю позиции"
-    if tool == "line_variants":
-        return "Смотрю редакции и сроки"
-    if tool == "pick_offer":
-        return "Подбираю точную позицию" + (f" на {qty}" if qty else "")
-    if tool == "price_offer":
-        return "Считаю цену" + (f" на {qty}" if qty else "")
-    if tool == "need_variants":
-        return "Подбираю два варианта под задачу"
-    if tool == "find_analogs":
-        return "Ищу аналоги" + (" российского ПО" if a.get("russian_only") else "")
-    if tool == "kb_search":
-        return "Ищу в базе знаний" + (f": {q[:60]}" if q else "")
-    if tool == "kp_draft":
-        return "Готовлю черновик КП"
-    if tool == "handoff":
-        return "Передаю диалог оператору"
-    if tool in ("checker", "guard"):
-        return "Проверяю ответ"
-    return "Работаю над ответом"
+        fields["n"] = len(d.get("lines") or [])
+    elif tool == "lookup_list":
+        items = d.get("items") or []
+        fields["total"] = len(items)
+        fields["n"] = sum(1 for i in items if i.get("status") not in ("not_found", None))
+    elif tool == "line_variants":
+        fields["n"] = d.get("n_offers") or len(d.get("offers") or [])
+        if d.get("status") == "no_match":
+            return t["empty"]
+    elif tool in ("pick_offer", "price_offer"):
+        st = d.get("status")
+        if st != "exact":
+            return t["empty"].format(why=_WHY.get(st, st or "нет данных"))
+        fields["name"] = _short((d.get("offer") or {}).get("name"), 60)
+    elif tool == "need_variants":
+        fields["n"] = len(d.get("variants") or [])
+    elif tool == "find_analogs":
+        fields["n"] = len(d.get("lines") or [])
+    elif tool == "kb_search":
+        fields["n"] = len(d.get("entries") or [])
+    elif tool == "kp_draft":
+        if d.get("status") != "draft":
+            return t["empty"].format(why="нет данных")
+        fields["n"] = d.get("positions") or 0
+    elif tool == "handoff":
+        if d.get("status") != "queued":
+            return t["empty"].format(why="нет причины")
+    elif tool == "product_page":
+        if d.get("status") != "ok":
+            return t["empty"]
+        fields["n"] = len(d.get("facts") or []) + len(d.get("snippets") or [])
+    elif tool == "need_categories":
+        fields["name"] = _short(d.get("need"), 60)
+    if fields.get("n", 1) == 0 and "{n}" in t["ok"]:
+        return t["empty"].format(**{"q": fields["q"], "why": "", "name": "", "total": fields.get("total", 0), "n": 0})
+    return t["ok"].format(**{"q": "", "n": 0, "name": "", "total": 0, **fields})

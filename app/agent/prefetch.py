@@ -73,6 +73,7 @@ class Plan:
     quantity: int | None = None
     slots: dict = field(default_factory=dict)
     reasons: list[str] = field(default_factory=list)
+    terms: list[int] = field(default_factory=list)                 # «на 1 и 2 года» → [12, 24]
 
 
 def client_quantity(text: str) -> int | None:
@@ -121,6 +122,32 @@ def client_slots(text: str) -> dict:
     if len(orgs) == 1:
         out["org_type"] = orgs[0]
     return out
+
+
+def client_terms(text: str) -> list[int]:
+    """Two or more terms named together («на 1 и 2 года», «на 1, 2 или 3 года»): months, in order. [] otherwise."""
+    m = re.search(r"(\d)\s*(?:(?:,|и|или)\s*(\d)\s*)+(?:(?:,|и|или)\s*(\d)\s*)?(?:год|года|лет|years?)", text or "",
+                  re.IGNORECASE)
+    if not m:
+        return []
+    nums = [int(x) for x in re.findall(r"\d", m.group(0))]
+    out = [n * 12 for n in nums if 0 < n <= 5]
+    return list(dict.fromkeys(out)) if len(set(out)) >= 2 else []
+
+
+def product_queries(text: str, vendors: dict[str, str] | None, translit: Any = None) -> list[str]:
+    """Several products in one message joined by «+», «;» or new lines («KES Adv 120 нод + KSC»): one product
+    phrase per part (at most 3). [] when the message names one product or none."""
+    t = URL_RE.sub(" ", text or "")
+    parts = [p for p in re.split(r"\s\+\s|\+(?=\s*[A-Za-zА-Яа-я])|;|\n", t) if p.strip()]
+    if len(parts) < 2:
+        return []
+    out = []
+    for part in parts[:4]:
+        q = product_query(part, vendors, translit)
+        if q and q not in out:
+            out.append(q)
+    return out[:3] if len(out) >= 2 else []
 
 
 def product_query(text: str, vendors: dict[str, str] | None, translit: Any = None) -> str | None:
@@ -217,6 +244,15 @@ def plan_first(text: str, *, codes: list[str], page_info: str | None, slots: dic
         p.reasons.append("a question about the page product")
     pq = None if items else product_query(t, vendors, translit)
     p.product_query = pq
+    p.terms = client_terms(t)
+    many = [] if items else product_queries(t, vendors, translit)
+    if many:
+        # several products in one message: one plan, one parallel stage (no model rounds per product)
+        for q in many:
+            p.calls.append(("catalog_search", {"query": q, **({"quantity": qty} if qty else {})}))
+        p.reasons.append("several named products")
+        p.product_query = many[0]
+        pq = None
     if pq:
         args: dict = {"query": pq}
         if qty:
@@ -276,6 +312,10 @@ def plan_second(search_content: dict, plan: Plan) -> list[tuple[str, dict]]:
     top = lines[0]
     if not title_matches(str(top.get("title") or ""), plan.product_query):
         return []
+    if plan.terms:  # «на 1 и 2 года»: one pick per term, in one parallel stage
+        return [("pick_offer", {"line_id": top["line_id"], "quantity": plan.quantity,
+                                "slots": {**{k: v for k, v in plan.slots.items() if k != "term_months"},
+                                          "term_months": t}}) for t in plan.terms[:3]]
     if plan.slots:
         return [("pick_offer", {"line_id": top["line_id"], "quantity": plan.quantity, "slots": dict(plan.slots)})]
     dp = top.get("default_pick") or {}

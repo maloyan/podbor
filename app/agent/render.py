@@ -44,6 +44,13 @@ def _fallback_pick(d: dict, quantity: Any) -> dict:
     return {"quantity": q, "total": _money(Decimal(str(price)) * q)}
 
 
+def coupon_row(price: Any, quantity: Any) -> tuple[Decimal, Decimal]:
+    """(unit price after the coupon, row total). The unit is rounded half-up to kopecks first, then the
+    row total = rounded unit × quantity, so unit × quantity always equals the row total on paper."""
+    unit = apply_coupon(Decimal(str(price)))
+    return unit, unit * int(quantity)
+
+
 def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None, coupon: str | None = None) -> dict | None:
     off = catalog.get_offer(str(offer_id))
     if off is None:
@@ -78,7 +85,15 @@ def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None, 
         card["coupon_percent"] = int(COUPON_PERCENT)
         card["price_after_coupon"] = _money(apply_coupon(Decimal(str(g(d, "price")))))
         if card["total"]:
-            card["total_after_coupon"] = _money(apply_coupon(Decimal(str(card["total"]))))
+            q, unit_price, total = card.get("quantity"), Decimal(str(g(d, "price"))), Decimal(str(card["total"]))
+            try:
+                qty = int(q) if q is not None else None
+            except (TypeError, ValueError):
+                qty = None
+            if qty and qty > 0 and unit_price * qty == total:
+                card["total_after_coupon"] = _money(coupon_row(unit_price, qty)[1])
+            else:  # a pack price or a band total: no unit × quantity line on the card
+                card["total_after_coupon"] = _money(apply_coupon(total))
     return card
 
 

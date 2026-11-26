@@ -48,6 +48,11 @@ def chat(client, **body):
     return parse_sse(r.text)
 
 
+def pub(client, agent, did, **kw):
+    """The public dialog view with the dialog key (read from the store, as the widget gets it from the stream)."""
+    return client.get(f"/api/dialogs/{did}", params={"key": agent.store.dialog_key(did)}, **kw)
+
+
 def test_health_and_static(setup):
     client, _, _ = setup
     assert client.get("/healthz").json()["ok"] is True
@@ -55,7 +60,7 @@ def test_health_and_static(setup):
 
 
 def test_chat_sse_flow_and_dialog(setup):
-    client, llm, _ = setup
+    client, llm, agent = setup
     llm.script += [
         [tool("pick_offer", line_id="kes-std", quantity=50, slots={"license_kind": "new"})],
         {"text": "Подобрал позицию, цена в карточке.", "cards": ["1002"], "quick_replies": ["Подготовить КП"],
@@ -70,7 +75,7 @@ def test_chat_sse_flow_and_dialog(setup):
     assert ans["cards"][0]["price"] == "2650" and ans["sources"][0]["url"]
     done = dict(events)["done"]
     assert set(done["usage"]) >= {"calls", "tokens_in", "tokens_out", "cost_rub"}
-    d = client.get(f"/api/dialogs/{done['dialog_id']}").json()
+    d = pub(client, agent, done['dialog_id']).json()
     assert d["messages"][0]["role"] == "user" and d["steps"] and d["slots"]["quantity"] == 50
     assert "draft" not in d.get("dialog", {})
 
@@ -101,7 +106,7 @@ def test_manager_auth_queue_reply_stats(setup):
     assert "хочет скидку 20%" in full["dialog"]["handoff_summary"]
     r = client.post(f"/api/manager/dialogs/{did}/reply", headers=h, json={"text": "Скидку согласуем, пришлите ИНН"})
     assert r.status_code == 200
-    msgs = client.get(f"/api/dialogs/{did}").json()["messages"]
+    msgs = pub(client, agent, did).json()["messages"]
     assert msgs[-1]["role"] == "manager"
     stats = client.get("/api/manager/stats", headers=h).json()
     assert stats["dialogs"] == 1 and stats["handoff_share"] == 1.0
@@ -122,7 +127,7 @@ def test_assist_mode_manager_sends_draft(setup):
     q = client.get("/api/manager/queue", headers=h).json()
     assert any(d["id"] == did and d["has_draft"] for d in q["dialogs"])
     client.post(f"/api/manager/dialogs/{did}/reply", headers=h, json={"send_draft": True})
-    msgs = client.get(f"/api/dialogs/{did}").json()["messages"]
+    msgs = pub(client, agent, did).json()["messages"]
     assert msgs[-1]["role"] == "assistant" and msgs[-1]["content"] == "Сколько пользователей?"
     assert msgs[-1]["rendered"]["quick_replies"] == ["10", "50"]
 
@@ -155,14 +160,14 @@ def test_cors_open(setup):
 
 # ---- wave 2
 def test_public_dialog_is_masked_manager_sees_raw(setup):
-    client, llm, _ = setup
+    client, llm, agent = setup
     llm.script += [[tool("catalog_search", query="почта mail@x.ru")], {"text": "Сколько ящиков?", "cards": [],
                     "quick_replies": [], "sources": [], "handoff": False}]
     events = chat(client, message="почта, мой mail@x.ru")
     did = dict(events)["done"]["dialog_id"]
     assert [d for e, d in events if e == "step"][0]["dialog_id"] == did
-    pub = client.get(f"/api/dialogs/{did}").json()
-    assert "mail@x.ru" not in json.dumps(pub, ensure_ascii=False) and pub["masked"] is True
+    view = pub(client, agent, did).json()
+    assert "mail@x.ru" not in json.dumps(view, ensure_ascii=False) and view["masked"] is True
     raw = client.get(f"/api/dialogs/{did}", headers={"X-Manager-Token": TOKEN}).json()
     assert raw["messages"][0]["content"] == "почта, мой mail@x.ru"
 
@@ -233,16 +238,16 @@ def test_public_dialog_status(setup):
     llm.script.append({"text": "Сколько пользователей?", "cards": [], "quick_replies": [], "sources": [],
                        "handoff": False})
     did = dict(chat(client, message="нужен антивирус"))["done"]["dialog_id"]
-    assert client.get(f"/api/dialogs/{did}").json()["status"] == "open"
+    assert pub(client, agent, did).json()["status"] == "open"
     agent.mode = "assist"
     llm.script.append({"text": "Сколько узлов?", "cards": [], "quick_replies": [], "sources": [], "handoff": False})
     chat(client, dialog_id=did, message="для офиса")
-    assert client.get(f"/api/dialogs/{did}").json()["status"] == "pending_manager"
+    assert pub(client, agent, did).json()["status"] == "pending_manager"
     agent.store.set_draft(did, None)
     agent.store.set_status(did, "handoff", reason="скидка")
-    assert client.get(f"/api/dialogs/{did}").json()["status"] == "handoff"
+    assert pub(client, agent, did).json()["status"] == "handoff"
     agent.store.set_status(did, "closed")
-    assert client.get(f"/api/dialogs/{did}").json()["status"] == "closed"
+    assert pub(client, agent, did).json()["status"] == "closed"
 
 
 def test_kp_adapter_passes_note_and_feed_price_date(tmp_path, monkeypatch):

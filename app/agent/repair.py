@@ -108,7 +108,8 @@ def repair(answer: dict, errors: list[str], picks: dict | None = None,
             continue
         return None  # an error kind with no safe fix: the model writes the answer again
     if drop_frags:
-        sents = [s.group(0) for s in SENT_RE.finditer(text)]
+        from app.agent.compose import split as _split  # noqa: PLC0415  (URLs, e-mails and «Dr.Web» stay whole)
+        sents = [x.text + " " for x in _split(text)]
         bad = [s for s in sents if any(f in s or f in PH_RE.sub(" ", s) for f in drop_frags)]
         if not bad:
             return None

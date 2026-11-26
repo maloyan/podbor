@@ -185,7 +185,7 @@ async def test_volume_price_request_is_special_terms(tmp_path):
               q("Вот позиция на 60 узлов.", cards=["1002"])]
     agent, _ = make_agent(tmp_path, script)
     ans = answer(await collect(agent, None, "KES стандартный 60 узлов, нужна специальная цена за объём"))
-    assert ans["handoff"] is True and "менеджер" in ans["text"]
+    assert ans["handoff"] is True and "менеджер" in ans["text"].lower()
 
 
 # ---- speed: a loose manager promise next to a card is cut by the server, no second model call

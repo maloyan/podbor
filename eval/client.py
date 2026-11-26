@@ -17,6 +17,7 @@ class ApiClient:
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), transport=transport)
         self.max_429_wait = max_429_wait
         self.waits_429 = 0
+        self.keys: dict[str, str] = {}  # dialog id -> dialog key (from the stream), for the public dialog view
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -31,6 +32,8 @@ class ApiClient:
     async def turn(self, dialog_id: str | None, message: str, page_url: str | None) -> dict:
         """One client turn. Returns {events, answer, done, steps, dialog_id, t_first_ms, t_answer_ms, t_total_ms, status, error}."""
         body = {"dialog_id": dialog_id, "message": message, "page_url": page_url}
+        if dialog_id and dialog_id in self.keys:
+            body["dialog_key"] = self.keys[dialog_id]
         waited = 0.0
         while True:
             t0 = time.monotonic()
@@ -64,6 +67,8 @@ class ApiClient:
             except Exception as e:  # network or protocol error: recorded, the case fails on `transport`
                 out["error"] = f"{type(e).__name__}: {e}"
             out["t_total_ms"] = int((time.monotonic() - t0) * 1000)
+            if out.get("dialog_key") and out["dialog_id"]:
+                self.keys[out["dialog_id"]] = out["dialog_key"]
             if out["answer"] is None and not out["error"]:
                 out["error"] = "stream ended with no answer event"
             return out
@@ -80,6 +85,8 @@ class ApiClient:
         except json.JSONDecodeError:
             payload = {"raw": data[:300]}
         out["events"].append({"type": ev_type, "ms": ms})
+        if isinstance(payload, dict) and payload.get("dialog_key"):
+            out["dialog_key"] = payload["dialog_key"]
         if ev_type == "step":
             out["steps"].append(payload)
         elif ev_type == "answer":
@@ -93,7 +100,10 @@ class ApiClient:
 
     async def dialog(self, dialog_id: str) -> dict | None:
         try:
-            r = await self.http.get(f"{self.base}/api/dialogs/{dialog_id}", timeout=20)
+            key = self.keys.get(dialog_id)
+            r = await self.http.get(f"{self.base}/api/dialogs/{dialog_id}", params={"key": key} if key else None,
+                                    headers={"X-Manager-Token": self.token} if self.token and not key else None,
+                                    timeout=20)
             return r.json() if r.status_code == 200 else None
         except Exception:
             return None

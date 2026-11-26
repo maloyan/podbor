@@ -106,15 +106,27 @@ def _register_fonts() -> None:
         pdfmetrics.registerFont(TTFont(FONT_BOLD, str(FONT_DIR / "DejaVuSans-Bold.ttf")))
 
 
-def discount_rows(total: Decimal, discount: dict | None) -> tuple[Decimal, Decimal] | None:
+def coupon_price(unit: Decimal, pct: Decimal) -> Decimal:
+    """Unit price after the coupon, half-up to kopecks. Same rule as policy.apply_coupon (the chat card)."""
+    unit = money(Decimal(unit))
+    return money(unit - money(unit * Decimal(pct) / 100))
+
+
+def discount_rows(total: Decimal, discount: dict | None,
+                  lines: list[KPLine] | None = None) -> tuple[Decimal, Decimal] | None:
     """(discount amount, total after it) for the 5 % coupon of the dialog; None with no coupon.
 
-    Decimal, half-up to kopecks: amount = total × percent / 100, total after = total − amount."""
+    With `lines`: each unit price after the coupon is rounded to kopecks first, the row total = that unit ×
+    quantity, and the total after = the sum of these rows (so the card and the paper agree).
+    With no lines: amount = total × percent / 100, total after = total − amount. Decimal, half-up."""
     if not discount:
         return None
     pct = Decimal(str(discount.get("percent") or 0))
     if pct <= 0 or pct > 5:
         raise ValueError(f"discount {pct} %: the agent may give 5 % at most")
+    if lines:
+        after = sum((coupon_price(ln.unit_price, pct) * ln.quantity for ln in lines), Decimal("0.00"))
+        return money(total - after), money(after)
     amount = money(total * pct / 100)
     return amount, money(total - amount)
 
@@ -180,7 +192,7 @@ def build_kp(
     in place of the tax sentence when any VAT cell is unknown.
     """
     lines, total, vat_total = compute_lines(items)
-    disc = discount_rows(total, discount)
+    disc = discount_rows(total, discount, lines)
     _register_fonts()
     issue = issue_date or date.today()
     kp_id = f"KP-{issue:%Y%m%d}-{uuid.uuid4().hex[:6]}"

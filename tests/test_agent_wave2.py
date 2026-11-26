@@ -38,7 +38,8 @@ async def test_first_step_event_holds_dialog_id(tmp_path):
 
 
 # ---- item 3: question limit across turns, two variants for a need, a source for the analog question
-async def test_customer_scenario_rules(tmp_path):
+async def test_customer_scenario_rules(tmp_path, monkeypatch):
+    monkeypatch.setenv("TURN_MAX_CALLS", "6")  # this test walks the guard chain; the wave 6 cap has its own test
     script = [
         [tool("catalog_search", query="защитить почту и файлы")],
         q("Какая у вас почта?"),
@@ -131,7 +132,7 @@ async def test_promise_without_handoff_is_enforced(tmp_path):
     ev = await collect(agent, None, "а можно доставку завтра?")
     assert answer(ev)["handoff"] is True
     d = agent.store.get(done(ev)["dialog_id"])
-    assert d["status"] == "handoff" and "Открытый вопрос клиента: а можно доставку завтра?" in d["handoff_summary"]
+    assert d["status"] == "handoff" and "Открытый вопрос клиента: «а можно доставку завтра?»" in d["handoff_summary"]
 
 
 async def test_discount_goes_to_manager(tmp_path):
@@ -146,7 +147,7 @@ async def test_discount_goes_to_manager(tmp_path):
     ev = await collect(agent, None, "KES стандартный 60 узлов, можно скидку 10 %?")
     assert answer(ev)["handoff"] is True
     summ = agent.store.get(done(ev)["dialog_id"])["handoff_summary"]
-    assert "159000" in summ and "Причина: особые условия" in summ
+    assert "159 000 ₽" in summ and "Причина: Особые условия" in summ
 
 
 async def test_only_unpriced_cards_hand_off(tmp_path):
@@ -164,7 +165,7 @@ async def test_summary_after_checker_failure_keeps_need_and_candidates(tmp_path)
     ev = await collect(agent, None, "Новая")
     summ = agent.store.get(done(ev)["dialog_id"])["handoff_summary"]
     # wave 4: the client never saw 1002 as a card, so it is «Рассмотрено», not «Предложено»
-    assert "Рассмотрено (клиенту не показано)" in summ and "1002" in summ and "Параметры:" in summ
+    assert "Рассмотрено, клиенту не показано" in summ and "1002" in summ and "Клиенту нужно сейчас:" in summ
 
 
 # ---- item 8: a private person and a legal-only position
@@ -194,7 +195,9 @@ async def test_turn_deadline_gives_partial_answer(tmp_path):
                   store=DialogStore(tmp_path / "d.sqlite"), log_dir=tmp_path / "logs", turn_deadline=0.9,
                   call_timeout=0.45)
     ans = answer(await collect(agent, None, "KES 60"))
-    assert "менеджер" in ans["text"] and [c["offer_id"] for c in ans["cards"]] == ["1002"]
+    # wave 6: no «timeout» wording; the cards found so far and the operator offer
+    assert "?" in ans["text"] and "больше времени" not in ans["text"]
+    assert [c["offer_id"] for c in ans["cards"]] == ["1002"]
     assert ans["quick_replies"][0] == "Позвать оператора"  # wave 4: one button name for the operator
 
 
@@ -345,7 +348,7 @@ async def test_unknown_product_hands_off(tmp_path):
               q("Продукта Cursor в каталоге нет. Подобрать что-то похожее?")]
     agent, _ = make_agent(tmp_path, script)
     ans = answer(await collect(agent, None, "cursor ai приобретаете лицензию?"))
-    assert ans["handoff"] is True and "менеджер" in ans["text"]
+    assert ans["handoff"] is True and "менеджер" in ans["text"].lower()
 
 
 async def test_deadline_after_kp_answers_with_kp_rows(tmp_path):

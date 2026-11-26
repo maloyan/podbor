@@ -91,7 +91,7 @@ def test_operator_endpoint_queues_dialog_with_summary_and_no_model_call(tmp_path
     queue = client.get("/api/manager/queue", headers={"X-Manager-Token": "t"}).json()["dialogs"]
     assert queue[0]["id"] == did and queue[0]["handoff_code"] == "client_request"
     summ = agent.store.get(did)["handoff_summary"]
-    assert "159000" in summ and "KES стандартный на 60 узлов" in summ  # offered position with total, last question
+    assert "159 000 ₽" in summ and "KES стандартный на 60 узлов" in summ  # offered position with total, last question
     assert client.post("/api/dialogs/nope/operator").status_code == 404
 
 
@@ -174,7 +174,7 @@ async def test_unpriced_card_hands_off_with_owner_wording(tmp_path):
     agent, _ = make_agent(tmp_path, script)
     ev = await collect(agent, None, "MDaemon Pro на 50 пользователей")
     ans = answer(ev)
-    assert ans["handoff"] and ans["handoff_code"] == "no_price" and OWNER in ans["text"]
+    assert ans["handoff"] and ans["handoff_code"] == "no_price" and OWNER in ans["text"].lower()
     assert "купить её на сайте сейчас нельзя" in ans["text"]
 
 
@@ -225,7 +225,7 @@ async def test_twenty_percent_goes_to_operator_with_coupon_offer(tmp_path):
     agent, _ = make_agent(tmp_path, script)
     ans = answer(await collect(agent, None, "дайте скидку 20 % на касперского"))
     assert ans["handoff"] and ans["handoff_code"] == "special_terms"
-    assert "STORE5" in ans["text"] and OWNER in ans["text"]
+    assert "STORE5" in ans["text"] and OWNER in ans["text"].lower()
 
 
 async def test_deferral_ask_says_no_deferral_and_offers_coupon(tmp_path):
@@ -278,14 +278,14 @@ async def test_tender_hands_off_with_owner_wording(tmp_path):
     agent, _ = make_agent(tmp_path, script)
     ev = await collect(agent, None, "KES на 60 узлов, закупаем по 44-ФЗ через аукцион")
     ans = answer(ev)
-    assert ans["handoff"] and ans["handoff_code"] == "tender" and OWNER in ans["text"]
+    assert ans["handoff"] and ans["handoff_code"] == "tender" and OWNER in ans["text"].lower()
     assert agent.store.get(did_of(ev))["handoff_code"] == "tender"
 
 
 async def test_documents_ask_hands_off(tmp_path):
     agent, _ = make_agent(tmp_path, [q("Понял.")])
     ans = answer(await collect(agent, None, "оплатим только после подписания нашего договора поставки"))
-    assert ans["handoff"] and ans["handoff_code"] == "documents" and OWNER in ans["text"]
+    assert ans["handoff"] and ans["handoff_code"] == "documents" and OWNER in ans["text"].lower()
 
 
 async def test_not_in_catalog_wording(tmp_path):
@@ -293,7 +293,8 @@ async def test_not_in_catalog_wording(tmp_path):
     agent, _ = make_agent(tmp_path, script)
     ans = answer(await collect(agent, None, "как купить Boujou?"))
     assert ans["handoff"] and ans["handoff_code"] == "not_in_catalog"
-    assert "Softline может поставить его через менеджера" in ans["text"] and OWNER in ans["text"]
+    # wave 6 (E): no supply promise for a product the catalog does not know
+    assert "Softline может поставить" not in ans["text"] and OWNER in ans["text"].lower()
 
 
 async def test_checker_fallback_has_its_code(tmp_path):
@@ -430,7 +431,8 @@ async def test_tool_steps_have_a_label(tmp_path):
     agent, _ = make_agent(tmp_path, script)
     ev = await collect(agent, None, "защита почты")
     steps = [e.data for e in ev if e.type == "step" and e.data["n"] > 0]
-    assert steps[0]["label"] == "Ищу в каталоге: защита почты, 50 шт."
+    # wave 6 (H): the label says what the step really did (real query, real result count)
+    assert steps[0]["label"] == "Каталог по запросу «защита почты»: найдено линеек 2"
 
 
 # ---------------------------------------------------------------- product_page (tool 9), on the saved fixture pages
@@ -521,7 +523,7 @@ async def test_unknown_product_said_absent_in_other_words_hands_off(tmp_path):
               q("Cursor на сайте нет, поэтому купить его здесь нельзя. Подойдёт ли другой вариант?")]
     agent, _ = make_agent(tmp_path, script)
     ans = answer(await collect(agent, None, "сколько стоит Cursor на год?"))
-    assert ans["handoff"] and ans["handoff_code"] == "not_in_catalog" and OWNER in ans["text"]
+    assert ans["handoff"] and ans["handoff_code"] == "not_in_catalog" and OWNER in ans["text"].lower()
 
 
 async def test_price_placeholder_of_a_cut_card_is_not_rendered(tmp_path):
@@ -564,7 +566,7 @@ async def test_summary_offered_lists_only_shown_cards(tmp_path):
     summ = agent.store.get(did_of(ev))["handoff_summary"]
     offered = next(ln for ln in summ.splitlines() if ln.startswith("Предложено"))
     assert "1002" in offered and "1003" not in offered
-    assert any(ln.startswith("Рассмотрено (клиенту не показано)") and "1003" in ln for ln in summ.splitlines())
+    assert any(ln.startswith("Рассмотрено, клиенту не показано") and "1003" in ln for ln in summ.splitlines())
 
 
 async def test_queue_item_has_telegram_notified(tmp_path):

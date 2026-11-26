@@ -26,6 +26,22 @@ class ChatIn(BaseModel):
     dialog_id: str | None = None
     message: str
     page_url: str | None = None
+    dialog_key: str | None = None  # secret of the dialog (from the first `step` event or the `done` event)
+
+
+NO_CACHE_SUFFIXES = (".html", ".js", ".css")
+
+
+class NoCacheStaticFiles(StaticFiles):
+    """Static web/: pages, scripts and styles get Cache-Control: no-cache, so a browser revalidates them
+    (ETag / Last-Modified) after each deploy. Other files keep the default headers."""
+
+    async def get_response(self, path: str, scope):
+        resp = await super().get_response(path, scope)
+        p = path.rstrip("/")
+        if p in ("", ".") or p.endswith(NO_CACHE_SUFFIXES) or "." not in p.rsplit("/", 1)[-1]:
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
 
 class RateLimiter:
@@ -63,6 +79,25 @@ def is_manager(request: Request) -> bool:
     expected = os.getenv("MANAGER_TOKEN", "")
     got = request.headers.get("x-manager-token") or ""
     return bool(expected) and bool(got) and hmac.compare_digest(got, expected)
+
+
+def key_strict() -> bool:
+    return os.getenv("DIALOG_KEY_STRICT") == "1"
+
+
+def sent_key(request: Request, body_key: str | None = None) -> str | None:
+    """The dialog key from the body, the query ?key= or the header X-Dialog-Key."""
+    return body_key or request.query_params.get("key") or request.headers.get("x-dialog-key") or None
+
+
+def key_allows(store: Any, dialog_id: str, key: str | None) -> bool:
+    """Write routes (chat, operator): a wrong key is refused; a missing key passes unless DIALOG_KEY_STRICT=1."""
+    if key:
+        return store.check_key(dialog_id, key)
+    return not key_strict()
+
+
+NO_ACCESS = "нет доступа к диалогу"
 
 
 def _mask_args(args: object) -> object:
@@ -111,9 +146,14 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         if not limiter.allow(client_ip(request)):
             raise HTTPException(429, "слишком много сообщений, попробуйте через минуту")
         a = get_agent()
+        did = body.dialog_id or None
+        if did and a.store.get(did) is None:
+            did = None  # a client-chosen id is never used as is: the server makes a fresh unguessable id
+        if did and not key_allows(a.store, did, sent_key(request, body.dialog_key)):
+            raise HTTPException(403, NO_ACCESS)
 
         async def stream():
-            async for ev in a.run_turn(body.dialog_id, msg, body.page_url):
+            async for ev in a.run_turn(did, msg, body.page_url):
                 yield ev.sse()
 
         return StreamingResponse(stream(), media_type="text/event-stream",
@@ -125,19 +165,27 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         summary (need, slots, offered positions with totals, last question). No model call."""
         if not limiter.allow(client_ip(request)):
             raise HTTPException(429, "слишком много сообщений, попробуйте через минуту")
-        out = await get_agent().call_operator(dialog_id, via="button")
+        a = get_agent()
+        if a.store.get(dialog_id) is not None and not is_manager(request) \
+                and not key_allows(a.store, dialog_id, sent_key(request)):
+            raise HTTPException(403, NO_ACCESS)
+        out = await a.call_operator(dialog_id, via="button")
         if out is None:
             raise HTTPException(404, "нет диалога")
         return {"ok": True, "dialog_id": dialog_id, "status": "handoff", **out}
 
     @app.get("/api/dialogs/{dialog_id}")
     def get_dialog(dialog_id: str, request: Request):
-        """Public view: client messages and tool arguments are masked. Raw text only with the manager token."""
+        """Public view: needs the dialog key (?key= or X-Dialog-Key); client messages and tool arguments are masked.
+        The manager token needs no key and gets the raw text. A public caller gets 403 for a wrong key and for an
+        unknown id alike, so ids cannot be probed."""
         st = get_agent().store
+        raw = is_manager(request)
+        if not raw and not st.check_key(dialog_id, sent_key(request)):
+            raise HTTPException(403, NO_ACCESS)
         d = st.get(dialog_id)
         if not d:
             raise HTTPException(404, "нет диалога")
-        raw = is_manager(request)
         msgs = [{"ts": m["ts"], "role": m["role"],
                  "content": m["content"] if raw or m["role"] != "user" else (m["masked"] or mask_pii(m["content"])),
                  "rendered": m["meta"].get("rendered")} for m in st.messages(dialog_id)]
@@ -148,6 +196,10 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         public = {k: d.get(k) for k in ("id", "status", "created", "updated", "handoff_code", "confidence")}
         return {"dialog": public, "status": public_status(d), "messages": msgs, "slots": d["slots"], "steps": steps,
                 "masked": not raw}
+
+    @app.get("/version")
+    def version():
+        return {"commit": os.getenv("GIT_COMMIT") or "unknown", "built_at": os.getenv("BUILT_AT") or None}
 
     @app.get("/kp/{name}")
     def kp_file(name: str):
@@ -162,7 +214,7 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
     app.include_router(webim_router)
     web = Path(web_dir)
     web.mkdir(parents=True, exist_ok=True)
-    app.mount("/", StaticFiles(directory=str(web), html=True), name="web")
+    app.mount("/", NoCacheStaticFiles(directory=str(web), html=True), name="web")
     return app
 
 

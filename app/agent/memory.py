@@ -7,12 +7,13 @@ both, because each tool call is a step and each answer is a message.
 from __future__ import annotations
 
 import datetime as dt
+import hmac
 import json
 import re
+import secrets
 import sqlite3
 import threading
 import time
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ MIGRATIONS = [
     ("dialogs", "handoff_code", "TEXT"),   # one of policy.HANDOFF_CODES
     ("dialogs", "confidence", "TEXT"),     # confidence of the last answer: high | medium | low
     ("dialogs", "telegram_notified", "INTEGER DEFAULT 0"),  # the manager got the Telegram notice
+    ("dialogs", "dialog_key", "TEXT"),     # secret of the public dialog view (query ?key= or header X-Dialog-Key)
 ]
 OUTCOMES = ("offer", "kb", "clarify", "handoff", "refuse")
 
@@ -106,11 +108,31 @@ class DialogStore:
 
     # dialogs
     def create(self, dialog_id: str | None = None, page_url: str | None = None) -> str:
-        did = dialog_id or uuid.uuid4().hex[:12]
+        """A new dialog. With no id: 128 random bits (32 hex). Each dialog gets a random key for its public view."""
+        did = dialog_id or secrets.token_hex(16)
         now = time.time()
-        self._exec("INSERT OR IGNORE INTO dialogs(id, created, updated, page_url) VALUES (?,?,?,?)",
-                   (did, now, now, page_url))
+        self._exec("INSERT OR IGNORE INTO dialogs(id, created, updated, page_url, dialog_key) VALUES (?,?,?,?,?)",
+                   (did, now, now, page_url, secrets.token_urlsafe(18)))
         return did
+
+    def dialog_key(self, dialog_id: str) -> str | None:
+        """The secret of the dialog; an old row with no key gets one now. None when the dialog does not exist."""
+        rows = self._rows("SELECT dialog_key FROM dialogs WHERE id=?", (dialog_id,))
+        if not rows:
+            return None
+        if rows[0]["dialog_key"]:
+            return rows[0]["dialog_key"]
+        self._exec("UPDATE dialogs SET dialog_key=? WHERE id=? AND (dialog_key IS NULL OR dialog_key='')",
+                   (secrets.token_urlsafe(18), dialog_id))
+        return self._rows("SELECT dialog_key FROM dialogs WHERE id=?", (dialog_id,))[0]["dialog_key"]
+
+    def check_key(self, dialog_id: str, key: str | None) -> bool:
+        """True only for an existing dialog and its exact key (constant-time compare)."""
+        if not key:
+            return False
+        rows = self._rows("SELECT dialog_key FROM dialogs WHERE id=?", (dialog_id,))
+        stored = rows[0]["dialog_key"] if rows else None
+        return bool(stored) and hmac.compare_digest(str(key).encode(), str(stored).encode())
 
     def get(self, dialog_id: str) -> dict | None:
         rows = self._rows("SELECT * FROM dialogs WHERE id=?", (dialog_id,))
@@ -121,6 +143,7 @@ class DialogStore:
             d[k] = json.loads(d[k] or "{}")
         d["draft"] = json.loads(d["draft"]) if d["draft"] else None
         d.pop("seen", None)
+        d.pop("dialog_key", None)  # the secret leaves the store only through dialog_key()
         return d
 
     def touch(self, dialog_id: str, page_url: str | None = None, add_ms: int = 0, turn: bool = False) -> None:
@@ -313,7 +336,7 @@ class DialogStore:
 
     # КП
     def add_kp(self, dialog_id: str, path: str, items: list[dict]) -> str:
-        kp_id = uuid.uuid4().hex[:10]
+        kp_id = secrets.token_hex(12)
         self._exec("INSERT INTO kps(id, dialog_id, ts, path, items) VALUES (?,?,?,?,?)",
                    (kp_id, dialog_id, time.time(), path, _j(items)))
         return kp_id

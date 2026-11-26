@@ -246,8 +246,9 @@ async def test_handoff_rejects_negative_reason_and_builds_summary(tmp_path):
     await run_tool("price_offer", {"offer_id": "1002", "quantity": 50}, c)
     await run_tool("handoff", {"reason": "скидка", "summary": "просит скидку"}, c)
     summ = c.store.get(c.dialog_id)["handoff_summary"]
-    assert "Потребность: защита почты" in summ and "quantity=50" in summ
-    assert "132500" in summ and "Открытый вопрос клиента: а скидку 20 % дадите?" in summ
+    # wave 6: plain Russian sentences, no key=value
+    assert "Клиенту нужно сейчас: защита почты, на 50." in summ and "=" not in summ.split("×")[0].replace("= ", "")
+    assert "132 500 ₽" in summ and "Открытый вопрос клиента: «а скидку 20 % дадите?»" in summ
 
 
 async def test_line_variants_uses_family_variants_when_present(tmp_path):

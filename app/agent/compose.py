@@ -1,0 +1,258 @@
+"""One composer for every piece of text that code adds to or cuts from the model's answer.
+
+The shop owner: «чистый текст в каждом ответе». Before wave 6 the loop glued code sentences to the model text with
+«\\n» or « », and cut sentences with a regex that split at every dot (inside an e-mail, a URL, «т. е.»). The
+result held glued and cut fragments: «варианты.Могу», «адреса).s@softline.com», a hand-off sentence twice, an
+orphan «Он свяжется с вами по этим данным.», an unclosed «.
+
+Rules of the composer (pure functions, no I/O):
+- the text is split into lines (newlines and list markup «• », «- », «1. » stay) and each line into sentences at
+  «.», «!», «?», «…» followed by a space or the end; never inside a URL, an e-mail, a decimal number («5.0») or a
+  short abbreviation («т. е.», «и т. д.», «руб.»);
+- a dropped sentence takes with it the next sentence when that one starts with a pronoun that needs it
+  («Он», «Она», «Оно», «Они», «Это», «Там», «Его», «Её», «Их», «Ему», «Им»);
+- duplicates and near-duplicates (normalised text, one contained in the other, or 80 % shared words) keep only
+  the first copy;
+- a dot glued to the next capital («варианты.Могу») gets a space; unbalanced «» () "" are closed or stripped;
+- the closing line (operator offer, hand-off sentence) appears exactly once, at the end.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Callable, Iterable
+
+# protected spans: URLs, e-mails, server placeholders, decimals, source ids
+_PROTECT_RE = re.compile(
+    r"https?://[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]*[A-Za-z0-9\-_~/#=%]"  # a URL (ASCII; its last char is not punctuation)
+    r"|\b[A-Z][a-z]{0,2}\.[A-Z][a-z]+"             # Dr.Web, St.Petersburg: one name, not two sentences
+    r"|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"                 # an e-mail
+    r"|\{\{[^{}]*\}\}"                                # {{price:ID}}
+    r"|(?<!\w)(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:ru|com|рф|org|net|io|digital)(?:/[^\s«»\"]*[^\s«»\".,;:!?)])?"
+    r"|\d+(?:[.,]\d+)+",                              # 5.0, 1.8, 2 579,53
+    re.IGNORECASE)
+_ABBR = ("т. е.", "т.е.", "т. д.", "т.д.", "т. п.", "т.п.", "и др.", "руб.", "шт.", "мес.", "г.", "гг.", "др.", "напр.",
+         "см.", "стр.", "ул.", "д.", "тел.", "коп.", "млн.", "тыс.", "ок.", "пр.", "англ.", "e.g.", "i.e.", "vs.")
+_LIST_RE = re.compile(r"^\s*(?:[•\-–—*]|\d{1,2}[.)])\s+")
+_PRONOUN_RE = re.compile(r"^\W*(?:он|она|оно|они|это|там|его|её|ее|их|ему|им|ей|этот|эта|эти|туда|тогда|"
+                         r"he|she|it|they|this|there)\b", re.IGNORECASE)
+_GLUE_RE = re.compile(r"(?<=[a-zа-яё0-9»)\]%])([.!?…])(?=[A-ZА-ЯЁ«])")
+_WORD_RE = re.compile(r"[a-zа-яё0-9]+", re.IGNORECASE)
+_END_RE = re.compile(r"[.!?…]+[»\")\]]*$")
+
+
+@dataclass
+class Sent:
+    text: str
+    line: int          # index of the line it belongs to
+    list_item: bool    # the line starts with list markup
+
+
+def _protect(text: str) -> tuple[str, list[str]]:
+    spans: list[str] = []
+
+    def sub(m: re.Match) -> str:
+        spans.append(m.group(0))
+        return f"\x00{len(spans) - 1}\x01"
+    out = _PROTECT_RE.sub(sub, text)
+    for a in _ABBR:  # an abbreviation's dot never ends a sentence
+        out = re.sub(r"(?<![\w])" + re.escape(a) + r"(?=\s+[а-яёa-z0-9])", lambda m: sub(m), out)
+    return out, spans
+
+
+def _restore(text: str, spans: list[str]) -> str:
+    for _ in range(3):  # a protected span can hold another (an abbreviation next to a URL)
+        new = re.sub(r"\x00(\d+)\x01", lambda m: spans[int(m.group(1))], text)
+        if new == text:
+            break
+        text = new
+    return text
+
+
+def split(text: str) -> list[Sent]:
+    """Lines, then sentences. Each sentence keeps its own end punctuation."""
+    out: list[Sent] = []
+    for li, raw in enumerate((text or "").split("\n")):
+        if not raw.strip():
+            continue
+        prot, spans = _protect(raw)
+        prot = _GLUE_RE.sub(r"\1 ", prot)  # «варианты.Могу» → «варианты. Могу»
+        is_list = bool(_LIST_RE.match(prot))
+        start = 0
+        marker = _LIST_RE.match(prot)
+        if marker:  # the list marker belongs to the first sentence of the line
+            start = 0
+        pieces = []
+        for m in re.finditer(r"[.!?…]+[»\")\]]*(?=\s|$)", prot):
+            if marker and m.end() <= marker.end():
+                continue  # «1. » is markup, not a sentence end
+            pieces.append(prot[start:m.end()])
+            start = m.end()
+        if prot[start:].strip():
+            pieces.append(prot[start:])
+        for p in pieces:
+            s = _restore(p, spans).strip()
+            if s:
+                out.append(Sent(s, li, is_list))
+    return out
+
+
+def join(sents: list[Sent]) -> str:
+    lines: dict[int, list[str]] = {}
+    order: list[int] = []
+    for s in sents:
+        if s.line not in lines:
+            lines[s.line] = []
+            order.append(s.line)
+        lines[s.line].append(s.text)
+    return "\n".join(" ".join(lines[i]) for i in order)
+
+
+def norm(s: str) -> str:
+    """Normalised comparison form: lower case, ё = е, words only, list markup and the «Я» of «Я передал» gone."""
+    t = _LIST_RE.sub("", s or "").lower().replace("ё", "е")
+    return " ".join(_WORD_RE.findall(t))
+
+
+def near_dup(a: str, b: str) -> bool:
+    na, nb = norm(a), norm(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    short, long_ = (na, nb) if len(na) <= len(nb) else (nb, na)
+    if len(short) >= 25 and short in long_:
+        return True
+    wa, wb = set(na.split()), set(nb.split())
+    if min(len(wa), len(wb)) < 5:
+        return False
+    return len(wa & wb) / min(len(wa), len(wb)) >= 0.8 and len(wa & wb) / max(len(wa), len(wb)) >= 0.6
+
+
+def _balance(s: str) -> str:
+    """Close or strip unbalanced «», () and "" inside one sentence (URLs and e-mails stay as they are)."""
+    prot, spans = _protect(s)
+    for op, cl in (("«", "»"), ("(", ")")):
+        depth, out = 0, []
+        for ch in prot:
+            if ch == op:
+                depth += 1
+            elif ch == cl:
+                if depth == 0:
+                    continue  # a stray closing mark
+                depth -= 1
+            out.append(ch)
+        prot = "".join(out)
+        if depth:
+            m = _END_RE.search(prot)
+            body, tail = (prot[:m.start()], prot[m.start():]) if m else (prot, "")
+            body = body.rstrip()
+            if body.endswith(op):  # an opening mark with nothing after it
+                body = body[:-1].rstrip()
+                depth -= 1
+            prot = body + cl * depth + tail
+    if prot.count('"') % 2:
+        i = prot.rfind('"')
+        prot = prot[:i] + prot[i + 1:]
+    prot = re.sub(r"\(\s*\)|«\s*»", "", prot)
+    return _restore(re.sub(r"[ \t]{2,}", " ", prot).strip(), spans)
+
+
+def _finish_sentence(s: str) -> str:
+    s = s.strip()
+    if not s:
+        return s
+    s = re.sub(r"\s+([,.;:!?])", r"\1", s)
+    s = re.sub(r"^[,.;:\s]+", "", s)
+    if s and s[0].islower() and not _LIST_RE.match(s) and not re.match(r"[a-z]+[A-Z]|\w+://", s):
+        s = s[0].upper() + s[1:]
+    return s
+
+
+def clean_sents(sents: list[Sent], dropped_before: set[int] | None = None) -> list[Sent]:
+    """Dedupe, fix glue and brackets, drop orphan pronoun sentences. dropped_before = positions (in `sents`)
+    whose predecessor was cut by the caller."""
+    dropped_before = dropped_before or set()
+    out: list[Sent] = []
+    prev_dropped = False
+    for i, s in enumerate(sents):
+        orphan = (i in dropped_before or prev_dropped) and bool(_PRONOUN_RE.match(_LIST_RE.sub("", s.text)))
+        if orphan or any(near_dup(s.text, o.text) for o in out):
+            prev_dropped = True
+            continue
+        t = _finish_sentence(_balance(s.text))
+        if not norm(t):
+            prev_dropped = True
+            continue
+        out.append(Sent(t, s.line, s.list_item))
+        prev_dropped = False
+    # a pronoun sentence that opens the answer has no antecedent at all («Он свяжется с вами»)
+    while out and re.match(r"^\W*(?:он|она|они|его|её|ее|их|ему|им)\b", out[0].text, re.IGNORECASE):
+        out.pop(0)
+    return out
+
+
+def drop_sentences(text: str, pred: Callable[[str], bool], keep_if_empty: bool = True) -> str:
+    """Delete the sentences where pred(sentence) is true; an orphan pronoun sentence after a cut goes too.
+    Returns the original text when every sentence would go (keep_if_empty), else an empty string."""
+    sents = split(text)
+    kept: list[Sent] = []
+    after_cut: set[int] = set()
+    cut = False
+    for s in sents:
+        if pred(s.text):
+            cut = True
+            continue
+        if cut:
+            after_cut.add(len(kept))
+        kept.append(s)
+        cut = False
+    res = join(clean_sents(kept, after_cut))
+    return res if res.strip() or not keep_if_empty else (text or "").strip()
+
+
+def clean(text: str) -> str:
+    return join(clean_sents(split(text)))
+
+
+def compose(base: str, add: Iterable[str | None] = (), *, closing: str | None = None,
+            closing_like: Iterable[str] = (), drop: Callable[[str], bool] | None = None,
+            add_sep: str = "\n") -> str:
+    """The final text: the model's text minus `drop` sentences, plus the code sentences `add` (each on its own line
+    unless add_sep=" "), minus duplicates, plus exactly one closing line at the end.
+
+    closing_like: other closing sentences (operator offers, hand-off lines) that must not stay in the body when the
+    closing line is set: only the closing line ends the answer."""
+    body = drop_sentences(base or "", drop) if drop else (base or "")
+    pieces = [p.strip() for p in [body, *add] if p and p.strip()]
+    text = ("\n" if add_sep == "\n" else " ").join(pieces)
+    sents = clean_sents(split(text))
+    if closing:
+        other = [x.text for c in [*closing_like, closing] if c for x in split(c)]
+        sents = [s for s in sents if not any(near_dup(s.text, o) for o in other)]
+        res = join(clean_sents(sents))
+        return (res + "\n" + clean(closing)).strip() if res.strip() else clean(closing)
+    return join(sents)
+
+
+# ---------------------------------------------------------------- checks used by the property tests and the loop
+
+GLUE_CHECK_RE = re.compile(r"[a-zа-яё0-9»)][.!?][А-ЯA-ZЁ]")
+
+
+def defects(text: str) -> list[str]:
+    """Text defects that must never reach the client (for tests and a last guard)."""
+    errs = []
+    prot, _ = _protect(text or "")
+    if GLUE_CHECK_RE.search(prot):
+        errs.append("glued sentence")
+    if prot.count("«") != prot.count("»"):
+        errs.append("unbalanced «»")
+    sents = [s.text for s in split(text)]
+    for i, a in enumerate(sents):
+        for b in sents[i + 1:]:
+            if near_dup(a, b):
+                errs.append(f"duplicate: {a[:40]}")
+    if sents and re.match(r"^\W*(?:он|она|они|его|её|ее|их)\b", sents[0], re.IGNORECASE):
+        errs.append("orphan pronoun at start")
+    return errs

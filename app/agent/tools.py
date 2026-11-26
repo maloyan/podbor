@@ -31,6 +31,44 @@ ORG_SPECIAL_RE = re.compile(r"академ|образоват|учебн|шко�
                             r"муницип|некоммерч|\bнко\b|благотвор|education|academic|school|university|government|"
                             r"non-?profit|для\s+дома|домашн", re.IGNORECASE)
 REESTR_URL = "https://reestr.digital.gov.ru/reestr/"
+# the client's platform words (word boundaries: «альтернатива» is not «Альт», «машина» is not «mac»)
+PLATFORM_WORD_RE = re.compile(r"(?<![\w-])(exchange|эксчейндж\w*|windows|виндовс\w*|linux|линукс\w*|astra|астр[аеуыо]\b|"
+                              r"ред\s*ос|red\s*os|альт\s*линукс\w*|alt\s*linux|mac\s*os|macos|android|андроид\w*|"
+                              r"ios|freebsd|аврор\w+)(?![\w-])", re.IGNORECASE)
+PLATFORM_NORM = {"эксчейндж": "exchange", "виндовс": "windows", "линукс": "linux", "астр": "astra", "андроид": "android",
+                 "аврор": "аврора", "альт": "alt linux"}
+RENEW_ASK_RE = re.compile(r"продлени|продлить|продлева|renewal|prodlen|техподдержк|подписк\w*\s+на\s+обновлени",
+                          re.IGNORECASE)
+NOT_NEW_KINDS = {"renewal", "support", "upgrade", "crossgrade"}
+
+
+def client_platforms(texts: list[str] | str) -> list[str]:
+    """Platform words the client named («Exchange», «Windows», «Astra»), normalised for Catalog platform= args."""
+    out: list[str] = []
+    for t in ([texts] if isinstance(texts, str) else texts or []):
+        for m in PLATFORM_WORD_RE.finditer(t or ""):
+            w = m.group(1).lower().replace("ё", "е")
+            w = next((v for k, v in PLATFORM_NORM.items() if w.startswith(k)), w)
+            if w not in out:
+                out.append(w)
+    return out
+
+
+def dialog_platforms(ctx: "ToolContext") -> list[str]:
+    return client_platforms(client_answers(ctx))
+
+
+def wants_renewal(ctx: "ToolContext") -> bool:
+    return any(RENEW_ASK_RE.search(t) for t in client_answers(ctx))
+
+
+def _kw_ok(fn: Any, name: str) -> bool:
+    import inspect  # noqa: PLC0415
+    try:
+        ps = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in ps or any(p.kind == p.VAR_KEYWORD for p in ps.values())
 
 
 def _str_schema(desc: str) -> dict:
@@ -191,6 +229,8 @@ class ToolContext:
     kb_found: bool = False                            # kb_search found an entry or a page quote
     pages: Any = None                                 # app.agent.pagetool.PageReader, or None
     page_miss: bool = False                           # product_page: the card did not open in time
+    newer_found: bool = False                         # catalog_search: the named version has no priced new licence
+    platform_unknown: set = field(default_factory=set)  # card offers with no platform data while the client named one
 
 
 @dataclass
@@ -261,6 +301,11 @@ def _line(raw: Any, ctx: ToolContext) -> dict:
            "russian": bool(g(d, "is_russian", default=False))}
     if out["russian"]:
         src_title = g(d, "russian_source", default="признак российского ПО в каталоге")
+        reg = g(d, "russian_registry_no")
+        if reg and str(reg) not in src_title:
+            src_title = f"реестр российского ПО, запись № {reg}"
+        if reg:
+            out["registry_no"] = str(reg)
         sid = f"ru:{lid}"
         m = re.search(r"https?://[^\s)»]+", src_title)
         url = g(d, "russian_url", "source_url") or (m.group(0) if m else REESTR_URL)
@@ -275,6 +320,10 @@ def _line(raw: Any, ctx: ToolContext) -> dict:
         out["matched_offer_ids"] = [str(x) for x in d["matched_offer_ids"]][:4]
     if g(d, "note"):
         out["note"] = d["note"]
+    if d.get("n_priced") and d.get("n_priced_new") == 0:
+        out["new_buyer"] = False  # only renewals or support: never an offer for a new buyer
+    if g(d, "why"):
+        out["why"] = d["why"]
     return {k: v for k, v in out.items() if v is not None}
 
 
@@ -319,12 +368,21 @@ def _dump(data: dict) -> str:
 
 # handlers: (args, ctx) -> (data for the model, short summary for the trace)
 
+def _covers_query(title: str, query: str) -> bool:
+    """Every number and version token of the query is in the line title («windows 10 pro» vs «Windows 11 Pro»)."""
+    nums = re.findall(r"\d+(?:[.,]\d+)?", query or "")
+    return all(re.search(r"(?<![\d.,])" + re.escape(n) + r"(?![\d])", title or "") for n in nums)
+
+
 def _catalog_search(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     query = (a.get("query") or "").strip() or None
     cats = [int(c) for c in a.get("category_ids") or [] if str(c).lstrip("-").isdigit()] or None
     qty = _qty_arg(a)
     kw = dict(category_ids=cats, vendor=a.get("vendor") or None, russian_only=bool(a.get("russian_only")),
               priced_only=bool(a.get("priced_only")), limit=MAX_LINES)
+    plats = dialog_platforms(ctx)
+    if plats and _kw_ok(ctx.catalog.search_lines, "platform"):
+        kw["platform"] = plats  # a line whose platforms are known and none is the client's never comes first
     hits = None
     if qty:
         try:  # search_lines(quantity=) ranks the lines that cover the quantity first (catalog wave 3)
@@ -366,6 +424,21 @@ def _catalog_search(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     if matched:
         data["hint"] = (f"Слова запроса совпали с названиями предложений {', '.join(matched[:4])}: проверь их первыми "
                         f"(price_offer с количеством клиента).")
+    newer_fn = getattr(ctx.catalog, "newer_priced", None)
+    if query and callable(newer_fn) and not wants_renewal(ctx) and not any(
+            ln.get("priced") and ln.get("new_buyer", True) and _covers_query(ln.get("title", ""), query) for ln in lines[:2]):
+        try:  # «Windows 10 Pro»: no priced new licence of the named version; the newer version of the same product
+            newer = [_line(h, ctx) for h in (newer_fn(query, limit=2) or [])]
+        except Exception:  # optional method
+            newer = []
+        if newer:
+            ctx.newer_found = True  # «новой лицензии названной версии с ценой нет» is a tool fact now
+            data["newer"] = [{"line_id": x["line_id"], "title": x.get("title"), "price_from": x.get("price_from"),
+                              "why": "новая версия того же продукта"} for x in newer]
+            data["hint"] = (f"Новой лицензии названной версии с ценой в каталоге нет. Новая версия того же продукта: "
+                            f"«{newer[0].get('title')}» — предложи её в этом ответе (pick_offer по line_id "
+                            f"{newer[0]['line_id']}) с причиной «новая версия того же продукта». Позиции продления, "
+                            f"легализации и техподдержки новому покупателю не предлагай.")
     if not lines and query:
         sim = similar_lines(ctx, query)
         if sim:
@@ -841,17 +914,19 @@ def pick_with_defaults(ctx: ToolContext, lid: str, qty: int | None, slots: dict)
     1. org_type=home that the line does not have: the client is a private person, not an edition; pick again
        without org_type (the legal-only rule of the loop still applies to the result).
     2. an org_type split that the client did not ask about: a commercial organisation is the default."""
-    pr = as_dict(ctx.catalog.pick_offer(str(lid), quantity=qty, **slots))
+    plats = dialog_platforms(ctx)
+    pkw = {"platform": plats} if plats and _kw_ok(ctx.catalog.pick_offer, "platform") else {}
+    pr = as_dict(ctx.catalog.pick_offer(str(lid), quantity=qty, **pkw, **slots))
     note = None
     if (g(pr, "status") == "no_match" and slots.get("org_type") == "home"
             and "org_type" in (g(pr, "nearest", default={}) or {})):
         slots = {k: v for k, v in slots.items() if k != "org_type"}
-        pr = as_dict(ctx.catalog.pick_offer(str(lid), quantity=qty, **slots))
+        pr = as_dict(ctx.catalog.pick_offer(str(lid), quantity=qty, **pkw, **slots))
         note = ("Отдельной версии для дома у линейки нет: показаны обычные позиции. Если позиция только для юрлиц "
                 "(buyer=legal), скажи это.")
     if (g(pr, "status") == "ambiguous" and g(pr, "split_slot") == "org_type" and not slots.get("org_type")
             and not ORG_SPECIAL_RE.search(ctx.client_text or "") and not ctx.dialog_slots.get("org_type")):
-        pr2 = as_dict(ctx.catalog.pick_offer(str(lid), quantity=qty, **{**slots, "org_type": "commercial"}))
+        pr2 = as_dict(ctx.catalog.pick_offer(str(lid), quantity=qty, **pkw, **{**slots, "org_type": "commercial"}))
         if g(pr2, "status") in ("exact", "ambiguous", "no_price"):
             pr, slots = pr2, {**slots, "org_type": "commercial"}
             note = "Тип организации не назван: взята коммерческая организация (по умолчанию), скажи это одной фразой."
@@ -863,8 +938,9 @@ def similar_lines(ctx: ToolContext, line_or_text: str, limit: int = 3) -> list[d
     fn = getattr(ctx.catalog, "similar", None)
     if not callable(fn) or not line_or_text:
         return []
+    plats = dialog_platforms(ctx)
     try:
-        hits = fn(line_or_text, limit=limit) or []
+        hits = fn(line_or_text, limit=limit, **({"platform": plats} if plats and _kw_ok(fn, "platform") else {})) or []
     except Exception:  # optional method
         return []
     out = []
@@ -979,6 +1055,17 @@ def _need_extra(fn: Any, a: dict, ctx: ToolContext) -> dict:
         if nid:
             extra["need_id"] = nid
             ctx.slot_updates["need_id"] = nid
+    plats = dialog_platforms(ctx)
+    if plats and "platform" in params:
+        extra["platform"] = plats
+    if "must_cover" in params:
+        try:
+            from app.catalog.needs import text_cover  # noqa: PLC0415
+            cover = text_cover(" ".join(client_answers(ctx)))
+        except Exception:  # optional
+            cover = []
+        if cover:
+            extra["must_cover"] = cover
     return extra
 
 
@@ -1003,6 +1090,18 @@ def _need_variants(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     else:
         prs = _need_variants_local(ctx, cats, qty, slots)
     views = [_priced_view(pr, ctx) for pr in prs]
+    plats = dialog_platforms(ctx)
+    for v, pr in zip(views, prs):
+        cov, miss = list(g(pr, "covers_needs", default=[]) or []), list(g(pr, "missing_needs", default=[]) or [])
+        if cov or miss:
+            v["covers_needs"], v["missing_needs"] = cov, miss
+            v["reason"] = cover_reason(cov, miss)
+            for w in cov + miss:
+                ctx.seen.add_words(w)
+        off = as_dict(g(pr, "offer")) or {}
+        if plats and v.get("offer") and not off.get("platforms"):
+            v["platform_unknown"] = True
+            ctx.platform_unknown.add(v["offer"]["offer_id"])
     ctx.variant_ids = [v["offer"]["offer_id"] for v in views if v.get("offer")]
     if qty:
         ctx.slot_updates["quantity"] = qty
@@ -1011,8 +1110,25 @@ def _need_variants(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         data["hint"] = "Меньше двух вариантов с ценой: подбери второй через catalog_search + pick_offer."
     else:
         data["hint"] = ("Покажи ОБА варианта карточками в одном ответе, по строке причины на каждый, "
-                        "со словами клиента.")
+                        "со словами клиента. Если у варианта есть reason (что он закрывает из задач клиента), "
+                        "скажи его как есть.")
     return data, f"{len(views)} вариантов"
+
+
+def cover_reason(cov: list[str], miss: list[str]) -> str:
+    """One line on what a variant covers of the client's needs, in the client's words."""
+    acc = [{"почта": "почту"}.get(w, w) for w in cov]
+    if cov and not miss:
+        return "закрывает " + (acc[0] if len(acc) == 1 else "и " + ", и ".join(acc[:-1]) + ", и " + acc[-1])
+    if cov and miss:
+        return f"{', '.join(acc)} закрывает, для {_gen(miss[0])} нужен отдельный продукт"
+    return "не закрывает " + ", ".join({"почта": "почту"}.get(w, w) for w in miss)
+
+
+def _gen(word: str) -> str:
+    """Genitive of the common need words («почта» → «почты»)."""
+    return {"почта": "почты", "файлы": "файлов", "рабочие станции": "рабочих станций", "серверы": "серверов"}.get(
+        word, word)
 
 
 def _find_analogs(a: dict, ctx: ToolContext) -> tuple[dict, str]:
@@ -1027,6 +1143,8 @@ def _find_analogs(a: dict, ctx: ToolContext) -> tuple[dict, str]:
             continue
         if len(ctx.analog_cards) >= 3:
             continue
+        if ln.get("new_buyer") is False and not wants_renewal(ctx):
+            continue  # a line that sells only renewals or support is not an analog for a new buyer (no card)
         # the default position of a priced analog (new, 12 months, commercial) is shown as a card
         try:
             pr = as_dict(auto(ln["line_id"], qty) if callable(auto) else ctx.catalog.pick_offer(ln["line_id"], quantity=qty))
@@ -1190,6 +1308,10 @@ def kp_rows(ctx: ToolContext, items: list) -> list[dict]:
 
 
 def _kp_draft(a: dict, ctx: ToolContext) -> tuple[dict, str]:
+    from app.agent.policy import TENDER_RE  # noqa: PLC0415
+    if TENDER_RE.search(ctx.client_text or ""):
+        raise ToolArgError("закупка по тендеру или конкурентной процедуре: КП клиенту не делай, вызови handoff "
+                           "(code=tender); черновик КП, если он уже есть, менеджер увидит в сводке")
     if not CONSENT_RE.search(ctx.client_text or ""):
         raise ToolArgError("клиент ещё не согласился на КП: сначала спроси его согласие")
     items = a.get("items") or []
@@ -1221,35 +1343,131 @@ def shown_offer_ids(store: Any, dialog_id: str) -> set[str]:
         return set()
 
 
+_TERM_WORDS = {0: "бессрочная", 12: "1 год", 24: "2 года", 36: "3 года"}
+_KIND_WORDS = {"new": "новая лицензия", "renewal": "продление", "upgrade": "обновление", "support": "техподдержка",
+               "subscription": "подписка", "crossgrade": "cross-grade"}
+_ORG_WORDS = {"commercial": "коммерческая организация", "academic": "образовательная организация",
+              "government": "государственная организация", "nonprofit": "некоммерческая организация",
+              "home": "для дома"}
+REJECT_RE = re.compile(r"(?:\bне|\bбез|\bкроме|не\s+подход\w*|не\s+нуж\w*|откаж\w*\s+от|убер\w*)\s+([a-zа-яё][\w.-]{3,})",
+                       re.IGNORECASE)
+
+
+def _rub(x: Any) -> str:
+    try:
+        v = Decimal(str(x)).quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError, ValueError):
+        return str(x)
+    whole, frac = f"{v:.2f}".split(".")
+    whole = f"{int(whole):,}".replace(",", " ")
+    return f"{whole} ₽" if frac == "00" else f"{whole},{frac} ₽"
+
+
+def rejected_offers(picks: dict, client_msgs: list[str]) -> set[str]:
+    """Offers the client turned down: a later client word «не X», «без X», «кроме X» where X starts a word of the
+    offer name (Cyrillic and Latin forms: «не касперский» rejects «Kaspersky …»)."""
+    try:
+        from app.catalog.search import cyr2lat  # noqa: PLC0415
+    except Exception:  # module A not importable
+        cyr2lat = None
+    words = []
+    for t in client_msgs or []:
+        for m in REJECT_RE.finditer(t or ""):
+            w = m.group(1).lower().replace("ё", "е")
+            if w in ("нужно", "надо", "важно", "знаю", "сейчас", "могу", "можем", "было", "будет", "очень", "только"):
+                continue
+            words += [w[:5]] + ([cyr2lat(w)[:5]] if cyr2lat and re.match(r"[а-я]", w) else [])
+    if not words:
+        return set()
+    out = set()
+    for oid, p in picks.items():
+        name = str(p.get("name") or "").lower().replace("ё", "е")
+        toks = re.findall(r"[a-zа-я0-9]{4,}", name)
+        if any(t.startswith(w) for w in words for t in toks if len(w) >= 4):
+            out.add(str(oid))
+    return out
+
+
 def handoff_summary(slots: dict, picks: dict, reason: str, model_summary: str = "",
-                    last_client: str = "", seen: Seen | None = None, shown: set | None = None) -> str:
-    """Summary for the manager: need, slots, offered positions with totals, open question."""
-    skip = {"proposed", "questions_asked", "chosen_offers", "need_categories", "outcome", "lang", "page_info",
-            "page_checked", "need_id"}
-    lines = [f"Причина: {reason}"]
-    need = slots.get("need") or slots.get("line_id")
-    lines.append(f"Потребность: {need or 'не названа'}")
-    params = ", ".join(f"{k}={v}" for k, v in slots.items() if k not in skip and k != "need" and v not in (None, ""))
-    lines.append(f"Параметры: {params or 'нет'}")
+                    last_client: str = "", seen: Seen | None = None, shown: set | None = None, *,
+                    code: str | None = None, client_msgs: list[str] | None = None, kp: dict | None = None) -> str:
+    """Summary for the manager in plain Russian sentences: the reason, what the client needs NOW (the positions the
+    client turned down go to a separate line), what was offered with totals, the open question, the КП draft."""
+    from app.agent.policy import HANDOFF_LABELS  # noqa: PLC0415
+    label = HANDOFF_LABELS.get(code or "", "")
+    why = reason.strip().rstrip(".") if reason else ""
+    head = (label[:1].upper() + label[1:]) if label else ""
+    lines = [f"Причина: {head}{(' (' + why + ')') if why and why.lower() != label else ''}." if head
+             else f"Причина: {why or 'нужен менеджер'}."]
+    need = slots.get("need")
+    parts = []
+    if slots.get("quantity"):
+        parts.append(f"на {slots['quantity']}")
+    if slots.get("term_months") not in (None, ""):
+        try:
+            tm = int(slots["term_months"])
+            parts.append(_TERM_WORDS.get(tm, f"{tm} мес."))
+        except (TypeError, ValueError):
+            pass
+    if slots.get("license_kind"):
+        parts.append(_KIND_WORDS.get(str(slots["license_kind"]), str(slots["license_kind"])))
+    if slots.get("org_type") and slots.get("org_type") != "commercial":
+        parts.append(_ORG_WORDS.get(str(slots["org_type"]), str(slots["org_type"])))
+    if slots.get("platform"):
+        parts.append(f"платформа {slots['platform']}")
+    if slots.get("legal_form"):
+        parts.append(str(slots["legal_form"]))
+    if slots.get("budget"):
+        parts.append(f"бюджет {slots['budget']}")
+    rejected = rejected_offers(picks, client_msgs or [])
+    offered = {k: v for k, v in picks.items() if (shown is None or str(k) in shown) and str(k) not in rejected}
+    considered = {k: v for k, v in picks.items() if k not in offered and str(k) not in rejected}
+    now = need or (next(iter(offered.values()), {}).get("name") if offered else None)
+    lines.append("Клиенту нужно сейчас: " + (now or "задача не названа") + (", " + ", ".join(parts) if parts else "") + ".")
+
     def row(oid: str, p: dict) -> str:
         cov = f", покрывает {p['covers']}" if p.get("covers") else ""
-        return (f"{p.get('name') or oid} (id {oid}): {p.get('quantity')} × {p.get('unit_price')} = "
-                f"{p.get('total')} руб.{cov}")
-    # «Предложено» = only the positions the client saw as cards; the other priced picks are «Рассмотрено»
-    offered = {k: v for k, v in picks.items() if shown is None or str(k) in shown}
-    considered = {k: v for k, v in picks.items() if k not in offered}
+        return (f"{p.get('name') or oid} (ID Store {oid}): {p.get('quantity')} шт. × {_rub(p.get('unit_price'))} = "
+                f"{_rub(p.get('total'))}{cov}")
     if offered:
-        lines.append("Предложено: " + "; ".join(row(o, p) for o, p in list(offered.items())[-6:]))
+        rows = [row(o, p) for o, p in list(offered.items())[-6:]]
+        lines.append("Предложено: " + "; ".join(rows) + ".")
     elif seen is not None and seen.offer_ids and not considered:
-        lines.append("Кандидаты: " + ", ".join(sorted(seen.offer_ids)[:8]))
+        lines.append("Кандидаты (ID Store): " + ", ".join(sorted(seen.offer_ids)[:8]) + ".")
     if considered:
-        lines.append("Рассмотрено (клиенту не показано): " + "; ".join(
-            row(o, p) for o, p in list(considered.items())[-4:]))
+        lines.append("Рассмотрено, клиенту не показано: " + "; ".join(
+            row(o, p) for o, p in list(considered.items())[-4:]) + ".")
+    if rejected:
+        lines.append("Клиент отказался от: " + "; ".join(str((picks.get(o) or {}).get("name") or o)
+                                                         for o in sorted(rejected)) + ".")
     if last_client:
-        lines.append(f"Открытый вопрос клиента: {last_client[:300]}")
+        lines.append(f"Открытый вопрос клиента: «{' '.join(last_client.split())[:300]}».")
+    if kp:
+        lines.append(f"Черновик КП для менеджера: {kp.get('url')} ({kp.get('n')} поз.), клиенту не отправлен.")
     if model_summary:
-        lines.append(f"Сводка агента: {model_summary[:500]}")
+        lines.append(f"Сводка агента: {' '.join(model_summary.split())[:500]}")
     return "\n".join(lines)
+
+
+def dialog_kp(store: Any, dialog_id: str) -> dict | None:
+    """The newest КП draft of the dialog: {url, n} or None."""
+    fn = getattr(store, "kps", None)
+    if not callable(fn):
+        return None
+    try:
+        rows = [k for k in fn() if k.get("dialog_id") == dialog_id]
+    except Exception:  # optional
+        return None
+    if not rows:
+        return None
+    k = rows[0]  # newest first
+    full = getattr(store, "get_kp", None)
+    items = (full(k["id"]) or {}).get("items") if callable(full) else k.get("items")
+    try:
+        n = len(json.loads(items)) if isinstance(items, str) else len(items or [])
+    except (TypeError, ValueError):
+        n = 0
+    return {"url": f"/kp/{k['id']}.pdf", "n": n}
 
 
 def _handoff(a: dict, ctx: ToolContext) -> tuple[dict, str]:
@@ -1271,7 +1489,8 @@ def _handoff(a: dict, ctx: ToolContext) -> tuple[dict, str]:
                                "и кнопку оператора; ответь по товару")
     summary = handoff_summary({**ctx.dialog_slots, **{k: v for k, v in ctx.slot_updates.items() if v is not None}},
                               ctx.picks, reason, (a.get("summary") or "").strip(), ctx.client_text, ctx.seen,
-                              shown_offer_ids(ctx.store, ctx.dialog_id))
+                              shown_offer_ids(ctx.store, ctx.dialog_id), code=code, client_msgs=client_answers(ctx),
+                              kp=dialog_kp(ctx.store, ctx.dialog_id))
     ctx.store.set_status(ctx.dialog_id, "handoff", reason=reason, summary=summary, code=code)
     ctx.handoff = {"reason": reason, "summary": summary, "code": code,
                    "model_summary": (a.get("summary") or "").strip()}
