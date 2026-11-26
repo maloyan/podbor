@@ -6,6 +6,18 @@
  "provider": "llamacpp",
  "date": "2026-11-26T12:27:58+00:00",
  "commit": "79b612b",
+ "mode": "auto",
+ "settings": {},
+ "simulated_client": {
+  "by_rule": {
+   "agree_kp": 4,
+   "first": 69,
+   "llm": 2,
+   "script": 2,
+   "slots": 29
+  },
+  "kind": "model and rules"
+ },
  "n_dialogs": 69,
  "passed": 65,
  "pass_rate": 0.942,
@@ -289,6 +301,7 @@
  },
  "turns_by_path": null,
  "turns_with_prefetch": null,
+ "turns_degraded": 0,
  "cost_per_dialog": {
   "rub": 0.0,
   "usd": 0.0,

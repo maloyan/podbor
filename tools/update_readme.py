@@ -40,15 +40,16 @@ import cost_sheet as cs  # noqa: E402
 
 ROOT = cs.ROOT
 FILES = {
-    "README.md": ("EVAL_TABLE", "MODEL_TABLE", "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE"),
+    "README.md": ("EVAL_TABLE", "JURY_SUITE", "BENCH_SHORT", "MODEL_TABLE", "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE"),
     "docs/FORM.md": ("FORM_S1", "FORM_TOOLS", "FORM_EVAL", "FORM_MODELS", "FORM_COST"),
     "docs/ECONOMICS.md": ("ECON_TABLES",),
     "docs/PILOT.md": ("PILOT_DATAMAP", "PILOT_CAPACITY"),
-    "docs/MODEL_CHOICE.md": ("MODEL_TABLE",),
+    "docs/MODEL_CHOICE.md": ("MODEL_BENCH", "MODEL_TABLE"),
 }
 fmt, pct = cs.fmt, cs.pct
 # eval reports: block REPORT_REAL, built from the summary of the same run (main run, then cs.ALT_RUNS keys)
-REPORTS = {"eval/report.md": "default", "eval/report_gigachat.md": "gigachat", "eval/report_selfhosted.md": "own"}
+# (eval/report_gigachat.md keeps its own block: the GigaChat row now comes from the wave 7 run, not from that report)
+REPORTS = {"eval/report.md": "default", "eval/report_selfhosted.md": "own"}
 
 # Russian text for each tool of app/agent/tools.py TOOL_SCHEMAS: (README table, short form of docs/FORM.md).
 TOOL_RU = {
@@ -237,7 +238,9 @@ def form_eval(run: dict, c: dict) -> str:
     r = c.get("real")
     closed = (f"{pct(r['closed_share'], 0)} реальных запросов (интервал {cs.pct_range(r['ci_low'], r['ci_high'])}; "
               f"вопрос клиенту не считается)") if r else pct(c["closed_share"], 0)
-    return (f"Eval: {run['n_dialogs']} диалогов ({_suites(run)}), клиента играет модель, проверяет код. Прошли все "
+    who = ("клиента играют модель и правила" if (run.get("simulated_client") or {}).get("kind") == "model and rules"
+           else "клиента играют правила")
+    return (f"Eval: {run['n_dialogs']} диалогов ({_suites(run)}), {who}, проверяет код. Прошли все "
             f"проверки {run['passed']} из {run['n_dialogs']}; фактов в ответах {f['stated']}, неверных {f['wrong']}, "
             f"выдуманных {f['invented']}; без менеджера закрыто {closed}; ответ p50 {fmt(t['answer_p50'], 1)} с, "
             f"p90 {fmt(t['answer_p90'], 1)} с. Прогон {run['date'][:10]}, commit {run.get('commit')}.")
@@ -260,7 +263,178 @@ def form_models(run: dict, c: dict) -> str:
         parts.append("Для данных в РФ измерены " + " и ".join(x) + ". Это отдельные прогоны на разных commit; в "
                      "прогоне GigaChat нет 3 проб о странице товара." if g and g["n"] != run["n_dialogs"] else
                      "Для данных в РФ измерены " + " и ".join(x) + ". Это отдельные прогоны на разных commit.")
+    parts.append(form_bench())
     return " ".join(parts)
+
+
+# ---------- model comparison on one code version (eval/summaries/bench_w7_*.json) ----------
+# Static facts per model: open weights and where it can run. Source: docs/OPEN_MODELS.md and the research report it
+# cites (model cards and licences read 2026-11-26). «Где может работать» = what the weights need, not where we ran
+# it: every bench row ran through the provider's API (OpenRouter, GigaChat API).
+BENCH = (  # (summary of pass 1, summary of pass 2 or None, label, weights, where it can run)
+    ("bench_w7_haiku", None, "Claude Haiku 5.5", "закрытые", "облако за рубежом (API)"),
+    ("bench_w7_ds41flash", "bench_w7_ds41flash_noreason", "DeepSeek V4.1 Flash", "открытые, MIT",
+     "облако; свой сервер только с 256 ГБ+ памяти (Q4 GGUF 500,7 ГБ)"),
+    ("bench_w7_gemma4_31b", None, "Gemma 4 31B", "открытые, Apache-2.0", "своя GPU 24 ГБ (Q4 18,3 ГБ)"),
+    ("bench_w7_qwen38_27b", "bench_w7_qwen38_27b_noreason", "Qwen3.8-27B", "открытые, Apache-2.0",
+     "своя GPU 24 ГБ (Q4 17,7 ГБ; наш сервер RTX 3090)"),
+    ("bench_w7_gemma4_26b_a4b", "bench_w7_gemma4_26b_a4b_noreason", "Gemma 4 26B-A4B", "открытые, Apache-2.0",
+     "своя GPU 16 ГБ или ПК без GPU с 32 ГБ"),
+    ("bench_w7_ds4flash", None, "DeepSeek V4 Flash", "открытые, MIT",
+     "облако; свой сервер только с 128 ГБ+ памяти (Q4 GGUF 155,1 ГБ)"),
+    ("bench_w7_mistral_small", None, "Mistral Small 4 (2603)", "открытые, Apache-2.0",
+     "свой сервер с 64 ГБ+ памяти (119B, Q4 74,2 ГБ)"),
+    ("wave7_gigachat_2026-11-27", None, "GigaChat-2-Max", "закрытые", "облако в РФ (Сбер)"),
+    ("bench_w7_glm53flash", None, "GLM 5.3 Flash", "открытые, MIT", "облако; 320B, для своего ПК слишком большая"),
+    ("bench_w7_lfm25_24b_a2b", None, "LFM 2.5 24B-A2B", "открытые, LFM Open License (выручка до $10 млн)",
+     "своя GPU 16 ГБ или ПК без GPU с 32 ГБ"),
+    ("bench_w7_qwen36_35b_a3b", "bench_w7_qwen36_35b_a3b_noreason", "Qwen3.6-35B-A3B", "открытые, Apache-2.0",
+     "своя GPU 16 ГБ (IQ3) или ПК без GPU с 32 ГБ"),
+    ("bench_w7_nemotron3_nano", "bench_w7_nemotron3_nano_noreason", "Nemotron 3 Nano 30B-A3B",
+     "открытые, NVIDIA Open Model License (§10 EAR/OFAC)", "своя GPU 24 ГБ или ПК без GPU с 32 ГБ"),
+    ("bench_w7_granite42_8b", None, "Granite 4.2 8B", "открытые, Apache-2.0", "любая GPU 8 ГБ (Q4 5,3 ГБ)"),
+)
+
+
+def _bench() -> list[dict]:
+    d = ROOT / "eval" / "summaries"
+    out = []
+    for p1, p2, label, weights, where in BENCH:
+        f1 = d / f"{p1}.json"
+        if not f1.exists():
+            raise SystemExit(f"eval/summaries/{p1}.json not found: make summaries")
+        s1 = cs.load_summary(f1)
+        s2 = cs.load_summary(d / f"{p2}.json") if p2 else None
+        out.append({"label": label, "weights": weights, "where": where, "s1": s1, "s2": s2,
+                    "open": weights.startswith("открытые"), "default": p1 == BENCH[0][0]})
+    return sorted(out, key=lambda b: -_best(b))
+
+
+def _best(b: dict) -> int:
+    return max(b["s1"]["passed"], b["s2"]["passed"] if b["s2"] else 0)
+
+
+def _default(rows: list[dict]) -> dict:
+    return next(b for b in rows if b["default"])
+
+
+def _passes(b: dict, sep: str = " / ") -> str:
+    a = f"{b['s1']['passed']}"
+    return a + (f"{sep}{b['s2']['passed']}" if b["s2"] else "")
+
+
+def _deg(s: dict) -> str:
+    return f"{s.get('turns_degraded') or 0} из {s['time_s']['n_turns']}"
+
+
+def bench_conclusions(rows: list[dict]) -> str:
+    n = rows[0]["s1"]["n_dialogs"]
+    passes = [s for b in rows for s in (b["s1"], b["s2"]) if s]
+    wrong = sum(s["facts"]["wrong"] for s in passes)
+    inv = [(b, s) for b in rows for s in (b["s1"], b["s2"]) if s and s["facts"]["invented"]]
+    stated = sum(s["facts"]["stated"] for s in passes)
+    top = [b for b in rows if b["open"] and _best(b) >= 65]
+    late = lambda s: (s.get("turns_degraded") or 0) / max(1, s["time_s"]["n_turns"]) >= 0.1  # noqa: E731
+    slow = [b for b in rows if late(b["s1"])]
+    rest = [b for b in rows if b not in slow]
+    inv_txt = ("ни одного выдуманного" if not inv else
+               f"выдуманных {sum(s['facts']['invented'] for _, s in inv)}: " + "; ".join(
+                   f"{b['label']}, проход {'без рассуждений' if s is b['s2'] else '1'}, случай "
+                   f"`{next((x['case_id'] for x in s['failed'] if 'facts' in x['checks']), '?')}` (проверка нашла в "
+                   f"тексте сумму, которой нет в карточках; диалог не засчитан)" for b, s in inv))
+    d = _default(rows)
+    fix = [b for b in slow if b["s2"]]
+    return "\n".join([
+        f"1. **Цена не зависит от модели.** {len(passes)} проходов, {fmt(stated, 0)} фактов (карточки и суммы): "
+        f"неверных {wrong}, {inv_txt}. Цены, артикулы и суммы ставит код из фида, модель их не пишет. Выбор модели "
+        f"меняет, сколько диалогов закрывается, а не верна ли цена.",
+        f"2. **Продукт не привязан к одной модели.** {len(top)} открытые модели проходят 65 и больше из {n} хотя бы "
+        f"в одном проходе на том же коде: " + ", ".join(f"{b['label']} ({_passes(b)})" for b in top) + ". Закрытая "
+        f"модель по умолчанию в этом замере: {d['s1']['passed']} из {n}.",
+        "3. **Слабые места по классам моделей.** Малые модели и MoE с 2-4B активных параметров с рассуждением не "
+        "укладываются в срок реплики, и реплику отвечает код: " + ", ".join(
+            f"{b['label']} {_deg(b['s1'])}" for b in slow) + " реплик без ответа модели. С выключенным рассуждением "
+        "и длинным сроком таких реплик нет, проходов больше (" + ", ".join(
+            f"{b['label']} {b['s1']['passed']} → {b['s2']['passed']}" for b in fix) + "), но меньше, чем у моделей "
+        "класса 24 ГБ и облачных. У остальных моделей (" + ", ".join(b["label"] for b in rest) + ") главные "
+        "провалы одни и те же: тип исхода (вопрос, предложение или передача, проверка `kind`) и линейка товара "
+        "(проверка `expected_line`). У GigaChat-2-Max самая высокая цена диалога: прайс за токен.",
+    ])
+
+
+def bench_md(full: bool = True) -> str:
+    rows = _bench()
+    s0 = rows[0]["s1"]
+    st = s0.get("settings") or {}
+    if not full:
+        passes = [s for b in rows for s in (b["s1"], b["s2"]) if s]
+        out = [f"Одинаковый eval на одном коде прошли {len(rows)} моделей. Неверных фактов (цен, артикулов, сумм): "
+               f"{sum(s['facts']['wrong'] for s in passes)} у всех моделей: их ставит код. Модель меняет долю "
+               f"закрытых диалогов, а не верность цены.", "",
+               "| Модель | Веса | Прошли из " + str(s0["n_dialogs"]) + " (проход 1 / без рассуждений) | Неверных / "
+               "выдуманных фактов |", "|---|---|---|---|"]
+        for b in rows:
+            f = [s for s in (b["s1"], b["s2"]) if s]
+            out.append(f"| {b['label']} | {b['weights'].split(',')[0]} | {_passes(b)} | "
+                       f"{sum(x['facts']['wrong'] for x in f)} / {sum(x['facts']['invented'] for x in f)} |")
+        out += ["", f"Один код (commit `{s0['commit']}`), набор `all`, клиент по правилам. Полная таблица, настройки "
+                    f"и выводы: [docs/MODEL_CHOICE.md](docs/MODEL_CHOICE.md#сравнение-моделей-на-одном-коде)."]
+        return "\n".join(out)
+    out = ["| Модель | Веса | Где может работать | Прошли из " + str(s0["n_dialogs"]) + ": проход 1 / без рассуждений | "
+           "Факты: неверно / выдумано | Ответ p50 / p90, с (API провайдера) | ₽ на диалог | Реплик без ответа модели "
+           "(таймаут или ошибка API) | Вызовов модели |", "|---|---|---|---|---|---|---|---|---|"]
+    for b in rows:
+        a, z = b["s1"], b["s2"]
+        tt = lambda s: f"{fmt(s['time_s']['answer_p50'], 1)} / {fmt(s['time_s']['answer_p90'], 1)}"  # noqa: E731
+        two = lambda f: f(a) + (f" ({f(z)})" if z else "")  # noqa: E731
+        out.append(f"| {b['label']} | {b['weights']} | {b['where']} | {_passes(b)} | "
+                   + two(lambda s: f"{s['facts']['wrong']} / {s['facts']['invented']}") + " | " + two(tt) + " | "
+                   + two(lambda s: fmt(s['per_dialog']['cost_rub_mean'], 2)) + " | " + two(_deg) + " | "
+                   + two(lambda s: str(s['totals']['llm_calls'])) + " |")
+    z = next(b["s2"] for b in rows if b["s2"])
+    st2 = z.get("settings") or {}
+    out += ["", "В скобках: второй проход той же модели. Порядок строк: по лучшему проходу. Модель по умолчанию здесь прошла меньше, чем в официальном прогоне таблицы «Оценка»: там новее код и клиента играет модель.", "",
+            f"Условия: один код (commit `{s0['commit']}`), набор `all` ({s0['n_dialogs']} диалогов), клиента играют "
+            f"правила (`simulated_client={st.get('simulated_client')}`), {st.get('concurrency')} диалога параллельно. "
+            f"Проход 1: настройки по умолчанию (`LLM_CALL_TIMEOUT_S={st.get('LLM_CALL_TIMEOUT_S')}`, "
+            f"`TURN_DEADLINE_S={st.get('TURN_DEADLINE_S')}`, рассуждение по умолчанию провайдера). Второй проход: "
+            f"`LLM_REASONING={st2.get('LLM_REASONING')}`, `LLM_CALL_TIMEOUT_S={st2.get('LLM_CALL_TIMEOUT_S')}`, "
+            f"`TURN_DEADLINE_S={st2.get('TURN_DEADLINE_S')}`. Время ответа измерено через API провайдера "
+            f"(OpenRouter, GigaChat API), не на своём оборудовании: оно показывает модель у провайдера, а не на "
+            f"сервере заказчика. Свой сервер измерен отдельно (таблица ниже и раздел о своей модели). «Где может "
+            f"работать» = что нужно весам модели, по [docs/OPEN_MODELS.md](OPEN_MODELS.md). «Реплик без ответа "
+            f"модели» = поле `turns_degraded`: вся цепочка моделей не ответила в срок, реплику ответил код. ₽ на "
+            f"диалог = счётчик usage провайдера; для GigaChat прайс за токен. Источник строк: "
+            f"`eval/summaries/bench_w7_*.json` и `eval/summaries/wave7_gigachat_2026-11-27.json` (`make summaries`).",
+            "", bench_conclusions(rows)]
+    return "\n".join(out)
+
+
+def form_bench() -> str:
+    rows = _bench()
+    n = rows[0]["s1"]["n_dialogs"]
+    passes = [s for b in rows for s in (b["s1"], b["s2"]) if s]
+    best = _best
+    top = [b for b in rows if b["open"] and best(b) >= 65]
+    return (f"Сравнение на одном коде (commit {rows[0]['s1']['commit']}, {len(rows)} моделей, {n} диалогов, клиент по "
+            f"правилам): неверных фактов {sum(s['facts']['wrong'] for s in passes)} у всех моделей, выдуманных "
+            f"{sum(s['facts']['invented'] for s in passes)} на {len(passes)} проходов; "
+            + ", ".join(f"{b['label']} {best(b)}" for b in top)
+            + f" из {n} (открытые веса, лучший проход), модель по умолчанию {_default(rows)['s1']['passed']}. Таблица: "
+              f"docs/MODEL_CHOICE.md.")
+
+
+def jury_md() -> str:
+    p = ROOT / "eval" / "summaries" / "wave8_jury_haiku_2026-11-27.json"
+    if not p.exists():
+        raise SystemExit("eval/summaries/wave8_jury_haiku_2026-11-27.json not found: make summaries")
+    s = cs.load_summary(p)
+    fails = ", ".join(f"`{x['case_id']}` (проверки: {', '.join(x['checks'])})" for x in s["failed"])
+    return (f"**Набор жюри.** {s['n_dialogs']} случаев сделаны из провалов, которые нашло симулированное жюри при "
+            f"проверке стенда (набор `jury`, `eval/cases/`). Это отдельный прогон, он не входит в таблицу выше. "
+            f"Результат: {s['passed']} из {s['n_dialogs']}, неверных фактов {s['facts']['wrong']}, выдуманных "
+            f"{s['facts']['invented']} (модель `{s['model']}`, commit `{s['commit']}`, {s['date'][:10]}). Открытые "
+            f"случаи, статус «в работе»: {fails}. Сводка: `eval/summaries/wave8_jury_haiku_2026-11-27.json`.")
 
 
 def names_masked() -> bool:
@@ -395,7 +569,8 @@ def main(argv: list[str] | None = None) -> int:
            "TOOLS_TABLE": tools_table_md(), "CALLS_TABLE": calls_table_md(run, c), "FORM_TOOLS": form_tools(run),
            "FORM_S1": form_s1(run, c), "FORM_EVAL": form_eval(run, c), "FORM_MODELS": form_models(run, c),
            "FORM_COST": cs.form_section4(c, args), "ECON_TABLES": cs.economics_md(c, args),
-           "PILOT_DATAMAP": pilot_datamap(run, c), "PILOT_CAPACITY": cs.capacity_md(c)}
+           "PILOT_DATAMAP": pilot_datamap(run, c), "PILOT_CAPACITY": cs.capacity_md(c),
+           "MODEL_BENCH": bench_md(True), "BENCH_SHORT": bench_md(False), "JURY_SUITE": jury_md()}
     changed, problems = [], []
     toks = eval_tokens(run, c)
     for rel, blocks in FILES.items():

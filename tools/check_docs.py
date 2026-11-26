@@ -27,7 +27,7 @@ import summarize_run as sr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ("README.md", "docs/FORM.md", "docs/ECONOMICS.md", "docs/PILOT.md", "docs/MODEL_CHOICE.md",
-        "docs/DEPLOY.md", "docs/WEBIM.md")
+        "docs/DEPLOY.md", "docs/WEBIM.md", "docs/OPEN_MODELS.md", "docs/JURY_GUIDE.md")
 # Placeholders that stay until the submit day (links that exist only then). Everything else in {{...}} is a miss.
 ALLOWED_PLACEHOLDERS = {"COST_SHEET_URL", "REPO_URL", "STAND_URL", "MANAGER_TOKEN_FOR_JURY", "VIDEO_URL", "STAND_MODEL"}
 
@@ -137,7 +137,9 @@ def summary_problems(root: Path = ROOT) -> list[str]:
         fresh = sr.summarize(sr.runs.load_cases(j), run_id=s["id"], provider=s.get("provider"), model=s.get("model"),
                              date=s.get("date"), commit=s.get("commit"),
                              eval_usd_rub=(s.get("cost_per_dialog") or {}).get("usd_rub"), source=s["source_jsonl"],
-                             split=s.get("step_split"))
+                             split=s.get("step_split"), mode=s.get("mode"), settings=s.get("settings"))
+        # a summary written before a field existed (history, e.g. wave5) is compared on its own fields only
+        fresh = {k: v for k, v in fresh.items() if k in s}
         if json.loads(json.dumps(fresh)) != s:
             diff = sorted(k for k in set(fresh) | set(s) if json.loads(json.dumps(fresh.get(k))) != s.get(k))
             out.append(f"{rel}: differs from {j.relative_to(root)} in {', '.join(diff)}; rebuild it with "

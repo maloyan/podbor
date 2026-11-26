@@ -47,6 +47,9 @@ def load_run(path: str | Path, *, allow_small: bool = False) -> dict:
         raise SmallRunError(
             f"{p}: the run has {n} dialogs, fewer than {MIN_DIALOGS}. This is a partial rerun, so the documents "
             f"are NOT rebuilt from it. Run the full eval first (make eval), or pass --allow-small on purpose.")
+    if run.get("schema") and run.get("source_jsonl") and not run.get("jsonl"):
+        # a run summary of eval/summaries/ (tools/summarize_run.py) used as the source run
+        run["jsonl"] = f"eval/runs/{run['source_jsonl']}"
     run["_path"] = str(p)
     return run
 

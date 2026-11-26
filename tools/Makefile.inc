@@ -5,12 +5,23 @@
 #   GigaChat Lite: https://developers.sber.ru/docs/ru/gigachat/tariffs/legal-tariffs
 # models.yaml presets yandexgpt-lite and gigachat-lite hold old estimates, so they are skipped here.
 #
-# make docs                       all numbers from eval/last_run.json (refused if it has fewer than 60 dialogs)
-# make docs RUN=eval/runs/x.json  from another full run
+# SOURCE RUN of every number of the default model: ONE variable. Switch to a newer official run in 3 steps:
+#   1. set SOURCE_RUN to the stem of its JSONL (eval/runs/<SOURCE_RUN>.jsonl), and SOURCE_META to the
+#      eval/last_run.json-style file that eval/run.py wrote for it (date, commit, model);
+#   2. make summaries     (writes eval/summaries/<SOURCE_RUN>.json; needs eval/runs/, not in git)
+#   3. make docs && make check-docs
+# Or once, with no edit:  make summaries docs SOURCE_RUN=wave9_all_2026-11-27 SOURCE_META=eval/last_run.json
+# The documents read eval/summaries/<SOURCE_RUN>.json, not eval/last_run.json: each eval run overwrites
+# eval/last_run.json, so a new run never changes the documents by itself.
+#
+# make docs                       all numbers from the source run (refused if it has fewer than 60 dialogs)
+# make docs RUN=eval/runs/x.json  from another full run (a last_run.json-style file or a summary)
 # make docs ALLOW_SMALL=1         build from a partial run on purpose (never for the submit)
 # make summaries                  rebuild eval/summaries/*.json from the run JSONL (needs eval/runs/, not in git)
 USD_RUB ?= 82.3130
-RUN ?= eval/last_run.json
+SOURCE_RUN ?= wave8_2026-11-27
+SOURCE_META ?= eval/last_run.json
+RUN ?= eval/summaries/$(SOURCE_RUN).json
 RUN_ARGS = --run $(RUN) $(if $(ALLOW_SMALL),--allow-small,)
 COST_ARGS ?= --skip-preset yandexgpt-lite --skip-preset gigachat-lite \
 	--extra-price "YandexGPT Pro 5.1=655.74:655.74:RUB" \
@@ -25,9 +36,32 @@ check-docs:
 docs: cost-sheet
 	uv run python tools/update_readme.py --usd-rub $(USD_RUB) $(RUN_ARGS) $(COST_ARGS)
 	uv run python tools/check_docs.py --markers
+# Model comparison on one code version (commit 247b2dc, suite all, rule-based simulated client, concurrency 3).
+# Pass 1: default settings of app/agent/loop.py (LLM_CALL_TIMEOUT_S 10, TURN_DEADLINE_S 16, reasoning by provider).
+# Pass 2 (_noreason): LLM_REASONING=off, LLM_CALL_TIMEOUT_S=40, TURN_DEADLINE_S=80.
+BENCH_COMMIT = 247b2dc
+BENCH_TAGS = haiku ds41flash ds4flash gemma4_31b gemma4_26b_a4b qwen38_27b qwen36_35b_a3b mistral_small glm53flash \
+	lfm25_24b_a2b nemotron3_nano granite42_8b
+BENCH_NOREASON = qwen38_27b ds41flash gemma4_26b_a4b qwen36_35b_a3b nemotron3_nano
+BENCH_SET1 = --setting simulated_client=rules --setting concurrency=3 --setting LLM_CALL_TIMEOUT_S=10 \
+	--setting TURN_DEADLINE_S=16 --setting LLM_REASONING=default
+BENCH_SET2 = --setting simulated_client=rules --setting concurrency=3 --setting LLM_CALL_TIMEOUT_S=40 \
+	--setting TURN_DEADLINE_S=80 --setting LLM_REASONING=off
 summaries:
-	uv run python tools/summarize_run.py eval/runs/wave5_2026-11-26.jsonl --keep-split --summary eval/last_run.json \
-		--eval-usd-rub $(USD_RUB) --out eval/summaries/wave5_2026-11-26.json
+	uv run python tools/summarize_run.py eval/runs/$(SOURCE_RUN).jsonl --keep-meta --summary $(SOURCE_META) \
+		--eval-usd-rub $(USD_RUB) --out eval/summaries/$(SOURCE_RUN).json
+	uv run python tools/summarize_run.py eval/runs/wave8_jury_haiku_2026-11-27.jsonl --keep-meta \
+		--report eval/runs/report_jury_haiku_w8.md --eval-usd-rub $(USD_RUB) \
+		--out eval/summaries/wave8_jury_haiku_2026-11-27.json
+	uv run python tools/summarize_run.py eval/runs/wave7_gigachat_2026-11-27.jsonl --report eval/runs/report_w7_gigachat.md \
+		--provider gigachat --commit $(BENCH_COMMIT) $(BENCH_SET1) --eval-usd-rub $(USD_RUB) \
+		--out eval/summaries/wave7_gigachat_2026-11-27.json
+	for t in $(BENCH_TAGS); do uv run python tools/summarize_run.py eval/runs/bench_w7_$$t.jsonl \
+		--report eval/runs/report_bench_$$t.md --commit $(BENCH_COMMIT) $(BENCH_SET1) --eval-usd-rub $(USD_RUB) \
+		--out eval/summaries/bench_w7_$$t.json || exit 1; done
+	for t in $(BENCH_NOREASON); do uv run python tools/summarize_run.py eval/runs/bench_w7_$${t}_noreason.jsonl \
+		--report eval/runs/report_bench_$${t}_noreason.md --commit $(BENCH_COMMIT) $(BENCH_SET2) \
+		--eval-usd-rub $(USD_RUB) --out eval/summaries/bench_w7_$${t}_noreason.json || exit 1; done
 	uv run python tools/summarize_run.py eval/runs/gigachat_2026-11-26_v2.jsonl --keep-split --report eval/report_gigachat.md \
 		--provider gigachat --eval-usd-rub $(USD_RUB) --out eval/summaries/gigachat_2026-11-26_v2.json
 	uv run python tools/summarize_run.py eval/runs/selfhosted_2026-11-26.jsonl --keep-split --report eval/report_selfhosted.md \

@@ -21,6 +21,9 @@ Per turn (since 2026-11-27): how many turns used 0 / 1 / 2+ model calls (`turns_
 of each turn as eval/run.py logs it (`turns_by_path`: fast_* = rule by code, no model; one_call; multi), the turns
 where code ran a tool before the first model call (`turns_with_prefetch`), and the input tokens read from the
 provider's prompt cache (`totals.tokens_cached`).
+Since 2026-11-27 also: `mode`, `settings` (from --setting: reasoning, timeouts, concurrency), `simulated_client`
+(turns per client rule; kind «model and rules» when the model-played client wrote a turn), `turns_degraded` (turns
+where the whole model chain gave no answer in time and code answered: a timeout or a provider error).
 What it never holds: client messages, agent answers, product names, fail reasons in words.
 
 Rules (same as eval/run.py and tools/runs.py):
@@ -123,7 +126,8 @@ def step_split(recs: list[dict], db: Path | None) -> dict | None:
 
 
 def summarize(recs: list[dict], *, run_id: str, provider: str | None, model: str | None, date: str | None,
-              commit: str | None, eval_usd_rub: float | None, source: str, split: dict | None = None) -> dict:
+              commit: str | None, eval_usd_rub: float | None, source: str, split: dict | None = None,
+              mode: str | None = None, settings: dict | None = None) -> dict:
     res = [r.get("result") or {} for r in recs]
     suites: dict[str, list[bool]] = defaultdict(list)
     kinds: dict[str, list[bool]] = defaultdict(list)
@@ -164,6 +168,9 @@ def summarize(recs: list[dict], *, run_id: str, provider: str | None, model: str
         "provider": provider,
         "date": date,
         "commit": commit,
+        "mode": mode or "auto",
+        "settings": dict(sorted((settings or {}).items())),
+        "simulated_client": per_turn["client"],
         "n_dialogs": n,
         "passed": sum(bool(r.get("passed")) for r in res),
         "pass_rate": round(sum(bool(r.get("passed")) for r in res) / n, 3) if n else None,
@@ -184,6 +191,7 @@ def summarize(recs: list[dict], *, run_id: str, provider: str | None, model: str
         "turns_by_model_calls": per_turn["by_calls"],
         "turns_by_path": per_turn["by_path"],
         "turns_with_prefetch": per_turn["prefetch"],
+        "turns_degraded": per_turn["degraded"],
         "cost_per_dialog": {"rub": cost_mean, "usd": (round(cost_mean / eval_usd_rub, 6)
                                                       if cost_mean is not None and eval_usd_rub else None),
                             "usd_rub": eval_usd_rub},
@@ -205,7 +213,8 @@ def turn_calls(recs: list[dict]) -> dict:
     """Per client turn: model calls (0 / 1 / 2+), the answer path, code prefetch, cached input tokens."""
     by_calls = {"0": 0, "1": 0, "2+": 0}
     by_path: dict[str, int] = {}
-    prefetch = cached = 0
+    prefetch = cached = degraded = 0
+    client: dict[str, int] = {}
     logged = False  # runs before the code prefetch did not log `path` and `prefetch`: then both stay None
     for rec in recs:
         for t in rec.get("transcript") or []:
@@ -217,10 +226,15 @@ def turn_calls(recs: list[dict]) -> dict:
             path = str(d.get("path") or ("no_model" if k == 0 else "one_call" if k == 1 else "multi"))
             by_path[path] = by_path.get(path, 0) + 1
             prefetch += bool(d.get("prefetch"))
+            degraded += bool(d.get("degraded"))
+            rule = str(t.get("client_rule") or "none")
+            client[rule] = client.get(rule, 0) + 1
             cached += int(u.get("tokens_cached") or 0)
     return {"by_calls": by_calls, "by_path": dict(sorted(by_path.items())) if logged else None,
             "prefetch": prefetch if logged else None,
-            "tokens_cached": cached}
+            "tokens_cached": cached, "degraded": degraded,
+            "client": {"by_rule": dict(sorted(client.items())),
+                       "kind": "model and rules" if client.get("llm") else "rules only"}}
 
 
 def leaks(obj, path: str = "") -> list[str]:
@@ -244,12 +258,21 @@ def leaks(obj, path: str = "") -> list[str]:
 def build(a: argparse.Namespace) -> dict:
     jsonl = Path(a.jsonl)
     recs = runs.load_cases(jsonl)
-    date = commit = model = None
+    date = commit = model = mode = None
+    old_out = json.loads(Path(a.out).read_text()) if Path(a.out).exists() else {}
+    if old_out.get("source_jsonl") != jsonl.name:
+        old_out = {}
     if a.summary:
         s = json.loads(Path(a.summary).read_text())
-        if Path(s.get("jsonl") or "").name != jsonl.name:
+        if Path(s.get("jsonl") or "").name == jsonl.name:
+            date, commit, model, mode = s.get("date"), s.get("commit"), s.get("model"), s.get("mode")
+        elif a.keep_meta and old_out:
+            print(f"note: {a.summary} names {s.get('jsonl')!r}; date and commit kept from {a.out}", file=sys.stderr)
+        else:
             raise SystemExit(f"{a.summary} names the JSONL {s.get('jsonl')!r}, not {jsonl.name}")
-        date, commit, model = s.get("date"), s.get("commit"), s.get("model")
+    if a.keep_meta and old_out:
+        date, commit = date or old_out.get("date"), commit or old_out.get("commit")
+        model, mode = model or old_out.get("model"), mode or old_out.get("mode")
     if a.report:
         r = runs.parse_report(a.report)
         date, commit, model = date or r.get("date"), commit or r.get("commit"), model or r.get("model")
@@ -265,7 +288,8 @@ def build(a: argparse.Namespace) -> dict:
     else:
         split = step_split(recs, Path(a.dialogs_db) if a.dialogs_db else None)
     out = summarize(recs, run_id=a.id or jsonl.stem, provider=a.provider, model=(model or "").strip() or None,
-                    date=date, commit=commit, eval_usd_rub=rate, source=jsonl.name, split=split)
+                    date=date, commit=commit, eval_usd_rub=rate, source=jsonl.name, split=split, mode=mode,
+                    settings=dict(x.split("=", 1) for x in a.setting or []))
     bad = leaks(out)
     if bad:
         raise SystemExit("summary holds text that looks like chat text:\n  " + "\n  ".join(bad))
@@ -293,6 +317,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="dialogs database with the `steps` table, for the split by step (optional)")
     ap.add_argument("--keep-split", action="store_true",
                     help="reuse `step_split` of the existing --out file (the dialogs database of that run may be gone)")
+    ap.add_argument("--keep-meta", action="store_true",
+                    help="keep date, commit, model and mode of the existing --out file (same JSONL) when --summary "
+                         "names another run (eval/last_run.json is overwritten by each eval run)")
+    ap.add_argument("--setting", action="append", metavar="KEY=VALUE",
+                    help="a setting of the run that the JSONL does not hold (for example LLM_REASONING=off); repeatable")
     ap.add_argument("--check", action="store_true", help="do not write; exit 1 if --out differs")
     a = ap.parse_args(argv)
     text = dump(build(a))

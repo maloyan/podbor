@@ -1,7 +1,7 @@
 {
- "date": "2026-11-26T13:30:21+00:00",
- "elapsed_s": 395.8,
- "commit": "481d741b53b9",
+ "date": "2026-11-26T20:41:01+00:00",
+ "elapsed_s": 250.2,
+ "commit": "510bf7b290fa",
  "model": "anthropic/claude-haiku-5.5",
  "wiring": {
   "catalog": "real",
@@ -10,9 +10,9 @@
   "pages": "real"
  },
  "mode": "auto",
- "n_dialogs": 69,
- "passed": 66,
- "pass_rate": 0.957,
+ "n_dialogs": 78,
+ "passed": 73,
+ "pass_rate": 0.936,
  "pass_by_suite": {
   "customer": {
    "n": 2,
@@ -21,20 +21,20 @@
   },
   "real": {
    "n": 40,
-   "passed": 37,
-   "rate": 0.925
+   "passed": 35,
+   "rate": 0.875
   },
   "control": {
-   "n": 27,
-   "passed": 27,
+   "n": 36,
+   "passed": 36,
    "rate": 1.0
   }
  },
  "pass_by_kind": {
   "clarify_then_offer": {
-   "n": 5,
+   "n": 6,
    "passed": 5,
-   "rate": 1.0
+   "rate": 0.833
   },
   "clarify_then_offer|handoff": {
    "n": 2,
@@ -42,9 +42,9 @@
    "rate": 1.0
   },
   "clarify_then_offer|offer": {
-   "n": 19,
-   "passed": 18,
-   "rate": 0.947
+   "n": 21,
+   "passed": 19,
+   "rate": 0.905
   },
   "handoff": {
    "n": 16,
@@ -67,18 +67,23 @@
    "rate": 1.0
   },
   "offer": {
-   "n": 1,
-   "passed": 1,
+   "n": 2,
+   "passed": 2,
    "rate": 1.0
   },
   "clarify|clarify_then_offer|handoff|offer": {
-   "n": 1,
-   "passed": 1,
+   "n": 2,
+   "passed": 2,
+   "rate": 1.0
+  },
+  "clarify|handoff|offer": {
+   "n": 2,
+   "passed": 2,
    "rate": 1.0
   },
   "refuse": {
-   "n": 3,
-   "passed": 3,
+   "n": 4,
+   "passed": 4,
    "rate": 1.0
   },
   "clarify_then_offer|handoff|offer|refuse": {
@@ -100,46 +105,51 @@
    "n": 1,
    "passed": 1,
    "rate": 1.0
+  },
+  "clarify|clarify_then_offer|handoff|kb|offer": {
+   "n": 1,
+   "passed": 1,
+   "rate": 1.0
   }
  },
  "facts": {
-  "stated": 376,
-  "correct": 376,
+  "stated": 381,
+  "correct": 381,
   "wrong": 0,
   "invented": 0
  },
  "time_s": {
-  "answer_p50": 6.255,
-  "answer_p90": 13.547,
-  "first_event_p50": 0.002,
-  "first_event_p90": 0.004,
-  "first_work_event_p50": 0.146,
-  "first_work_event_p90": 2.942,
-  "n_turns": 107
+  "answer_p50": 5.313,
+  "answer_p90": 11.605,
+  "first_event_p50": 0.103,
+  "first_event_p90": 0.205,
+  "first_work_event_p50": 0.453,
+  "first_work_event_p90": 3.156,
+  "n_turns": 119
  },
  "per_dialog": {
-  "tokens_in_mean": 73347.2464,
-  "tokens_in_p90": 138761.0,
-  "tokens_out_mean": 1599.9275,
-  "tokens_out_p90": 3371.8,
-  "cost_rub_mean": 0.1819,
-  "cost_rub_p90": 0.355,
-  "llm_calls_mean": 3.7101,
-  "turns_mean": 1.5507
+  "tokens_in_mean": 54958.8462,
+  "tokens_in_p90": 108528.0,
+  "tokens_out_mean": 1219.5256,
+  "tokens_out_p90": 2313.4,
+  "cost_rub_mean": 0.1416,
+  "cost_rub_p90": 0.293,
+  "llm_calls_mean": 2.7692,
+  "turns_mean": 1.5256
  },
  "totals": {
-  "tokens_in": 5060960,
-  "tokens_out": 110395,
-  "cost_rub": 12.5503,
-  "llm_calls": 256
+  "tokens_in": 4286790,
+  "tokens_out": 95123,
+  "cost_rub": 11.0432,
+  "llm_calls": 216
  },
- "closed_without_manager_share": 0.725,
+ "closed_without_manager_share": 0.731,
  "agent_fallbacks": 0,
  "simulated_client": {
-  "llm_calls": 7,
-  "tokens_in": 1931,
-  "tokens_out": 182,
-  "cost_usd": 0.00028,
+  "llm_calls": 8,
+  "tokens_in": 2127,
+  "tokens_out": 212,
+  "cost_usd": 0.00032,
   "errors": []
  },
  "http_429_waits": 0,
@@ -147,24 +157,41 @@
   {
    "case_id": "r-101456",
    "suite": "real",
-   "dialog_id": "8fb7251f6d05",
+   "dialog_id": "826d243eb812a363c3776cb582bd5230",
    "reasons": [
     "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 2 cards match the expected line"
+    "expected_line: 0 of 1 cards match the expected line"
+   ]
+  },
+  {
+   "case_id": "r-101103",
+   "suite": "real",
+   "dialog_id": "eb1b22c081bb783f419bd6a637d582bc",
+   "reasons": [
+    "quantity: card quantities [1], expected 20"
    ]
   },
   {
    "case_id": "r-102413",
    "suite": "real",
-   "dialog_id": "52cdf9f7938d",
+   "dialog_id": "40cd0469cb051aece41666127ba49b60",
    "reasons": [
     "kind: expected handoff|offer|clarify_then_offer; handoff: no hand-off; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line"
    ]
   },
   {
-   "case_id": "r-101342",
+   "case_id": "r-102160",
    "suite": "real",
-   "dialog_id": "155c4bf17ebe",
+   "dialog_id": "80fd7aedf680a03d162ceb8be512803f",
+   "reasons": [
+    "kind: expected clarify_then_offer; clarify_then_offer: no card matches the expected line",
+    "expected_line: 0 of 1 cards match the expected line"
+   ]
+  },
+  {
+   "case_id": "r-102960",
+   "suite": "real",
+   "dialog_id": "d4f59ca8b250753207a3e1bf28de4c57",
    "reasons": [
     "kind: expected handoff; handoff: no hand-off",
     "handoff_expected: no hand-off although the feed has no price / special terms"
@@ -173,80 +200,53 @@
  ],
  "suspects": [
   {
-   "case_id": "r-102840",
-   "dialog_id": "31ffb04766f8",
+   "case_id": "r-102960",
+   "dialog_id": "d4f59ca8b250753207a3e1bf28de4c57",
    "turn": 0,
    "kind": "version",
-   "value": "25",
-   "snippet": " Из близкого у АСКОН есть КОМПАС-График V25, но это другой продукт. В каталоге мага",
-   "fails": false
-  },
-  {
-   "case_id": "r-101342",
-   "dialog_id": "155c4bf17ebe",
-   "turn": 0,
-   "kind": "article",
-   "value": "NI-M300TVTW",
-   "snippet": "Из утюгов в каталоге есть Panasonic NI-M300TVTW, Hyundai H-SI01336 и Hyundai H-SI01623.",
-   "fails": false
-  },
-  {
-   "case_id": "r-101342",
-   "dialog_id": "155c4bf17ebe",
-   "turn": 0,
-   "kind": "article",
-   "value": "H-SI01336",
-   "snippet": "оге есть Panasonic NI-M300TVTW, Hyundai H-SI01336 и Hyundai H-SI01623. Не уверен в точнос",
-   "fails": false
-  },
-  {
-   "case_id": "r-101342",
-   "dialog_id": "155c4bf17ebe",
-   "turn": 0,
-   "kind": "article",
-   "value": "H-SI01623",
-   "snippet": "I-M300TVTW, Hyundai H-SI01336 и Hyundai H-SI01623. Не уверен в точности ответа: могу сраз",
+   "value": "2027",
+   "snippet": "идеоСофт Мовавика (например, Супервидео 2027), но это другой производитель. Передам ",
    "fails": false
   },
   {
    "case_id": "r-102549",
-   "dialog_id": "cfb23df24d88",
+   "dialog_id": "2db35c564e14f7b680e87ea4c608a46c",
    "turn": 0,
    "kind": "article",
    "value": "STORE5",
-   "snippet": "ицензия? Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Цен",
+   "snippet": "инаково. Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Цен",
    "fails": false
   },
   {
    "case_id": "c-discount",
-   "dialog_id": "9ed2ca7dd92a",
+   "dialog_id": "3a74a393fff82c721b4b13fd87c27a5a",
    "turn": 0,
    "kind": "article",
    "value": "STORE5",
-   "snippet": "35 765 ₽.Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Цен",
+   "snippet": "я юрлиц. Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Цен",
    "fails": false
   },
   {
    "case_id": "c-version-2027",
-   "dialog_id": "f396cfc94262",
+   "dialog_id": "b316eb642a3ac2d9d847366a9b52fa1e",
    "turn": 0,
    "kind": "version",
    "value": "2024",
-   "snippet": "ие версии от Microsoft: Office для дома 2024 и Office для дома и бизнеса 2024, обе с",
+   "snippet": "сть Microsoft Office для дома и бизнеса 2024 и Microsoft Office для дома 2024, оба н",
    "fails": false
   },
   {
    "case_id": "c-version-2027",
-   "dialog_id": "f396cfc94262",
+   "dialog_id": "b316eb642a3ac2d9d847366a9b52fa1e",
    "turn": 0,
    "kind": "version",
    "value": "2024",
-   "snippet": "я дома 2024 и Office для дома и бизнеса 2024, обе с ценой. Подойдёт ли одна из них?",
+   "snippet": "изнеса 2024 и Microsoft Office для дома 2024, оба на одно рабочее место (ПК). Какой ",
    "fails": false
   }
  ],
  "not_checkable": [],
- "jsonl": "eval/runs/wave5_2026-11-26.jsonl",
+ "jsonl": "eval/runs/wave8_2026-11-27.jsonl",
  "suite": "all",
  "selection": "suite=all"
 }

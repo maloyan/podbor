@@ -60,6 +60,15 @@ import runs  # noqa: E402
 ROOT = runs.ROOT
 DEFAULT_TEMPLATE = ROOT.parent / "data" / "cost_template" / "ИИкузница — калькулятор экономики решения.xlsx"
 DEFAULT_OUT = ROOT / "docs" / "cost" / "ИИкузница_калькулятор_Подбор.xlsx"
+
+
+def source_run() -> Path:
+    """The source run of the documents: eval/summaries/<SOURCE_RUN>.json, SOURCE_RUN from tools/Makefile.inc (the one
+    switch; eval/last_run.json is overwritten by each eval run, so it is not the default)."""
+    m = re.search(r"(?m)^SOURCE_RUN \?= *(\S+)", (ROOT / "tools" / "Makefile.inc").read_text())
+    if not m:
+        raise SystemExit("tools/Makefile.inc: no line «SOURCE_RUN ?= <run id>»")
+    return ROOT / "eval" / "summaries" / f"{m.group(1)}.json"
 # Three loads, dialogs per month. A is the PRIMARY case: the base of the headline numbers. B and C are scale cases.
 #   A: «500 обращений за полгода» (organizer, task chat, 2026-11-26, in writing; the owner said the same at the
 #      kick-off; 495 records in the given data) = 500 / 6 months
@@ -102,7 +111,7 @@ RHO_TARGET = 0.5         # target GPU load in the busiest hour; at 0.5 the mean 
 
 ALT_RUNS = (
     {"key": "gigachat", "label": "GigaChat-2-Max", "contour": "облако в РФ (Сбер)",
-     "report": "eval/report_gigachat.md", "summary": "eval/summaries/gigachat_2026-11-26_v2.json",
+     "report": "eval/runs/report_w7_gigachat.md", "summary": "eval/summaries/wave7_gigachat_2026-11-27.json",
      "price": "прайс 650 ₽ за 1 млн токенов с НДС, кэш не оплачивается", "cost": "tokens"},
     {"key": "own", "label": "Qwen3.8-27B Q4, 1 × RTX 3090", "contour": "свой контур (llama.cpp)",
      "report": "eval/report_selfhosted.md", "summary": "eval/summaries/selfhosted_2026-11-26.json",
@@ -713,7 +722,7 @@ def runs_note(c: dict) -> str:
            f"менялся между ними.")
     for a in short:
         txt += (f" В прогоне {a['label'].split(',')[0]} {a['n']} случаев, а не {c['n_dialogs']}: в нём нет "
-                f"{c['n_dialogs'] - a['n']} контрольных проб о карточке товара (`c-page-*`), их добавили позже.")
+                f"{c['n_dialogs'] - a['n']} случаев, которые добавили в набор позже.")
     return txt
 
 
@@ -1071,7 +1080,8 @@ def capacity_md(c: dict) -> str:
     alts = {a["key"]: a for a in c.get("alts") or []}
     rows = [(f"{c['model'].split('/')[-1]}, облако за рубежом (демо)", c.get("turns_per_dialog") or 0,
              (c.get("time_s") or {}).get("answer_p50") or 0, None,
-             "лимит провайдера (OpenRouter); своего ограничителя в приложении нет")]
+             "лимит провайдера (OpenRouter); очередь приложения `LLM_MAX_PARALLEL` (по умолчанию 0 = без "
+             "ограничения, `app/agent/gate.py`)")]
     if "gigachat" in alts:
         g = alts["gigachat"]
         rows.append(("GigaChat-2-Max, облако в РФ", g["turns"], g["p50"], None,
@@ -1080,7 +1090,8 @@ def capacity_md(c: dict) -> str:
     if "own" in alts:
         o = alts["own"]
         rows.append(("Qwen3.8-27B, свой сервер llama.cpp", o["turns"], o["p50"], o["calls"],
-                     "1 реплика за раз на карту (`--parallel 1`); остальные ждут в очереди задач llama.cpp server"))
+                     "1 вызов за раз на карту: очередь приложения `LLAMACPP_MAX_PARALLEL=1` (`app/agent/gate.py`); "
+                     "ожидание идёт в счёт срока реплики `TURN_DEADLINE_S`, клиент видит место в очереди"))
     head = " | ".join(f"{LOAD_NAMES[i]}, {fmt(L, 0)} в месяц" for i, L in enumerate(Ls))
     out = [f"| Контур | Что ограничивает параллельность | Реплик на диалог / ответ p50 | {head} |",
            "|---|---|---|" + "---|" * len(Ls)]
@@ -1207,7 +1218,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--usd-rub", type=float, required=True,
                    help="RUB per 1 USD: the official rate of ЦБ РФ for the date (cell I3 asks for 26.11.2026). "
                         "Source: https://www.cbr.ru/scripts/XML_daily.asp?date_req=26/11/2026")
-    p.add_argument("--run", default=str(ROOT / "eval" / "last_run.json"), help="eval summary JSON")
+    p.add_argument("--run", default=str(source_run()),
+                   help="eval run: a summary of eval/summaries/ (default: SOURCE_RUN of tools/Makefile.inc) or a "
+                        "last_run.json-style file")
     p.add_argument("--allow-small", action="store_true",
                    help=f"build from a run with fewer than {runs.MIN_DIALOGS} dialogs (a partial rerun); off by default")
     p.add_argument("--run-jsonl", help="per-case JSONL of the run (default: the `jsonl` field of the summary)")

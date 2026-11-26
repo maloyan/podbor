@@ -6,6 +6,17 @@
  "provider": "gigachat",
  "date": "2026-11-26T11:17:07+00:00",
  "commit": "38cdb9cfda9f",
+ "mode": "auto",
+ "settings": {},
+ "simulated_client": {
+  "by_rule": {
+   "agree_kp": 3,
+   "first": 66,
+   "llm": 7,
+   "slots": 42
+  },
+  "kind": "model and rules"
+ },
  "n_dialogs": 66,
  "passed": 40,
  "pass_rate": 0.606,
@@ -271,6 +282,7 @@
  },
  "turns_by_path": null,
  "turns_with_prefetch": null,
+ "turns_degraded": 0,
  "cost_per_dialog": {
   "rub": 3.8813,
   "usd": 0.047153,
