@@ -410,7 +410,16 @@ class GigaChatClient:
 
 
 def make_llm() -> Any:
-    """LLM client for the agent: GigaChat when LLM_PROVIDER=gigachat, else the OpenAI-compatible client."""
-    if os.getenv("LLM_PROVIDER", "").strip().lower() == "gigachat":
+    """LLM client for the agent, chosen by LLM_PROVIDER.
+
+    gigachat = GigaChat (cloud in RF); llamacpp = a self-hosted llama.cpp server
+    (thinking off, prompt cache on); anything else = the OpenAI-compatible client.
+    """
+    provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    if provider == "gigachat":
         return GigaChatClient()
+    if provider == "llamacpp":
+        from app.agent.llm_local import LocalLLMClient  # noqa: PLC0415
+
+        return LocalLLMClient()
     return LLMClient()

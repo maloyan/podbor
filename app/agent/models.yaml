@@ -121,3 +121,16 @@ presets:
     currency: RUB
     open_weights: true
     tested: false
+  # Own server in the customer's contour: llama.cpp (ghcr.io/ggml-org/llama.cpp:server-cuda), one RTX 3090 24 GB,
+  # Qwen3.8-27B GGUF Q4_K_XL, flags -c 32768 -fa on -ctk q8_0 -ctv q8_0 --jinja. Client app/agent/llm_local.py
+  # (LLM_PROVIDER=llamacpp: thinking off, cache_prompt). Eval 2026-11-26: 65/69, 0 wrong card facts
+  # (eval/report_selfhosted.md). Cost = electricity + hardware, not tokens: docs/MODEL_CHOICE.md.
+  llamacpp-qwen3.8-27b:
+    provider: llamacpp
+    base_url: http://127.0.0.1:8080/v1
+    model: /models/Qwen3.8-27B-UD-Q4_K_XL.gguf   # the id that /v1/models reports
+    price_in: 0.0
+    price_out: 0.0
+    currency: RUB
+    open_weights: true
+    tested: true

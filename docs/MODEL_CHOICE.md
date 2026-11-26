@@ -122,3 +122,88 @@ Reports: `eval/report_gigachat.md` (run 2), `eval/runs/gigachat_2026-11-26/` (ru
 | GigaChat-Pro | 40,000,000 | 39,962,271 | 37,729 |
 | GigaChat (Lite) | 250,000,000 | 249,963,026 | 36,974 |
 | GigaChat-Ultra | 50,000,000 | 50,000,000 | 0 |
+
+## Своя модель в контуре (open weights, llama.cpp, одна RTX 3090), 2026-11-26
+Why: the owner said that clients' personal data must not go to a cloud model in another country. An open-weight model on a server in the customer's own contour sends no data out at all. The agent loop, tools, checker and guards stay the same. Only the model client changes.
+
+### Model and server (measured on the test machine in Moscow)
+- Model file: `Qwen3.8-27B-UD-Q4_K_XL.gguf` (GGUF, Q4_K - Medium, dense 27B, vision projector `mmproj-F16.gguf` loaded but not used). `/v1/models` id: `/models/Qwen3.8-27B-UD-Q4_K_XL.gguf`.
+- Server: `ghcr.io/ggml-org/llama.cpp:server-cuda`, flags `-ngl 99 -fa on -c 32768 -ctk q8_0 -ctv q8_0 --jinja --api-key …`. Tool calls go through the model's chat template (`--jinja`). 4 slots share ONE KV cache of 32,768 cells (`kv_unified = true`).
+- Hardware: one NVIDIA RTX 3090, 24 GB. The server uses 19.1 GB. Power under load: 348 W (GPU only, `nvidia-smi`).
+- The server has an API key. The agent reached it through an SSH tunnel. Nothing else used the GPU during the run: the llama.cpp log holds 471 calls, our server sent 467, our probes sent 4.
+
+### How to switch
+```
+LLM_PROVIDER=llamacpp
+LLM_BASE_URL=http://<server>:8080/v1
+LLM_API_KEY=<the --api-key of the server>
+LLM_MODEL=/models/Qwen3.8-27B-UD-Q4_K_XL.gguf
+TURN_DEADLINE_S=120        # a cold 13k-token prompt takes 11 s, a turn has up to 7 calls
+LLM_CALL_TIMEOUT_S=90
+LLM_TIMEOUT=90
+# optional: LLM_EXTRA_BODY='{"top_k": 20}'  (JSON, merged over the defaults below)
+```
+- Client: `app/agent/llm_local.py` (`LocalLLMClient`). The base `LLMClient` builds the body itself and has no hook for extra fields. `LocalLLMClient` adds them through a thin httpx transport: `chat_template_kwargs: {"enable_thinking": false}` and `cache_prompt: true`. It also removes a `<think>…</think>` block from the content, for a server with no reasoning parser.
+- Factory hook (NOT applied in the main code yet; the eval ran it in-process). In `make_llm()` of `app/agent/llm_gigachat.py`, before `return LLMClient()`:
+```python
+    if os.getenv("LLM_PROVIDER", "").strip().lower() == "llamacpp":
+        from app.agent.llm_local import LocalLLMClient; return LocalLLMClient()  # noqa: PLC0415,E702
+```
+- Tests: `tests/test_agent_local_client.py` (fake transport, no network).
+
+### Context fit (32,768 tokens)
+- Server tokenizer: system prompt 10,780 tokens, tool schemas (11 tools) 2,223, context message about 44. The first call of a dialog = 13,311 prompt tokens.
+- Eval, 320 logged tool steps: prompt per call p50 13,998, p90 15,719, max 18,187. No call came near 32,768, no truncation. No knob was needed.
+- The history knobs are code constants, not env variables: `DialogStore(keep_last=8)`, tool results `MAX_CHARS=6000`, summary 1,500 chars. They hold a long dialog under 19k tokens.
+
+### Tool calling and answer format
+- `--jinja` returns tool calls in the OpenAI format (`tool_calls`, JSON string arguments). All calls parsed, with known tool names. The model makes one call per step in most steps.
+- Thinking: Qwen3.8 thinks by default. The server puts the thinking into `reasoning_content`, so `content` stays clean, but it costs 100-160 output tokens (3-5 s) per call. `enable_thinking: false` keeps the same tool choice (checked on the MDaemon and «почта и файлы» first turns) at 88 output tokens.
+- The final JSON answer was valid in all turns except a few checker retries (28 checker events and 7 soft fixes in 437 calls). One safe fallback in 69 dialogs.
+- Russian: fluent. One English case got a Russian hand-off line (the line is a code template, not the model).
+
+### Speed (llama.cpp timings, 471 calls)
+| Item | Value |
+|---|---|
+| Prompt processing, cold (no cache) | 1,190 tokens/s, 11.4 s for a 13k prompt (20 calls) |
+| Prompt processing, warm (slot cache) | p50 414 new tokens in 0.61 s, p90 945 in 1.06 s (451 calls) |
+| Generation | p50 36 tokens/s (30 at worst), p50 87 output tokens = 2.4 s |
+| Server time per model call | p50 3.3 s, p90 7.7 s |
+| Prompt cache share | 94.9 % of prompt tokens per call came from the cache |
+| Model calls per client turn | 4.1 (437 calls, 106 turns) |
+| Full answer per turn | p50 16.9 s, p90 38.4 s |
+
+- Why p50 is 16.9 s: a turn has about 4 model calls at about 3.3 s each, plus tools. Generation (36 tokens/s) is the main part, not the prompt. Turn time scales with the number of calls: estimate = calls per turn × 3.3 s + about 1 s. At 1-2 calls per turn (the speed rewrite of the loop) the p50 would be about 4-8 s, an estimate.
+- Cold prompts: when another slot holds a long dialog, the server cannot restore the saved prompt state («failed to find … available cells in kv cache») and processes the prompt from zero (11 s). This hit 20 calls of 471.
+
+### Concurrency limit (measured)
+- 1 request: 3.0 s (13.3k prompt, warm). 2 parallel requests: both pass, 7.4 s each, generation drops to 26-27 tokens/s. 3 parallel requests: ALL THREE fail with HTTP 500 «Context size has been exceeded».
+- Reason: the 4 slots share 32,768 KV cells. Our prompt is 13-18k tokens, so only 2 prompts fit at once, and 2 fit only while both are under about 16k tokens.
+- So this server serves 1 dialog at a time safely, 2 at most. At 3.3 s × 6.3 calls = 21 s of GPU per dialog, the ceiling is about 170 dialogs per hour when the dialogs come one after another. The owner's load (about 500 chats per half-year, kick-off) is far below it, but two clients at the same second wait or fail.
+- Production contour: limit the server to `--parallel 1` (or the agent to 1 call at a time) on this card, or give the KV cache more room: a second 24 GB GPU or one 48 GB card with `-c 65536 --parallel 2` (4 × 16k), or a 4-bit KV cache. Not tested here.
+
+### Eval: `--suite all`, 69 dialogs, concurrency 1, commit 79b612b
+Report: `eval/report_selfhosted.md`, JSONL `eval/runs/selfhosted_2026-11-26.jsonl`. The simulated client used the cloud model from `.env` (2 calls, $0.00008). `eval/report.md` and `eval/last_run.json` were not touched.
+
+| Model | Pass all | customer | control | real | Facts stated / wrong / invented | p50 / p90 per turn, s | Tokens per dialog in / out | Cost per dialog |
+|---|---|---|---|---|---|---|---|---|
+| Qwen3.8-27B Q4, llama.cpp, 1 × RTX 3090 (this run) | 65/69 = 94.2 % | 2/2 | 24/27 | 39/40 | 347 / 0 / 0 | 16.9 / 38.4 | 91,307 / 708 | 0 ₽ for tokens; about 0.03 ₽ electricity (estimate below) |
+| claude-haiku-5.5, cloud (eval/report.md) | 63/69 = 91.3 % | | | | 418 / 0 / 0 | 7.7 / 15.9 | 97,911 / 2,064 | 0.23 ₽ |
+| GigaChat-2-Max, cloud in RF (66 dialogs, commit 38cdb9c) | 40/66 = 60.6 % | 0/2 | 15/24 | 25/40 | 278 / 8 / 0 | 3.6 / 9.8 | 62,255 / 311 | 3.88 ₽ |
+
+- The Haiku row: the coordinator states 63/69, p50 7.7 s, 0.23 ₽ for the same code. The header of `eval/report.md` names commit d24a8fc. The GigaChat row is an older commit with 66 dialogs. So the rows are close but not an exact same-code comparison.
+- One run per model. The 4 failed cases (r-102928, c-contradiction, c-english, c-page-licensing) all PASSED on a rerun (`eval/runs/selfhosted_rerun/`), so none is a stable failure. What went wrong in run 1: an empty promise «Проверю карточку товара» with no tool call; «Business Select нет» on an English request; a forbidden card offered as the nearest perpetual product; no card for КриптоПро CSP 5.0 on Astra Linux 1.8.
+- Closed with no manager: 49.3 % (Haiku 71.0 %). The local model hands off more often, which is safe but gives the manager more work.
+- Smoke (before the eval): «почта и файлы на 50 сотрудников» → 1 question → 2 variants (Kaspersky Security для почтовых серверов, 50 addresses; Dr.Web Gateway Security Suite, 50 ПК) → «бюджет до 300 тысяч» was WRONGLY handed off as special terms → «российский аналог»: «Dr.Web уже российский» + Kaspersky and Positive Technologies with registry sources → КП draft on «давайте, подготовьте КП». «MDaemon Standard на 25 пользователей на год» → MDaemon Messaging Server, 1 year, pack of 30 users, 87,396 ₽, card + source, in 25 s (5 calls). The customer suite (2 cases) passed in the eval.
+- No prompt suffix was tried: no failure kind repeated.
+
+### What is weaker than Haiku
+- Slower: p50 16.9 s against 7.7 s per turn. One GPU serves 1-2 dialogs at a time.
+- More hand-offs (49 % closed with no manager against 71 %), and some random slips that pass on a rerun.
+- The budget phrase «до 300 тысяч» can trigger a hand-off as special terms (seen in the smoke).
+
+### Cost (estimate, assumptions stated)
+- Tokens: 0 ₽.
+- Electricity: GPU busy about 21 s per dialog at about 0.45 kW for the whole machine (348 W GPU measured + CPU, disks: assumption) = 0.0026 kWh. At 9 ₽ per kWh (assumption, Moscow rate for a legal entity) about 0.03 ₽ per dialog. Idle 24/7 at about 100 W (assumption) = 72 kWh, about 650 ₽ a month.
+- Hardware: used RTX 3090 + a share of the server, about 150,000 ₽ (assumption, not a quote), over 36 months = about 4,200 ₽ a month.
+- Total about 4,850 ₽ a month for the server. At 500 dialogs per half-year (owner, kick-off) that is about 58 ₽ per dialog: the fixed cost dominates, and Haiku (0.23 ₽) or GigaChat-2-Max (3.9 ₽) is cheaper at this load. At 500 dialogs a day (slide) it is about 0.3 ₽ per dialog, but one card cannot serve the peak (see Concurrency limit). The own server wins on data residence, not on cost.
