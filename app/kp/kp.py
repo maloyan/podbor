@@ -1,8 +1,17 @@
-"""Draft commercial offer (КП) as an A4 PDF that follows data/kp_template.pdf.
+"""Commercial offer (КП) as an A4 PDF that reproduces data/kp_template.pdf (ПАО «Софтлайн»).
 
-All money is Decimal. The unit price is rounded half-up to kopecks first, then
-line sum = unit price × quantity, total = sum of line sums. The model never
-computes a number here. Every page carries the mark «ЧЕРНОВИК · проверяет менеджер».
+Layout measured on the template (points from the top left of A4 595.3 × 841.9): the logo at 50/41.9, the address
+block in a light sans at 48.6 with baselines 94.2 … 138.1, «Куда» and «Исх.» right-aligned at 560, «Уважаемый
+заказчик!» centered at 209.4, the table 35.5 … 567 from 247.3 (columns 63 / 206 / 35 / 71 / 71 / 85), the four terms
+lines at 78.6 with 12.5 pt leading, the signer at 61.7, the stamp place 355.8/490.1 (166.5 × 138), the slogan image
+at 108.7/775.6 on every page. The stamp and signature of the template are NEVER reproduced: a dashed box marks their
+place. A draft (approved=False) carries one crimson line «ЧЕРНОВИК · проверяет менеджер» and the footer line.
+
+Fonts: Tahoma and Segoe UI of the template are proprietary; Open Sans (SIL OFL, app/kp/assets/fonts) replaces them,
+sized to the template's line widths; DejaVu is the fallback when a file is missing.
+
+All money is Decimal. The unit price is rounded half-up to kopecks first, then line sum = unit price × quantity,
+total = sum of line sums. The model never computes a number here.
 """
 from __future__ import annotations
 
@@ -20,37 +29,51 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.pdfgen import canvas as rl_canvas
+from reportlab.platypus import BaseDocTemplate, Flowable, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle
 
 from app.kp.requisites import customer_line
 
 FONT_DIR = Path(__file__).with_name("fonts")
-FONT = "DejaVuSans"
-FONT_BOLD = "DejaVuSans-Bold"
+ASSETS = Path(__file__).with_name("assets")
+LOGO_PNG = ASSETS / "softline_logo.png"
+SLOGAN_PNG = ASSETS / "footer_slogan.png"
+# (name, file) of the open fonts; DejaVu when a file is missing
+FONT_FILES = {"KP-Regular": "OpenSans-Regular.ttf", "KP-Bold": "OpenSans-Bold.ttf", "KP-Light": "OpenSans-Light.ttf"}
+FONT, FONT_BOLD, FONT_LIGHT = "KP-Regular", "KP-Bold", "KP-Light"
 KOP = Decimal("0.01")
 MANAGER = "уточнит менеджер"
 DRAFT_MARK = "ЧЕРНОВИК · проверяет менеджер"
+SIGN_DRAFT = "Подпись и печать — после проверки менеджером"
+SIGN_APPROVED = "Подпись и печать ставит менеджер"
+CRIMSON = colors.HexColor("#A50F2D")
+GRAY = colors.HexColor("#595959")
+LIGHT_GRAY = colors.HexColor("#8C8C8C")
 
-# Text of the template (data/kp_template.pdf).
+# Text of the template (data/kp_template.pdf), line breaks as in the template.
 ADDRESS_LINES = [
-    "119021, город Москва, ул Льва Толстого, д. 5 стр. 1, этаж 3, помещ. 1, ком. №2, 2а (а-311)",
+    "119021, город Москва, ул Льва Толстого, д.",
+    "5 стр. 1, этаж 3, помещ. 1, ком. №2, 2а (а-311)",
     "Т +7 495 232 00 23 | info@softline.com",
     "www.softline.ru | www.softline.com",
 ]
 OFFER_SENTENCE = "ПАО «Софтлайн» предлагает Вашему вниманию коммерческое предложение на следующих условиях:"
 TAX_SENTENCE = "Цена указана с учетом всех налогов, сборов, и других обязательных платежей."
-# The draft does not know the VAT of a feed price: say where the price comes from instead.
+# The draft does not know the VAT of a feed price: a small gray note under the four template lines says where the
+# price comes from.
 PRICE_SOURCE_SENTENCE = "Цены из каталога Store на {date}. НДС уточнит менеджер."
 SIGNER = ["Бондаренко Александр", "Директор департамента"]
-# Table geometry (mm). The article column fits the longest article of the document on one line;
-# «Наименование» takes the rest. Fixed columns: Кол-во, Цена, Сумма, НДС.
-TABLE_W = 180.0
-FIXED_COLS = [16.0, 25.0, 26.0, 26.0]
-ART_MIN_MM, ART_MAX_MM = 20.0, 46.0
-ART_FONT, ART_FONT_MIN = 8.5, 6.0
+# Table geometry of the template (points): Артикул 63, Наименование 206.25, Кол-во 35.35, Цена 70.8, Сумма 71,
+# НДС 85.1. The article column grows to fit the longest article on one line; «Наименование» gives the room.
+TABLE_X, TABLE_W = 35.5, 531.5
+COLS = [63.0, 206.25, 35.35, 70.8, 71.0, 85.1]
+ART_MIN_MM, ART_MAX_MM = 63.0 / mm, 46.0
+# sizes: Open Sans at these sizes has the line widths of Tahoma 9 / 9.96 and Segoe UI Light 11.04 of the template
+BODY, BIG, ADDR = 8.6, 9.5, 10.0
+ART_FONT, ART_FONT_MIN = 8.0, 6.0
 CELL_PAD = 3  # points, left and right
 
-HEADERS = ["Артикул", "Наименование", "Кол-во", "Цена, руб.", "Сумма, руб.", "В т.ч. НДС, руб."]
+HEADERS = ["Артикул", "Наименование", "Кол-во", "Цена, руб.", "Сумма, руб.", "В т.ч. НДС,<br/>руб."]
 
 
 @dataclass
@@ -103,9 +126,13 @@ def format_money(value: Decimal) -> str:
 
 
 def _register_fonts() -> None:
-    if FONT not in pdfmetrics.getRegisteredFontNames():
-        pdfmetrics.registerFont(TTFont(FONT, str(FONT_DIR / "DejaVuSans.ttf")))
-        pdfmetrics.registerFont(TTFont(FONT_BOLD, str(FONT_DIR / "DejaVuSans-Bold.ttf")))
+    """Open Sans from app/kp/assets/fonts under the names KP-*; DejaVu under the same names when a file is missing."""
+    if FONT in pdfmetrics.getRegisteredFontNames():
+        return
+    fallback = {"KP-Regular": "DejaVuSans.ttf", "KP-Bold": "DejaVuSans-Bold.ttf", "KP-Light": "DejaVuSans.ttf"}
+    for name, fn in FONT_FILES.items():
+        path = ASSETS / "fonts" / fn
+        pdfmetrics.registerFont(TTFont(name, str(path if path.exists() else FONT_DIR / fallback[name])))
 
 
 def coupon_price(unit: Decimal, pct: Decimal) -> Decimal:
@@ -183,6 +210,122 @@ def article_column(articles: list[str]) -> tuple[float, float]:
     return width, size
 
 
+PAGE_W, PAGE_H = A4
+
+
+def _top(y: float) -> float:
+    """A y measured from the top of the template page, in reportlab coordinates."""
+    return PAGE_H - y
+
+
+class SignBlock(Flowable):
+    """The signer at the left (as the template) and, in place of the template's stamp and signature, a light dashed
+    box with a small gray note. The real stamp and signature are never drawn."""
+
+    def __init__(self, width: float, approved: bool):
+        super().__init__()
+        self.width, self.height, self.approved = width, 138.0, approved
+
+    def wrap(self, aw, ah):
+        return self.width, self.height
+
+    def draw(self):
+        c = self.canv
+        c.saveState()
+        c.setFont(FONT, 9.0)
+        c.setFillColor(colors.black)
+        c.drawString(26.2, self.height - 63.8, SIGNER[0])
+        c.drawString(26.2, self.height - 77.8, SIGNER[1])
+        x, w = 320.3, 166.5
+        c.setStrokeColor(colors.HexColor("#BDBDBD"))
+        c.setLineWidth(0.6)
+        c.setDash(3, 2)
+        c.roundRect(x, 0, w, self.height, 6, stroke=1, fill=0)
+        c.setFillColor(LIGHT_GRAY)
+        c.setFont(FONT, 7.5)
+        text = SIGN_APPROVED if self.approved else SIGN_DRAFT
+        words, lines, cur = text.split(), [], ""
+        for wd in words:
+            nxt = (cur + " " + wd).strip()
+            if pdfmetrics.stringWidth(nxt, FONT, 7.5) > w - 24 and cur:
+                lines.append(cur)
+                cur = wd
+            else:
+                cur = nxt
+        lines.append(cur)
+        y0 = self.height / 2 + (len(lines) - 1) * 5
+        for i, ln in enumerate(lines):
+            c.drawCentredString(x + w / 2, y0 - i * 10, ln)
+        c.restoreState()
+
+
+def _canvas_class(kp_id: str, approved: bool):
+    class _NumberedCanvas(rl_canvas.Canvas):
+        """On every page: the slogan image of the template and the small gray footer line with the КП number and
+        «Стр. N из M» (the pages are kept until the end, then each gets the total count)."""
+
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._pages: list[dict] = []
+
+        def showPage(self):
+            self._pages.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            total = len(self._pages)
+            for st in self._pages:
+                self.__dict__.update(st)
+                self.saveState()
+                if SLOGAN_PNG.exists():
+                    self.drawImage(str(SLOGAN_PNG), 108.7, _top(821.9), 378.0, 46.3, mask="auto")
+                self.setFont(FONT, 7.0)
+                self.setFillColor(LIGHT_GRAY)
+                left = f"{DRAFT_MARK} · {kp_id}" if not approved else f"Коммерческое предложение {kp_id}"
+                self.drawString(TABLE_X, _top(766.0), left)
+                self.drawRightString(TABLE_X + TABLE_W, _top(766.0), f"Стр. {self._pageNumber} из {total}")
+                self.restoreState()
+                super().showPage()
+            super().save()
+    return _NumberedCanvas
+
+
+def _letterhead(c, customer: dict | None, client_name: str | None, issue: date, approved: bool) -> None:
+    """Page 1 only: the logo, the address block, «Куда» / «Исх.», and the draft line."""
+    c.saveState()
+    if LOGO_PNG.exists():
+        c.drawImage(str(LOGO_PNG), 50.0, _top(68.9), 137.5, 27.0, mask="auto")
+    c.setFont(FONT_LIGHT, ADDR)
+    c.setFillColor(GRAY)
+    for y, line in zip((94.2, 108.9, 123.5, 138.1), ADDRESS_LINES):
+        c.drawString(48.6, _top(y), line)
+    c.setFillColor(colors.black)
+    c.setFont(FONT, BIG)
+    right = 560.1
+    if customer:
+        line = customer_line(customer)
+        head, _, tail = line.partition(", ИНН ")
+        # «графа Заказчик» (the organizer, 2026-11-26): the requisites take the place of «Куда: […]»
+        lines = _split(f"{head},", FONT, BIG, 250.0) + [f"ИНН {tail}"]
+    else:
+        lines = _split(f"Куда: {client_name or MANAGER}", FONT, BIG, 250.0)
+    y = 66.7
+    for ln in lines:
+        c.drawRightString(right, _top(y), ln)
+        y += 12.0
+    c.drawRightString(right, _top(max(90.7, y + 2.0)), f"Исх. № бн от {issue:%d.%m.%Y}.")
+    if not approved:
+        c.setFillColor(CRIMSON)
+        c.setFont(FONT_BOLD, 8.0)
+        c.drawCentredString(TABLE_X + TABLE_W / 2, _top(178.0), DRAFT_MARK.upper())
+    c.restoreState()
+
+
+def _split(text: str, font: str, size: float, width: float) -> list[str]:
+    from reportlab.lib.utils import simpleSplit  # noqa: PLC0415
+    return simpleSplit(text, font, size, width) or [text]
+
+
 def build_kp(
     items: list[KPItem],
     *,
@@ -195,13 +338,16 @@ def build_kp(
     price_date: date | None = None,
     discount: dict | None = None,
     customer: dict | None = None,
+    approved: bool = False,
 ) -> KPResult:
-    """Write the draft КП PDF and return its path, id, total and computed lines.
+    """Write the КП PDF by the template and return its path, id, total and computed lines.
 
-    price_date = date of the feed the prices come from (default: the document date). It is printed
-    in place of the tax sentence when any VAT cell is unknown.
-    customer = {company, inn, kpp} checked by app/kp/requisites.validate: the row «Заказчик: …, ИНН …, КПП …»
-    takes the place of «Куда: [Наименование заказчика]» of the template.
+    price_date = date of the feed the prices come from (default: the document date): a small gray note under the
+    four template lines when any VAT cell is unknown.
+    customer = {company, inn, kpp} checked by app/kp/requisites.validate: «Куда: <company>,» and «ИНН …, КПП …» on
+    the next line; with no customer «Куда: <client_name or «уточнит менеджер»>».
+    approved = the manager approved the КП: no draft line, «КП …» in the footer, the signature box says that the
+    manager signs and stamps. The real stamp and signature are never drawn.
     """
     lines, total, vat_total = compute_lines(items)
     disc = discount_rows(total, discount, lines)
@@ -212,111 +358,104 @@ def build_kp(
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"{kp_id}.pdf"
 
-    base = ParagraphStyle("base", fontName=FONT, fontSize=9, leading=11.5)
-    small = ParagraphStyle("small", parent=base, fontSize=8.5, leading=10.5, textColor=colors.HexColor("#555555"))
-    right = ParagraphStyle("right", parent=base, alignment=TA_RIGHT)
-    center = ParagraphStyle("center", parent=base, alignment=TA_CENTER)
-    cell = ParagraphStyle("cell", parent=base, fontSize=8.5, leading=10.5)
-    note_style = ParagraphStyle("note", parent=cell, fontSize=7.5, leading=9.5, textColor=colors.HexColor("#555555"))
+    big = ParagraphStyle("big", fontName=FONT, fontSize=BIG, leading=12, alignment=TA_CENTER)
+    cell = ParagraphStyle("cell", fontName=FONT, fontSize=BODY, leading=10.5)
+    note_style = ParagraphStyle("note", parent=cell, fontSize=7.2, leading=9, textColor=GRAY)
     cell_c = ParagraphStyle("cellc", parent=cell, alignment=TA_CENTER)
     cell_r = ParagraphStyle("cellr", parent=cell, alignment=TA_RIGHT)
+    vat_style = ParagraphStyle("vat", parent=cell, fontSize=6.8, leading=8, alignment=TA_RIGHT, textColor=LIGHT_GRAY)
     head = ParagraphStyle("head", parent=cell, fontName=FONT_BOLD, alignment=TA_CENTER)
     bold_c = ParagraphStyle("boldc", parent=cell, fontName=FONT_BOLD, alignment=TA_CENTER)
     bold_r = ParagraphStyle("boldr", parent=cell, fontName=FONT_BOLD, alignment=TA_RIGHT)
-    mark = ParagraphStyle("mark", parent=base, fontName=FONT_BOLD, fontSize=11, leading=14,
-                          textColor=colors.HexColor("#C62828"), alignment=TA_CENTER)
-    company = ParagraphStyle("company", parent=base, fontName=FONT_BOLD, fontSize=13, leading=16,
-                             textColor=colors.HexColor("#B0182A"))
+    terms_style = ParagraphStyle("terms", fontName=FONT, fontSize=BODY, leading=12.5, leftIndent=43.1)
+    src_style = ParagraphStyle("src", fontName=FONT, fontSize=7.2, leading=10, leftIndent=43.1, textColor=LIGHT_GRAY)
 
-    story = []
-    # Header: address block on the left, «Куда» and «Исх.» on the right.
-    left = [_p("ПАО «Софтлайн»", company)] + [_p(t, small) for t in ADDRESS_LINES]
-    right_col = [
-        Spacer(1, 6),
-        _customer_par(customer, right) if customer else _p(f"Куда: {client_name or MANAGER}", right),
-        Spacer(1, 6),
-        _p(f"Исх. № бн от {issue:%d.%m.%Y}.", right),
-    ]
-    header = Table([[left, right_col]], colWidths=[95 * mm, 85 * mm])
-    header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
-                                ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                                ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
-    story += [header, Spacer(1, 8 * mm), _p(DRAFT_MARK, mark), Spacer(1, 5 * mm),
-              _p("Уважаемый заказчик!", center), Spacer(1, 3 * mm),
-              _p(OFFER_SENTENCE, center), Spacer(1, 4 * mm)]
+    def vat_cell(v: Decimal | None):
+        return _p(format_money(v), cell_r) if v is not None else _p(MANAGER, vat_style)
 
+    # the article column fits the longest article on one line; «Наименование» gives the room
     art_w, art_size = article_column([ln.article for ln in lines])
-    name_w = TABLE_W * mm - art_w - sum(FIXED_COLS) * mm
-    rows = [[_p(h, head) for h in HEADERS]]
+    widths = [art_w, COLS[1] - (art_w - COLS[0])] + COLS[2:]
+    rows = [[Paragraph(h, head) for h in HEADERS]]
     for ln in lines:
         # A plain string cell never wraps, so the article stays one token for a reader and for text extraction.
         name_cell = [_p(ln.name, cell)]
         if ln.note:
-            # the agent tool may send the note already as «1 шт. (пакет на 50 ПК)»: do not wrap it twice
             note = ln.note if ln.note.startswith(f"{ln.quantity} шт.") else f"{ln.quantity} шт. ({ln.note})"
             name_cell.append(_p(note, note_style))
-        rows.append([
-            ln.article,
-            name_cell,
-            _p(str(ln.quantity), cell_c),
-            _p(format_money(ln.unit_price), cell_r),
-            _p(format_money(ln.sum), cell_r),
-            _p(format_money(ln.vat_amount) if ln.vat_amount is not None else MANAGER, cell_r),
-        ])
-    rows.append([
-        "", _p("Итого", bold_c), "", "",
-        _p(format_money(total), bold_r),
-        _p(format_money(vat_total) if vat_total is not None else MANAGER, bold_r),
-    ])
+        rows.append([ln.article, name_cell, _p(str(ln.quantity), cell_c), _p(format_money(ln.unit_price), cell_r),
+                     _p(format_money(ln.sum), cell_r), vat_cell(ln.vat_amount)])
+    rows.append(["", _p("Итого", bold_c), "", "", _p(format_money(total), bold_r),
+                 _p(format_money(vat_total), bold_r) if vat_total is not None else _p(MANAGER, vat_style)])
     if disc:
         pct = Decimal(str(discount["percent"])).normalize()
         code = f" {discount['code']}" if discount.get("code") else ""
         rows.append(["", _p(f"Скидка {pct} % по купону{code}", cell), "", "",
-                     _p("-" + format_money(disc[0]), cell_r), _p(MANAGER, cell_r)])
+                     _p("-" + format_money(disc[0]), cell_r), _p(MANAGER, vat_style)])
         rows.append(["", _p("Итого со скидкой", bold_c), "", "", _p(format_money(disc[1]), bold_r), ""])
-    table = Table(rows, colWidths=[art_w, name_w] + [w * mm for w in FIXED_COLS], repeatRows=1)
-    table.setStyle(TableStyle([
-        ("FONTNAME", (0, 1), (0, -1), FONT),
-        ("FONTSIZE", (0, 1), (0, -1), art_size),
-        ("GRID", (0, 0), (-1, -1), 0.6, colors.black),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-        ("LEFTPADDING", (0, 0), (-1, -1), 3),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-    ]))
-    story += [table, Spacer(1, 5 * mm)]
+    grid_last = len(rows) - 1
 
-    tax_line = TAX_SENTENCE if vat_total is not None else \
-        PRICE_SOURCE_SENTENCE.format(date=f"{(price_date or issue):%d.%m.%Y}")
+    # the four lines of the template (verbatim), the catalog note, the signer: one last row of the table with no
+    # borders, so the last item, «Итого», the terms and the signer always share the last page
     terms = [
-        tax_line,
+        TAX_SENTENCE,
         f"Условия оплаты: {payment_terms or MANAGER}.",
         f"Срок поставки: {delivery_term or MANAGER}.",
         f"Срок действия коммерческого предложения - до "
         f"{valid_until.strftime('%d.%m.%Y') if valid_until else MANAGER}.",
     ]
-    story += [_p(t, base) for t in terms]
-    story += [Spacer(1, 18 * mm), _p(SIGNER[0], base), _p(SIGNER[1], base)]
+    tail = [Spacer(1, 13.6)] + [_p(t, terms_style) for t in terms]
+    gap = 57.5
+    if vat_total is None:
+        tail.append(_p(PRICE_SOURCE_SENTENCE.format(date=f"{(price_date or issue):%d.%m.%Y}"), src_style))
+        gap -= 10
+    tail += [Spacer(1, gap), SignBlock(TABLE_W, approved)]
+    rows.append([tail, "", "", "", "", ""])
+    last = len(rows) - 1
+    n_tail = 1 + (2 if disc else 0)
+    last_item = grid_last - n_tail
 
-    def on_page(canv, doc):
-        canv.saveState()
-        canv.setFont(FONT_BOLD, 54)
-        canv.setFillColor(colors.Color(0.8, 0.1, 0.1, alpha=0.10))
-        canv.translate(A4[0] / 2, A4[1] / 2)
-        canv.rotate(45)
-        canv.drawCentredString(0, 0, "ЧЕРНОВИК")
-        canv.restoreState()
-        canv.saveState()
-        canv.setFont(FONT, 7.5)
-        canv.setFillColor(colors.HexColor("#777777"))
-        canv.drawString(15 * mm, 10 * mm, f"{DRAFT_MARK} · {kp_id}")
-        canv.drawRightString(A4[0] - 15 * mm, 10 * mm, f"Стр. {doc.page}")
-        canv.restoreState()
+    table = Table(rows, colWidths=widths, repeatRows=1)
+    table.setStyle(TableStyle([
+        # page break rules: the header row repeats on each page (repeatRows); the last item row, the total rows, the
+        # terms and the signer never split
+        ("NOSPLIT", (0, max(1, last_item)), (-1, -1)),
+        ("SPAN", (0, last), (-1, last)),
+        ("FONTNAME", (0, 1), (0, grid_last), FONT),
+        ("FONTSIZE", (0, 1), (0, grid_last), art_size),
+        ("ALIGN", (0, 1), (0, grid_last), "CENTER"),
+        ("GRID", (0, 0), (-1, grid_last), 0.5, colors.black),
+        ("VALIGN", (0, 0), (-1, grid_last), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, grid_last), CELL_PAD),
+        ("RIGHTPADDING", (0, 0), (-1, grid_last), CELL_PAD),
+        ("LEFTPADDING", (2, 0), (2, 0), 1.5),  # «Кол-во» stays one token (the template wraps it; text search needs it)
+        ("RIGHTPADDING", (2, 0), (2, 0), 1.5),
+        ("TOPPADDING", (0, 0), (-1, 0), 2.25),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 2.25),
+        ("TOPPADDING", (0, 1), (-1, grid_last), 10.5),
+        ("BOTTOMPADDING", (0, 1), (-1, grid_last), 10.5),
+        ("VALIGN", (0, last), (-1, last), "TOP"),
+        ("LEFTPADDING", (0, last), (-1, last), 0),
+        ("RIGHTPADDING", (0, last), (-1, last), 0),
+        ("TOPPADDING", (0, last), (-1, last), 0),
+        ("BOTTOMPADDING", (0, last), (-1, last), 0),
+    ]))
+    story = [Spacer(1, 31.2), _p("Уважаемый заказчик!", big), Spacer(1, 11.9),
+             _p(OFFER_SENTENCE, ParagraphStyle("offer", parent=big, leftIndent=21.0)), Spacer(1, 12.2), table]
 
-    doc = SimpleDocTemplate(str(path), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
-                            topMargin=15 * mm, bottomMargin=18 * mm,
-                            title=f"Коммерческое предложение (черновик) {kp_id}", author="ПАО «Софтлайн»")
-    doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
+    frame_bottom = PAGE_H - 757.0
+    first = Frame(TABLE_X, frame_bottom, TABLE_W, _top(168.0) - frame_bottom, 0, 0, 0, 0, id="first")
+    later = Frame(TABLE_X, frame_bottom, TABLE_W, _top(36.0) - frame_bottom, 0, 0, 0, 0, id="later")
+
+    def on_first(canv, doc):
+        _letterhead(canv, customer, client_name, issue, approved)
+
+    doc = BaseDocTemplate(str(path), pagesize=A4, leftMargin=TABLE_X, rightMargin=PAGE_W - TABLE_X - TABLE_W,
+                          topMargin=36, bottomMargin=frame_bottom,
+                          title=f"Коммерческое предложение{'' if approved else ' (черновик)'} {kp_id}",
+                          author="ПАО «Софтлайн»")
+    doc.addPageTemplates([PageTemplate(id="first", frames=[first], onPage=on_first, autoNextPageTemplate="later"),
+                          PageTemplate(id="later", frames=[later])])
+    doc.build(story, canvasmaker=_canvas_class(kp_id, approved))
     total = disc[1] if disc else total
     return KPResult(path=str(path), kp_id=kp_id, total=total, lines=lines, vat_total=vat_total)

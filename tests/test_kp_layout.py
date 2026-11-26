@@ -66,7 +66,8 @@ def test_tax_line_when_vat_unknown(tmp_path):
     res = _build([KPItem("A1", "Товар", 1, D("5.00"))], tmp_path, price_date=date(2026, 11, 25))
     t = _flat(_text(res.path))
     assert "Цены из каталога Store на 25.11.2026. НДС уточнит менеджер." in t
-    assert "Цена указана с учетом всех налогов" not in t
+    # 2026-11-27: the template's own first line stays verbatim; the catalog note is a small line under the four lines
+    assert "Цена указана с учетом всех налогов, сборов, и других обязательных платежей." in t
 
 
 def test_tax_line_defaults_to_issue_date(tmp_path):
