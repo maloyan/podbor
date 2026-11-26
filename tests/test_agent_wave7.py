@@ -72,7 +72,8 @@ async def test_code_only_owner_scenario_end_to_end(tmp_path, speed_on):
     assert "{{" not in a["text"]
 
     an, d, _ = await run(agent, "а есть ли российский аналог?", did)
-    assert d.get("degraded") and an["handoff"] is False
+    # wave 8: the analog turn is a code turn on every path (no model call either way)
+    assert (d.get("degraded") or d.get("path") == "code_analog") and an["handoff"] is False
     assert an["sources"] and any("reestr" in (s.get("url") or "") for s in an["sources"])
     assert "российск" in an["text"].lower()
 

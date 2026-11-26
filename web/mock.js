@@ -93,7 +93,7 @@
     return o;
   }
 
-  var SRC_KASPERSKY = { id: "ru:kaspersky/kaspersky-endpoint-security-для-бизнеса-стандартный", title: "Kaspersky Endpoint Security для бизнеса Стандартный: Лаборатория Касперского, российский разработчик", url: "https://reestr.digital.gov.ru/reestr/?PROD_NAME=Kaspersky" };
+  var SRC_KASPERSKY = { id: "ru:kaspersky/kaspersky-endpoint-security-для-бизнеса-стандартный", title: "Kaspersky Endpoint Security для бизнеса Стандартный: Лаборатория Касперского, российский вендор", url: "https://reestr.digital.gov.ru/reestr/?PROD_NAME=Kaspersky" };
   var SRC_DRWEB = { id: "ru:drweb", title: "Доктор Веб: российский вендор (по данным каталога)", url: "https://reestr.digital.gov.ru/reestr/" };
   var SRC_MYOFFICE = { id: "ru:ncloudtech/стандартный-3", title: "МойОфис Стандартный 3: раздел витрины «Российское офисное ПО»", url: "https://reestr.digital.gov.ru/reestr/" };
   var SRC_FEED_KES = { id: "offer:4986", title: KES_STD.name, url: KES_STD.url };
@@ -155,7 +155,7 @@
       })
     },
     russian: {
-      label: "Проверяю: российский ли разработчик", path: "one_call",
+      label: "Проверяю: российский ли вендор", path: "one_call",
       steps: [{ tool: "find_analogs", by: "model", args: { line_id: "kaspersky-kes-std", line_title: "KES для бизнеса Стандартный", russian_only: true }, result_summary: "Kaspersky и Доктор Веб: российские, источник: перечень поставщика", ms: 31 }],
       answer: ans({
         text: "Оба варианта уже российские: вендоры «Лаборатория Касперского» и «Доктор Веб», это признак каталога. Источники по ссылкам ниже.",

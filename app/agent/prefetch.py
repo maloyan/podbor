@@ -237,7 +237,9 @@ def plan_first(text: str, *, codes: list[str], page_info: str | None, slots: dic
                                                    **({"slots": dict(sl)} if sl else {})} for c in items]}))
         p.reasons.append("articles or links in the message")
     if kb_topic(t):
-        p.calls.append(("kb_search", {"query": " ".join(t.split())[:300]}))
+        topic = next((name for rx, name in KB_TOPICS if rx.search(t)), "")
+        extra = " дистрибутив ключ личный кабинет" if topic == "дистрибутив и ключ" else ""
+        p.calls.append(("kb_search", {"query": (" ".join(t.split())[:280] + extra).strip()}))
         p.reasons.append("a knowledge-base topic")
     offer_id, line_id = page_ids(page_info, page_url)
     if offer_id and page_cached and PAGE_Q_RE.search(t) and not PRICE_ASK_RE.search(t):

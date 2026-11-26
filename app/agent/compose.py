@@ -57,6 +57,8 @@ def _protect(text: str) -> tuple[str, list[str]]:
     out = _PROTECT_RE.sub(sub, text)
     for a in _ABBR:  # an abbreviation's dot never ends a sentence
         out = re.sub(r"(?<![\w])" + re.escape(a) + r"(?=\s+[а-яёa-z0-9])", lambda m: sub(m), out)
+    # «и т. п.)», «т. е.,»: a two-part abbreviation before a closing mark or a comma is one token (never «и т). П.»)
+    out = re.sub(r"(?<![\w])(?:т\.\s?[епд]\.|и\s+др\.)(?=[)\]»,;:])", lambda m: sub(m), out)
     return out, spans
 
 

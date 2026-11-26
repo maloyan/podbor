@@ -58,6 +58,27 @@ def wants_operator(text: str) -> bool:
     return bool(OPERATOR_RE.search(t))
 
 
+# ---------------------------------------------------------------- a complaint or a repeated follow-up (wave 8)
+
+COMPLAINT_RE = re.compile(r"без\s+ответа|не\s+дозвон|не\s+могу\s+дозвон|никто\s+не\s+(?:отвеча|бер[её]т|перезвон)|"
+                          r"не\s+получил\w*\s+(?:\w+\s+)?ответ|ответа\s+(?:так\s+и\s+)?нет|до\s+сих\s+пор\s+не|"
+                          r"сколько\s+можно|уже\s+писал\w*|пишу\s+(?:уже\s+)?(?:повторно|второй\s+раз|снова)|"
+                          r"повторно\s+(?:пишу|обраща)|никак\s+не\s+(?:ответ|свяж)|жалоб", re.IGNORECASE)
+COMPLAINT_TOPIC_RE = re.compile(r"запрос|заявк|обращени|звон|ответ|писал|заказ|связ", re.IGNORECASE)
+REQUEST_NO_RE = re.compile(r"(?:запрос\w*|заявк\w*|обращени\w*|заказ\w*)?\s*(?:№|номер\s*)\s*(\d[\d-]{2,})", re.IGNORECASE)
+
+
+def is_complaint(text: str) -> bool:
+    """A complaint or a repeated follow-up («запрос №… без ответа, не дозвонился»): the operator at once."""
+    t = text or ""
+    return bool(COMPLAINT_RE.search(t)) and bool(COMPLAINT_TOPIC_RE.search(t))
+
+
+def request_number(text: str) -> str | None:
+    m = REQUEST_NO_RE.search(text or "")
+    return m.group(1) if m else None
+
+
 # ---------------------------------------------------------------- discounts, deferral, hard cases
 
 DISCOUNT_RE = re.compile(r"скидк|скидоч|дешевле|подешевле|уступ|купон|промокод|discount|coupon|cheaper", re.IGNORECASE)
@@ -191,6 +212,8 @@ KB_TOPICS = [
     (re.compile(r"сч[её]т\w*\s+(?:на\s+оплат|выстав|получ|сформир|на\s+предоплат)|выставит\w*\s+сч[её]т|"
                 r"(?:получить|сформировать|скачать)\s+сч[её]т", re.I), "счёт на оплату"),
     (re.compile(r"как\s+(?:\w+\s+)?оплат|способ\w*\s+оплат|оплат\w*\s+картой|сбп\b", re.I), "способы оплаты"),
+    (re.compile(r"(?:когда|где|откуда|как)\s+(?:\w+\s+){0,3}(?:устанавлива|установить|скача|взять\s+дистрибутив)|"
+                r"откуда\s+(?:\w+\s+)?скача", re.I), "дистрибутив и ключ"),
     (re.compile(r"личн\w+\s+кабинет|войти|пароль|логин|регистрац", re.I), "личный кабинет"),
     (re.compile(r"доставк|срок\w*\s+постав", re.I), "доставка"),
     (re.compile(r"\bндс\b", re.I), "цены и НДС"),
@@ -287,6 +310,8 @@ def sub_questions(text: str) -> list[str]:
             continue
         if not chunk.endswith("?"):
             continue
+        # only the last sentence of the chunk asks («…, желательно российский. в какую стоимость?» = one question)
+        chunk = re.split(r"(?<=[.!])\s+", chunk)[-1].strip()
         # «офис 2021 для дома, ключ сразу?»: a short clause after the last comma is its own question, and the
         # part before it is the first ask
         m = re.match(r"^(.*\S)\s*[,;]\s*([^,;]{3,40}\?)$", chunk)

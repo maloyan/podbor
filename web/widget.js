@@ -1055,6 +1055,21 @@
           return;
         }
         if (!d) return;
+        if (d.tool === "queue") {
+          // «В очереди к модели: перед вами N»: ONE line that changes in place, never a new step line per update
+          var ql = live.querySelector(".pw-queue-line");
+          if (!ql) {
+            ql = el("div", "pw-step-line pw-run pw-queue-line");
+            ql.appendChild(el("span", "pw-dot"));
+            ql.appendChild(el("span", "pw-step-txt"));
+            live.appendChild(ql);
+          }
+          ql.querySelector(".pw-step-txt").textContent = d.label || "В очереди к модели";
+          scrollDown();
+          return;
+        }
+        var oldq = live.querySelector(".pw-queue-line");
+        if (oldq) oldq.remove();
         steps.push(d);
         // the first reaction line stays as done; a «next step» placeholder goes away when the step arrives
         Array.prototype.forEach.call(live.querySelectorAll(".pw-run"), function (x) {

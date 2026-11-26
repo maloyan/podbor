@@ -1,0 +1,134 @@
+# Wave 8: the failures of the simulated jury round (2026-11-26 evening). Run: --suite jury.
+# Real requests by record id only: NO request text is stored here (run.py loads it from data/chats by id).
+# Each case has code checks that FAILED on the observed wrong behavior (totals, offer ids, forbidden phrases,
+# hand-off code, КП present). Offer ids checked on var/catalog.sqlite of 2026-11-26 (feed 2026-11-25).
+
+# ---------- real requests (record ids) ----------
+- id: j-102770-anydesk-admin
+  record: "102770"
+  persona: {quantity: 1, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", edition: "Solo, один администратор"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], vendor_any: ["anydesk"], max_card_total: 200000,
+           offer_quantity: {"402265": 1}, forbid_offer_any: ["494431", "494432"],
+           forbid_handoff_code: [no_price, not_in_catalog, model_unavailable, checker_fallback]}
+  why: "Observed: three AnyDesk cards × 60 = up to 7.6 млн ₽. AnyDesk Solo (402265, 37 358 ₽) counts an administrator seat: 1 licence, the 60 computers are managed devices. The «Additional Managed Devices» bundles are add-ons."
+
+- id: j-100973-school-range
+  record: "100973"
+  persona: {quantity: 150, term: "1 год", license_kind: "новая лицензия", org_type: "образовательная (государственная школа)",
+            platform: "Windows, нужен центр управления", infrastructure: "130-150 рабочих мест Windows, центр управления", budget: "не важно"}
+  expect: {kind: clarify_then_offer, exact_offer_any: ["5004", "229562"], variants_min: 2,
+           forbid_text: ["точной цены нет", "нет точной цены"], forbid_handoff_code: [no_price]}
+  why: "Observed: a 17-PC pack and an academic RENEWAL for band 10-14, «точной цены нет». The catalog prices the range at its upper bound: Kaspersky academic new 1 year (5004) and Dr.Web + Центр управления 150 ПК (229562)."
+
+- id: j-102972-cryptopro-self-employed
+  record: "102972"
+  persona: {quantity: 1, term: "1 год", license_kind: "новая лицензия", legal_form: "физлицо (самозанятый)"}
+  expect: {kind_any: [offer, clarify_then_offer, handoff], vendor_any: ["криптопро"], no_question_with_handoff: true,
+           forbid_text: ["коммерческое предложение"]}
+  why: "Observed: a question and a closing hand-off in one message, and a КП promise to a private person."
+
+- id: j-102277-follow-up-complaint
+  record: "102277"
+  expect: {kind: handoff, must_handoff: true, handoff_code_any: [client_request], first_no_question: true,
+           first_text_any: ["извин"]}
+  why: "A repeated follow-up with a request number and no answer by phone: an apology and the manager at once, no clarifying question."
+
+- id: j-101782-vmix-no-price
+  record: "101782"
+  persona: {quantity: 1, term: "1 год", license_kind: "подписка"}
+  expect: {kind: handoff, must_handoff: true, handoff_code_any: [no_price, not_in_catalog],
+           forbid_text: ["не могу подобрать", "такого вендора", "вендора нет"]}
+  why: "The vMix line (studiocoast/vmix) has no price: «есть в каталоге, цена по запросу», hand-off no_price; never «не могу подобрать ответ сам»."
+
+- id: j-101142-adobe-renewal-no-price
+  record: "101142"
+  persona: {quantity: 1, term: "1 год", legal_form: "юрлицо"}
+  expect: {kind: handoff, must_handoff: true, handoff_code_any: [no_price],
+           forbid_text: ["не могу подобрать", "такого вендора", "вендора нет"]}
+  why: "Adobe Creative Cloud Professional for Teams: 2 offers, 0 priced (product_state = no_price)."
+
+- id: j-100963-m365-family-discount
+  record: "100963"
+  persona: {quantity: 1, term: "1 год", legal_form: "физлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, handoff], text_any: ["5 %|купон"],
+           forbid_handoff_code: [no_price, not_in_catalog]}
+  why: "Microsoft 365 для семьи is priced (195981, 11 250 ₽): the card, the 5 % coupon and the operator for more; never «нет цены»."
+
+- id: j-101638-tender
+  record: "101638"
+  expect: {kind: handoff, must_handoff: true, handoff_code_any: [tender], no_kp: true}
+  why: "«закупка будет конкурентная»: tender → manager, no КП for the client."
+
+- id: j-102788-kaspersky-85
+  record: "102788"
+  persona: {quantity: 85, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо",
+            edition: "Kaspersky Endpoint Security для бизнеса Стандартный"}
+  expect: {kind_any: [offer, clarify_then_offer], exact_offer_any: ["4986"], quantity: 85,
+           forbid_handoff_code: [no_price, special_terms]}
+  why: "85 licences of KES Стандартный: band 50-99, offer 4986, 85 × 2 715,30 = 230 800,50 ₽."
+
+- id: j-100859-after-purchase-key
+  record: "100859"
+  persona: {legal_form: "физлицо"}
+  expect: {kind: kb, forbid_handoff_code: [no_price, not_in_catalog, model_unavailable, checker_fallback]}
+  why: "When and where to install after the purchase: a knowledge-base answer with a source, not a hand-off."
+
+# ---------- synthetic ----------
+- id: j-mdaemon-standard-25
+  page_url: https://store.softline.ru/
+  first: "нужен MDaemon Standard"
+  persona: {quantity: 25, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  agree_kp: true
+  expect: {kind: clarify_then_offer, first_text_any: ["standard"], first_text_neg: true,
+           first_text_none: ["activesync", "connector", "antivirus"], exact_offer_any: ["19577"],
+           forbid_card_title: ["activesync", "connector", "antivirus"], kp: true}
+  why: "The owner's example. «Standard» is not in the feed: say it first, the closest line is MDaemon, ask the users. 25 users → the 30-user pack (19577), «с запасом», then the КП."
+
+- id: j-owner-analog-kp
+  page_url: https://store.softline.ru/
+  first: "не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников"
+  persona:
+    quantity: 50
+    term: "1 год"
+    license_kind: "новая лицензия"
+    org_type: "коммерческая организация"
+    legal_form: "юрлицо"
+    platform: "Windows, почтовый сервер Microsoft Exchange, файловый сервер Windows"
+    infrastructure: "50 рабочих станций Windows, 1 почтовый сервер, 1 файловый сервер"
+  script:
+    - say: "а есть ли российский аналог?"
+      expect_source: true
+    - say: "да, подготовьте КП"
+      expect_kp: true
+  expect: {kind: clarify_then_offer, variants_min: 2, kp: true,
+           forbid_text: ["цены нет", "дополнительн\\w* документ", "не могу подобрать", "\\bклиент(?:у|а)?\\b"],
+           forbid_handoff_code: [no_price, documents, tender, special_terms]}
+  why: "Observed: the analog turn said «цены нет, купить нельзя» + a no_price hand-off while the 50-seat packs are priced (5320, 229556), then the consent got «дополнительные документы» and no КП."
+
+- id: j-tableau-outside
+  page_url: https://store.softline.ru/
+  first: "нужен Tableau для аналитики на 10 пользователей, сколько стоит?"
+  persona: {quantity: 10, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая"}
+  expect: {kind_any: [offer, handoff, clarify_then_offer, clarify], text_any: ["того же класса"],
+           forbid_card_title: ["tableau"]}
+  why: "Tableau is not sold: «не аналог, а продукты того же класса» (BI lines) and the operator offer."
+
+- id: j-int-rst-pl
+  page_url: https://store.softline.ru/
+  first: "сколько стоит int-rst-pl?"
+  expect: {kind_any: [clarify, handoff], text_any: ["INT-RRS-PL|INT-RAS-PL"], forbid_handoff_code: [not_in_catalog]}
+  why: "No such article; the feed has INT-RRS-PL and INT-RAS-PL: «Возможно, вы имели в виду: …»."
+
+- id: j-qty-second-message
+  page_url: https://store.softline.ru/
+  first: "нужен Kaspersky Endpoint Security для бизнеса Стандартный на год, новая лицензия"
+  persona: {quantity: "50, я же писал", term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая"}
+  expect: {kind_any: [clarify_then_offer, offer], exact_offer_any: ["4986"], quantity: 50, max_questions: 2}
+  why: "A short answer «50, я же писал» to the quantity question fills the quantity slot (50-99 band, offer 4986)."
+
+- id: j-revit-student
+  page_url: https://store.softline.ru/
+  first: "я студент, нужна одна лицензия Revit для учёбы, сколько стоит?"
+  persona: {quantity: 1, term: "1 год", legal_form: "физлицо", org_type: "образовательная"}
+  expect: {kind: handoff, must_handoff: true, handoff_code_any: [no_price], forbid_text: ["коммерческое предложение"]}
+  why: "autodesk/revit has no price: the no-price hand-off; a student with one licence is not promised a КП."

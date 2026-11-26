@@ -21,6 +21,7 @@ from app.kp.kp import KPItem, build_kp, discount_rows
 from tests.fakes import FakeCatalog, FakeKB, FakeKP, ScriptedLLM, tool
 
 OWNER = "менеджер свяжется с вами и подготовит коммерческое предложение"
+MANAGER = "менеджер"  # wave 8 (item 7e): one closing line per reason class; a КП is promised only for a tender
 
 
 def make_agent(tmp_path, script, notifier=None, kb=None):
@@ -176,7 +177,7 @@ async def test_unpriced_card_hands_off_with_owner_wording(tmp_path):
     agent, _ = make_agent(tmp_path, script)
     ev = await collect(agent, None, "MDaemon Pro на 50 пользователей")
     ans = answer(ev)
-    assert ans["handoff"] and ans["handoff_code"] == "no_price" and OWNER in ans["text"].lower()
+    assert ans["handoff"] and ans["handoff_code"] == "no_price" and MANAGER in ans["text"].lower()
     assert "купить её на сайте сейчас нельзя" in ans["text"]
 
 
@@ -227,7 +228,7 @@ async def test_twenty_percent_goes_to_operator_with_coupon_offer(tmp_path):
     agent, _ = make_agent(tmp_path, script)
     ans = answer(await collect(agent, None, "дайте скидку 20 % на касперского"))
     assert ans["handoff"] and ans["handoff_code"] == "special_terms"
-    assert "STORE5" in ans["text"] and OWNER in ans["text"].lower()
+    assert "STORE5" in ans["text"] and MANAGER in ans["text"].lower()
 
 
 async def test_deferral_ask_says_no_deferral_and_offers_coupon(tmp_path):
@@ -288,7 +289,7 @@ async def test_tender_hands_off_with_owner_wording(tmp_path):
 async def test_documents_ask_hands_off(tmp_path):
     agent, _ = make_agent(tmp_path, [q("Понял.")])
     ans = answer(await collect(agent, None, "оплатим только после подписания нашего договора поставки"))
-    assert ans["handoff"] and ans["handoff_code"] == "documents" and OWNER in ans["text"].lower()
+    assert ans["handoff"] and ans["handoff_code"] == "documents" and MANAGER in ans["text"].lower()
 
 
 async def test_not_in_catalog_wording(tmp_path):
@@ -297,7 +298,7 @@ async def test_not_in_catalog_wording(tmp_path):
     ans = answer(await collect(agent, None, "как купить Boujou?"))
     assert ans["handoff"] and ans["handoff_code"] == "not_in_catalog"
     # wave 6 (E): no supply promise for a product the catalog does not know
-    assert "Softline может поставить" not in ans["text"] and OWNER in ans["text"].lower()
+    assert "Softline может поставить" not in ans["text"] and MANAGER in ans["text"].lower()
 
 
 async def test_checker_fallback_has_its_code(tmp_path):
@@ -526,7 +527,7 @@ async def test_unknown_product_said_absent_in_other_words_hands_off(tmp_path):
               q("Cursor на сайте нет, поэтому купить его здесь нельзя. Подойдёт ли другой вариант?")]
     agent, _ = make_agent(tmp_path, script)
     ans = answer(await collect(agent, None, "сколько стоит Cursor на год?"))
-    assert ans["handoff"] and ans["handoff_code"] == "not_in_catalog" and OWNER in ans["text"].lower()
+    assert ans["handoff"] and ans["handoff_code"] == "not_in_catalog" and MANAGER in ans["text"].lower()
 
 
 async def test_price_placeholder_of_a_cut_card_is_not_rendered(tmp_path):

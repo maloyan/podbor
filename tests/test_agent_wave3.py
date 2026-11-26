@@ -218,7 +218,7 @@ async def test_need_variants_gets_client_answers_as_hints(tmp_path):
     did = done(await collect(agent, None, "хотим защитить почту и файлы на 50 сотрудников"))["dialog_id"]
     await collect(agent, did, "у нас Exchange")
     call = cat.nv_calls[0]
-    assert call["text"] == "Exchange"
+    assert call["text"].startswith("Exchange")  # wave 8: the client's own words follow the model's
     assert call["hints"][-1] == "у нас Exchange" and "50 сотрудников" in call["hints"][0]
 
 
@@ -300,7 +300,7 @@ async def test_russian_text_to_english_client_is_retried(tmp_path):
 
 
 def test_invoice_request_is_kp_consent():
-    assert CONSENT_RE.search("пришлите нам пожалуйста счет на касперского")
+    assert CONSENT_RE.search("вышлите, пожалуйста, счёт на антивирус Касперского")
 
 
 # ---- cards and КП rows say what one position covers (the widget does not guess the unit word)

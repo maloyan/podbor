@@ -174,15 +174,16 @@ async def test_consent_after_ordinal_choice_uses_the_selected_variant(tmp_path):
     assert ans["kp_url"] and llm.seen == []
 
 
-async def test_consent_with_two_candidates_asks_which(tmp_path):
+async def test_consent_with_two_candidates_builds_the_first_and_says_how_to_switch(tmp_path):
+    # wave 8 (item 5): a consent after variants ALWAYS ends in a КП: the first variant, and how to take the other
     agent, llm, kp = make_agent(tmp_path)
     did = seed(agent, {"chosen_offers": ["2002", "1002"]}, ("2002", "1002"), last_cards=["2002", "1002"])
     ans = answer(await collect(agent, did, "давайте КП"))
-    assert kp.calls == [] and llm.seen == []
-    assert ans["text"].count("?") == 1
+    assert [r["offer_id"] for r in kp.calls[0]["items"]] == ["2002"] and ans["kp_url"] and llm.seen == []
+    assert "второй" in ans["text"]
     # then the ordinal resolves against those two
-    ans2 = answer(await collect(agent, did, "первый"))
-    assert [r["offer_id"] for r in kp.calls[0]["items"]] == ["2002"] and ans2["kp_url"]
+    ans2 = answer(await collect(agent, did, "второй"))
+    assert [r["offer_id"] for r in kp.calls[-1]["items"]] == ["1002"] and ans2["kp_url"], (ans2["text"], agent.store.get(did)["slots"])
 
 
 async def test_consent_with_unknown_quantity_asks_then_builds(tmp_path):

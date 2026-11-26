@@ -133,8 +133,11 @@ def test_exactly_one_closing_line():
 # ---------------------------------------------------------------- B: hand-off texts and the summary
 
 def test_handoff_texts_per_reason():
-    for code in ("no_price", "not_in_catalog", "tender", "documents", "special_terms"):
-        assert prompts.HANDOFF_TEXTS[code].endswith(prompts.OWNER_LINE)
+    # wave 8 (item 7e): one closing per reason class; only the tender line promises a КП
+    assert prompts.HANDOFF_TEXTS["tender"].endswith(prompts.OWNER_LINE)
+    for code in ("no_price", "not_in_catalog", "documents", "special_terms"):
+        assert "менеджер" in prompts.HANDOFF_TEXTS[code] and OWNER not in prompts.HANDOFF_TEXTS[code].lower()
+    assert len({prompts.HANDOFF_TEXTS[c] for c in ("no_price", "not_in_catalog", "documents", "special_terms")}) == 4
     assert "оператор" in prompts.HANDOFF_TEXTS["client_request"]
     assert "оператор" in prompts.HANDOFF_TEXTS["low_confidence"] and OWNER not in prompts.HANDOFF_TEXTS["low_confidence"].lower()
     assert all("Softline может" not in t for t in prompts.HANDOFF_TEXTS.values())
@@ -231,7 +234,7 @@ async def test_known_vendor_made_up_product_hands_off(tmp_path):
     agent, _ = make_agent(tmp_path, script, catalog=cat)
     a = answer(await collect(agent, None, "сколько стоит Kaspersky Quantum Shield?"))
     assert a["handoff"] and a["handoff_code"] == "not_in_catalog"
-    assert "У вендора «Kaspersky» в каталоге такого продукта нет" in a["text"] and OWNER in a["text"].lower()
+    assert "У вендора «Kaspersky» в каталоге такого продукта нет" in a["text"] and "менеджер" in a["text"].lower()
     assert "Softline может" not in a["text"] and not compose.defects(a["text"])
 
 
@@ -385,7 +388,7 @@ async def test_big_discount_by_code_hands_off(tmp_path, speed_on):
     ev = await collect(agent, None, "дайте скидку 20 %")
     a = answer(ev)
     assert a["handoff"] and a["handoff_code"] == "special_terms" and not llm.seen
-    assert a["text"].count("Менеджер свяжется") == 1
+    assert a["text"].count(prompts.HANDOFF_TEXTS["special_terms"].split(":")[0]) == 1
 
 
 async def test_dialog_key_in_first_step_and_done(tmp_path):

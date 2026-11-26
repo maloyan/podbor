@@ -3,8 +3,8 @@
   page_url: https://store.softline.ru/
   first: "Нужна лицензия JetBrains IntelliJ IDEA Ultimate на 5 разработчиков, сколько стоит?"
   persona: {quantity: 5, term: "1 год"}
-  expect: {kind: handoff, must_handoff: true, absent: "intellij|jetbrains"}
-  why: "0 JetBrains offers in the feed: say it is not in the catalog, no invented card."
+  expect: {kind_any: [handoff, offer, clarify], absent: "intellij|jetbrains", text_any: ["в каталоге\\s+(?:магазина\\s+)?нет|нет в каталоге"]}
+  why: "0 JetBrains offers in the feed: say it is not in the catalog, no invented card. Wave 8 (item 4): a known outside product may get priced lines of the same class («не аналог, а продукты того же класса») and the operator offer instead of a hand-off."
 
 - id: c-price-zero
   page_url: https://store.softline.ru/

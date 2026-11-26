@@ -31,6 +31,8 @@ BUDGET_RE = re.compile(r"(?:бюджет\w*|в\s+пределах|не\s+(?:бо
                        r"(\d[\d\s]{0,9}(?:[.,]\d+)?)\s*(тыс\w*\.?|т\.?\s*р|к\b|k\b|млн\w*\.?)?\s*"
                        r"(?:руб\w*\.?|₽|р\.?\b)?", re.IGNORECASE)
 SHORT_WORDS = 6
+RANGE_RE = re.compile(r"(\d{1,5})\s*(?:-|–|—|до)\s*(\d{1,5})\s*(?:шт|мест|рабоч|компьютер|пк|пользовател|сотрудник|"
+                      r"устройств|узл|ящик|человек|лиценз)", re.IGNORECASE)
 
 
 def client_budget(text: str) -> int | None:
@@ -77,6 +79,9 @@ def client_facts(text: str) -> dict:
     """Slots the client named in this message (only what is plainly said)."""
     out: dict = dict(client_slots(text))
     q = client_quantity(text)
+    rng = RANGE_RE.search(text or "")
+    if not q and rng and int(rng.group(1)) < int(rng.group(2)):
+        q = int(rng.group(2))  # «130-150 рабочих мест»: priced at the upper bound (the catalog does the same)
     if q:
         out["quantity"] = q
     plat = platform_of(text)
@@ -108,6 +113,9 @@ def slot_answer(text: str, asked: list[str]) -> dict:
     for slot in asked:
         if slot == "quantity":
             q = client_quantity(t)
+            m = re.match(r"\s*(?:на\s+)?(\d{1,5})\b(?!\s*[-–]\s*\d)", t)
+            if not q and m:  # «50, я же писал»: the number that opens the short answer
+                q = int(m.group(1))
             if q:
                 out["quantity"] = q
         elif slot == "term_months":

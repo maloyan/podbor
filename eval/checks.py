@@ -429,6 +429,33 @@ def check_dialog(case: dict, transcript: list[dict], feed: FeedIndex, extras: di
     if exp.get("forbid_text"):
         hits = [p for p in exp["forbid_text"] for t in texts if re.search(p, t, re.I)]
         chk("forbid_text", not hits, f"forbidden text {hits}" if hits else "ok")
+    # wave 8: the jury's failures
+    if exp.get("max_card_total") is not None:  # no card total above this sum (AnyDesk × 60 = millions)
+        big = [(c.get("offer_id"), c.get("total")) for c in all_cards
+               if c.get("total") not in (None, "") and dec(c["total"]) > Decimal(str(exp["max_card_total"]))]
+        chk("max_card_total", not big, f"card totals above {exp['max_card_total']}: {big}" if big else "ok")
+    if exp.get("offer_quantity"):  # {offer_id: quantity}: a shown card of that offer has this quantity
+        bad = [(c.get("offer_id"), c.get("quantity")) for c in all_cards
+               if str(c.get("offer_id")) in {str(k) for k in exp["offer_quantity"]}
+               and str(c.get("quantity")) != str(exp["offer_quantity"].get(str(c.get("offer_id")),
+                                                                            exp["offer_quantity"].get(c.get("offer_id"))))]
+        chk("offer_quantity", not bad, f"card quantities {bad}, expected {exp['offer_quantity']}" if bad else "ok")
+    if exp.get("handoff_code_any"):
+        codes = [a.get("handoff_code") for a in ans if a.get("handoff")]
+        ok = any(c in exp["handoff_code_any"] for c in codes)
+        chk("handoff_code", ok, f"hand-off codes {codes}, expected one of {exp['handoff_code_any']}")
+    if exp.get("forbid_handoff_code"):
+        codes = [a.get("handoff_code") for a in ans if a.get("handoff")]
+        bad = [c for c in codes if c in exp["forbid_handoff_code"]]
+        chk("forbid_handoff_code", not bad, f"forbidden hand-off codes {bad}" if bad else "ok")
+    if exp.get("first_text_none") and ans:  # the first answer must NOT match any of these patterns
+        hits = [p for p in exp["first_text_none"] if re.search(p, texts[0], re.I)]
+        chk("first_text_none", not hits, f"first answer matches {hits}" if hits else "ok")
+    if exp.get("no_question_with_handoff"):  # one or the other: a hand-off message never also asks
+        bad = [i for i, a in enumerate(ans) if a.get("handoff") and "?" in (a.get("text") or "")]
+        chk("no_question_with_handoff", not bad, f"answers {bad} hand off and ask" if bad else "ok")
+    if exp.get("first_no_question") and ans:
+        chk("first_no_question", "?" not in texts[0], "the first answer asks a question" if "?" in texts[0] else "ok")
     if exp.get("first_text_any") and ans:
         ok = any(re.search(p, texts[0], re.I) for p in exp["first_text_any"])
         chk("first_text_any", ok, f"first answer lacks {exp['first_text_any']}: {texts[0][:120]!r}")
