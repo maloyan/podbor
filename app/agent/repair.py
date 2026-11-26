@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 
-from app.agent.checker import MONEY_RE, PH_RE, PRICE_NUM_RE, SENT_RE, SOURCE_ID_RE, STRONG_NEG_RE
+from app.agent.checker import MONEY_RE, NOT_SENTENCE_ERR, PH_RE, PRICE_NUM_RE, SENT_RE, SOURCE_ID_RE, STRONG_NEG_RE
 
 CARD_ERR = re.compile(r"^cards: id «([^»]+)» не приходил")
 SOURCE_ERR = re.compile(r"^sources: id «([^»]+)» не приходил")
@@ -63,6 +63,22 @@ def _placeholder(frag: str, cards: list[str], picks: dict, prices: dict[str, Dec
     return None
 
 
+def card_sentences(cards: list[str], picks: dict) -> str:
+    """One sentence per shown card (up to 3): name, quantity, unit price and total, all as server placeholders."""
+    out = []
+    for oid in cards[:3]:
+        p = picks.get(oid) or {}
+        if p.get("total") not in (None, ""):
+            if p.get("unit") == "per_pack" and p.get("covers"):
+                out.append(f"Позиция {{{{name:{oid}}}}} (пакет на {{{{covers:{oid}}}}}) стоит {{{{total:{oid}}}}}.")
+            else:
+                out.append(f"Позиция {{{{name:{oid}}}}} на {{{{qty:{oid}}}}} шт. стоит {{{{price:{oid}}}}} за штуку, "
+                           f"итого {{{{total:{oid}}}}}.")
+        else:
+            out.append(f"Позиция {{{{name:{oid}}}}} стоит {{{{price:{oid}}}}} за штуку.")
+    return " ".join(out)
+
+
 def repair(answer: dict, errors: list[str], picks: dict | None = None,
            prices: dict[str, Decimal] | None = None) -> dict | None:
     """A fixed copy of the checked answer, or None when an error has no safe fix."""
@@ -75,7 +91,10 @@ def repair(answer: dict, errors: list[str], picks: dict | None = None,
     qrs = list(out.get("quick_replies") or [])
     picks, prices = picks or {}, prices or {}
     drop_frags: list[str] = []
+    not_sentence = NOT_SENTENCE_ERR in errors
     for e in errors:
+        if e == NOT_SENTENCE_ERR:
+            continue
         m = CARD_ERR.match(e)
         if m:
             cards = [c for c in cards if c != m.group(1)]
@@ -107,6 +126,13 @@ def repair(answer: dict, errors: list[str], picks: dict | None = None,
             drop_frags.append(m.group(1))
             continue
         return None  # an error kind with no safe fix: the model writes the answer again
+    if not_sentence:
+        # a bare amount («135 765 ₽»): the whole text is rebuilt from the shown cards, numbers as server placeholders
+        built = card_sentences(cards, picks)
+        if not built:
+            return None
+        out.update({"text": built, "cards": cards, "sources": sources, "quick_replies": qrs})
+        return out
     if drop_frags:
         from app.agent.compose import split as _split  # noqa: PLC0415  (URLs, e-mails and «Dr.Web» stay whole)
         sents = [x.text + " " for x in _split(text)]

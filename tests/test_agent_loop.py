@@ -64,7 +64,7 @@ async def test_question_turn_then_two_variants(tmp_path):
 async def test_checker_retry_then_ok(tmp_path):
     script = [
         [tool("pick_offer", line_id="kes-std", quantity=50, slots={"license_kind": "new"})],
-        {"text": "Стоимость 132 500 ₽.", "cards": ["1002"], "quick_replies": [], "sources": [], "handoff": False},
+        {"text": "Позиция подходит, стоимость 132 500 ₽.", "cards": ["1002"], "quick_replies": [], "sources": [], "handoff": False},
         {"text": "Подобрал позицию, цена в карточке.", "cards": ["1002"], "quick_replies": [], "sources": [],
          "handoff": False},
     ]

@@ -168,6 +168,8 @@ HANDOFF_TEXTS = {
     "client_request": "Передал диалог оператору: он ответит здесь, в этом чате.",
     "low_confidence": "Чтобы не ошибиться, я передал вопрос оператору: он ответит здесь, в этом чате.",
     "checker_fallback": "Чтобы не ошибиться, я передал вопрос оператору: он ответит здесь, в этом чате.",
+    "model_unavailable": "Сейчас я не могу подобрать ответ сам, поэтому передал вопрос оператору: он ответит здесь, "
+                         "в этом чате.",
 }
 # made-up products (catalog.vendor_known): a known vendor with no such product, or an unknown vendor
 VENDOR_NO_PRODUCT_TEXT = "У {vendor} в каталоге такого продукта нет."
@@ -201,3 +203,30 @@ HOW_TO_BUY_PREFIX = "Как купить: "
 SUMMARY_PROMPT = ("Сожми ранние сообщения диалога магазина ПО в сводку из 5 строк, только факты из сообщений:\n"
                   "Потребность: ...\nДанные клиента: ...\nПредложено (id позиций): ...\nРешения: ...\n"
                   "Открытый вопрос: ...\nБез цен и сумм. Ответь только этими 5 строками.")
+
+# the client picks a variant (loop._fast_choice, app/agent/choice.py): code texts, numbers as server placeholders
+CHOICE_KP_TEXT = ("Черновик КП готов: {{{{name:{oid}}}}}, {cov}, итого {{{{total:{oid}}}}}. "
+                  "Он передан менеджеру на проверку, ссылка на черновик ниже.")
+CHOICE_KP_COUPON_TEXT = ("Черновик КП готов: {{{{name:{oid}}}}}, {cov}, сумма без скидки {{{{total:{oid}}}}}, скидка 5 % "
+                         "по купону учтена в КП. Он передан менеджеру на проверку, ссылка на черновик ниже.")
+CHOICE_KP_TEXT_EN = ("The draft quote is ready: {{{{name:{oid}}}}}, total {{{{total:{oid}}}}}. "
+                     "A manager will check it; the link to the draft is below.")
+CHOICE_NO_PROPOSAL = "Какой продукт вы выбираете? Напишите его название, и я подготовлю черновик КП."
+CHOICE_NO_PROPOSAL_EN = "Which product do you choose? Write its name and I will prepare the draft quote."
+CHOICE_RANGE = "Я предложил вариантов: {n}. Какой из них оформить в КП?"
+CHOICE_RANGE_EN = "I offered {n} options. Which one goes into the quote?"
+CHOICE_WHICH = "Какой вариант оформить в КП: первый или второй?"
+CHOICE_WHICH_EN = "Which option goes into the quote: the first or the second?"
+CHOICE_QTY = "Сколько лицензий нужно для КП (пользователей или устройств)?"
+CHOICE_QTY_EN = "How many licences do you need for the quote (users or devices)?"
+
+# degraded mode (the whole model chain is down): cards found by code, one clarifying question chosen by code
+DEGRADED_CARDS_TEXT = "Нашёл в каталоге подходящие варианты, они в карточках ниже."
+DEGRADED_CARDS_TEXT_EN = "I found matching positions in the catalog, see the cards below."
+DEGRADED_QUESTIONS = {"quantity": "Сколько лицензий нужно (пользователей или устройств)?",
+                      "license_kind": "Нужна новая лицензия или продление?",
+                      "term_months": "На какой срок нужна лицензия?"}
+DEGRADED_DONE_QUESTION = "Какой вариант вам подходит?"
+DEGRADED_QUESTION_EN = "How many licences do you need, and is it a new licence or a renewal?"
+DEGRADED_LINE_TEXT = "Нашёл в каталоге «{title}»."
+DEGRADED_LINE_TEXT_EN = "I found «{title}» in the catalog."

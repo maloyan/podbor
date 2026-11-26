@@ -231,6 +231,7 @@ class ToolContext:
     page_miss: bool = False                           # product_page: the card did not open in time
     newer_found: bool = False                         # catalog_search: the named version has no priced new licence
     platform_unknown: set = field(default_factory=set)  # card offers with no platform data while the client named one
+    consent: bool = False                             # code resolved the client's choice of a variant (app/agent/choice.py)
 
 
 @dataclass
@@ -1312,7 +1313,7 @@ def _kp_draft(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     if TENDER_RE.search(ctx.client_text or ""):
         raise ToolArgError("закупка по тендеру или конкурентной процедуре: КП клиенту не делай, вызови handoff "
                            "(code=tender); черновик КП, если он уже есть, менеджер увидит в сводке")
-    if not CONSENT_RE.search(ctx.client_text or ""):
+    if not ctx.consent and not CONSENT_RE.search(ctx.client_text or ""):
         raise ToolArgError("клиент ещё не согласился на КП: сначала спроси его согласие")
     items = a.get("items") or []
     if not items:

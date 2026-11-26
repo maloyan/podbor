@@ -367,6 +367,30 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
     return list(dict.fromkeys(errors))
 
 
+NOT_SENTENCE_ERR = ("text: ответ не фраза (только сумма, число или знаки): напиши предложение словами; цену и итог — "
+                    "только плейсхолдерами {{price:ID}} / {{total:ID}}")
+# words that do not make a sentence next to a number: currency, units, «итого», «цена»
+_NOT_CONTENT_RE = re.compile(r"^(?:руб\w*|коп\w*|долл\w*|евро|eur|usd|rub|шт\w*|ндс|итог\w*|всего|сумм\w*|цен\w*|"
+                             r"стоимост\w*|total|price|sum|cost)$", re.IGNORECASE)
+
+
+def is_sentence(text: str, lang: str = "ru") -> bool:
+    """True when the answer text is a phrase, not a bare amount: at least one content word of 3+ letters (Cyrillic for
+    a Russian answer) that is not a currency or a unit word; next to a number or a placeholder, at least two such words
+    (a question needs one: «Подходит?»)."""
+    body = PH_RE.sub(" ", text or "")
+    has_num = bool(PH_RE.search(text or "") or re.search(r"\d", body))
+    words = [w for w in re.findall(r"[A-Za-zА-Яа-яЁё]{3,}", body) if not _NOT_CONTENT_RE.match(w)]
+    if lang != "en" and not any(re.match(r"[А-Яа-яЁё]", w) for w in words):
+        return False  # a Russian answer has at least one Russian content word («Kaspersky: 135 765 ₽» is not one)
+    if not words:
+        return False
+    if "?" in body or not has_num:
+        return True
+    # next to a number: a phrase of 3+ words («НДС 20 % входит в цену»), not a label («Итого: 135 765 ₽»)
+    return len(re.findall(r"[A-Za-zА-Яа-яЁё]{2,}", body)) >= 3
+
+
 def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab: set[str] | None = None,
                  picks: dict | None = None, lang: str = "ru") -> CheckResult:
     """Validate the final answer. Returns the normalised answer or the list of errors."""
@@ -380,6 +404,8 @@ def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab:
         text = ""
     elif len(text) > 2500:
         errors.append("поле text: слишком длинно (до 2500 символов)")
+    elif not is_sentence(text, lang):
+        errors.append(NOT_SENTENCE_ERR)  # «135 765 ₽» alone: the code repair writes a sentence from the card
     cards = d.get("cards", [])
     if not isinstance(cards, list):
         errors.append("поле cards: нужен список id предложений")
