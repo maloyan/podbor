@@ -12,7 +12,7 @@ FEED = Path(__file__).parent.parent / "data" / "feed.xml"
 def test_fixture_ingest_counts(small_db):
     con = sqlite3.connect(small_db)
     n = con.execute("SELECT count(*) FROM offers").fetchone()[0]
-    assert 300 <= n <= 1500
+    assert 300 <= n <= 2000  # wave 4 added the КриптоПро, Dr.Web, KES Cloud and Photoshop sets
     assert con.execute("SELECT count(*) FROM categories").fetchone()[0] > 9000
     assert con.execute("SELECT count(*) FROM lines").fetchone()[0] > 10
     # every offer has a line, and the line table agrees

@@ -72,13 +72,33 @@ def _norm_slot(name: str, value):
     return str(value).strip()
 
 
+# Edition words in the other language or short form, both ways: Kaspersky «Select» = «Стандартный»,
+# «Advanced» = «Расширенный», «Pro» = «Professional», «Плюс» = «Plus».
+EDITION_ALIASES: dict[str, list[str]] = {
+    "select": ["стандартный"], "стандартный": ["select"], "стандарт": ["стандартный"],
+    "advanced": ["расширенный"], "расширенный": ["advanced"],
+    "total": ["total"], "тотал": ["total"],
+    "pro": ["professional"], "про": ["professional"], "профессиональный": ["professional"],
+    "professional": ["профессиональный"], "плюс": ["plus"], "plus": ["плюс"],
+}
+
+
+def edition_forms(v: str) -> list[str]:
+    """Lowercase forms of a client's edition word: itself, its synonym (Astra) and its aliases (Select)."""
+    v = str(v).strip().lower().replace("ё", "е")
+    out = [v, EDITION_SYNONYMS.get(v, v).lower(), *EDITION_ALIASES.get(v, [])]
+    return list(dict.fromkeys(x for x in out if x))
+
+
 def _edition_match(o: Offer, v: str) -> bool:
-    v = v.lower().replace("ё", "е")
-    v = EDITION_SYNONYMS.get(v, v).lower()
     parts = [p.strip().lower().replace("ё", "е") for p in (o.edition or "").split(",") if p.strip()]
-    if v in parts or any(p.startswith(v) or v.startswith(p) for p in parts if len(p) >= 4 and len(v) >= 4):
-        return True
-    return bool(re.search(r"(?<![\w])" + re.escape(v) + r"(?![\w])", o.name.lower().replace("ё", "е")))
+    name = o.name.lower().replace("ё", "е")
+    for f in edition_forms(v):
+        if f in parts or any(p.startswith(f) or f.startswith(p) for p in parts if len(p) >= 4 and len(f) >= 4):
+            return True
+        if re.search(r"(?<![\w])" + re.escape(f) + r"(?![\w])", name):
+            return True
+    return False
 
 
 def _value(o: Offer, dim: str):
@@ -137,8 +157,8 @@ def _apply_slots(offers: list[Offer], slots: dict):
             continue
         nxt = [o for o in rem if _match(o, dim, v)]
         if dim in ("support_level", "purpose", "arch", "edition"):
-            want = str(v).lower().replace("ё", "е")
-            exact = [o for o in nxt if (getattr(o, dim) or "").lower().replace("ё", "е") == want]
+            want = edition_forms(v) if dim == "edition" else [str(v).lower().replace("ё", "е")]
+            exact = [o for o in nxt if (getattr(o, dim) or "").lower().replace("ё", "е") in want]
             nxt = exact or nxt  # «Сервер с 2 сокетами» must not also take «… + ВМ»; «Расширенный» not «… Плюс»
         if not nxt:
             return rem, dim, slots.get(dim), _distinct(rem, dim)
@@ -162,7 +182,7 @@ def seats_per_unit(o: Offer) -> int | None:
     if o.qty_max is not None and o.qty_max > (o.qty_min or 1):
         return 1  # a quantity range wider than 1 is a per-seat band (docs/PRICE_UNIT.md)
     if o.band_unit in ("nodes", "users") or re.search(r"\bна 1 (?:пк|пользовател|устройств|узел|компьютер|учетн\w* запис)|за 1 (?:пользовател|лиценз|учетн)|per user|"
-                                                       r"для (?:одной )?рабочей станции|на 1 (?:рабочую станцию|арм)",
+                                                       r"для (?:одной )?рабочей станции|на 1 (?:рабочую станцию|арм)|на (?:одном|одно|1) рабоч\w* мест",
                                                        o.name, re.I):
         return 1
     return None
@@ -221,7 +241,8 @@ def _open_dims(offers: list[Offer]) -> list[str]:
 
 
 def _rank(o: Offer):
-    return (o.price is not None, o.available, o.vendor_code is not None)
+    # price presence = in stock (the shop owner, 2026-11-26); the feed's available flag does not rank
+    return (o.price is not None, o.vendor_code is not None)
 
 
 # ---------- default purchase (new licence, commercial organisation) ----------
@@ -307,10 +328,42 @@ def product_siblings(cat: "Catalog", line_id: str, slots: dict | None = None) ->
         c2, e2 = title_core(sl.title, sl.vendor)
         if c2 != core:
             continue
-        if ed and e2 != ed and not want_ed:
-            continue
+        if e2 != ed and not want_ed:
+            continue  # «KES Cloud» stays the base edition unless the client names Plus or Professional
         out.append(sib)
+    if want_ed:  # «… Cloud» + «Plus» = the line «… Cloud Plus» (another family id, same product)
+        for sib in edition_lines(cat, line):
+            if sib not in out and sib != line_id:
+                out.append(sib)
     return out
+
+
+def edition_lines(cat: "Catalog", line) -> list[str]:
+    """Lines of the vendor whose title is this line's title + edition words only («Kaspersky Endpoint Security
+    Cloud» -> «… Cloud Plus», «… Cloud Professional»)."""
+    rows = cat._con().execute("SELECT line_id, title FROM lines WHERE vendor=? AND title LIKE ? AND line_id<>?",
+                              (line.vendor, line.title.replace("%", "") + " %", line.line_id)).fetchall()
+    out = []
+    for lid, title in rows:
+        tail = title[len(line.title):].split()
+        if tail and all(_TITLE_EDITION.match(w.lower().strip("«»\"(),")) for w in tail):
+            out.append(lid)
+    return out
+
+
+def resolve_edition(cat: "Catalog", line, value):
+    """The client's edition words relative to the line: words of the line title are dropped («Cloud Plus» on
+    «Kaspersky Endpoint Security Cloud» -> «Plus»). None when only title words remain: the client named the line's
+    own (base) edition."""
+    from .search import tokens
+
+    if value is None or str(value).strip() == "":
+        return value
+    own = set(tokens(line.title)) | set(tokens(line.vendor))
+    words = [w for w in str(value).split() if not (set(tokens(w)) and set(tokens(w)) <= own)]
+    if not words:
+        return None
+    return " ".join(words)
 
 
 def pool_offers(cat: "Catalog", line_ids: list[str]) -> list[Offer]:
@@ -355,7 +408,7 @@ def quantity_fit(cat: "Catalog", line_id: str, q: int) -> tuple[bool, PickResult
         if any(_match(o, k, nv) for o in fitting):
             s[k] = v
     r = _pick_in(cat, line, offers, q, s)
-    return True, (r if r.status == "exact" else None), seat
+    return True, _cheapest(r), seat  # an ambiguous default pick: its cheapest exact candidate
 
 
 # Licence basis in names: per server, processor, core, installation or storage unit (not per seat).
@@ -379,7 +432,7 @@ def fitting_lines(cat: "Catalog", vendor: str, q: int, *, exclude: str | None = 
     per server or storage, same category first, the least overshoot of q, then the lowest total."""
     rows = cat._con().execute(
         "SELECT line_id, title, category_id, n_priced FROM lines WHERE vendor=? AND n_priced>0 AND line_id<>? "
-        "ORDER BY n_available DESC, n_priced DESC LIMIT 80", (vendor, exclude or "")).fetchall()
+        "ORDER BY n_priced DESC, n_offers DESC LIMIT 80", (vendor, exclude or "")).fetchall()
     found = []
     for lid, title, cid, npr in rows:
         line = cat.get_line(lid)
@@ -471,7 +524,7 @@ def _family_lines(cat: "Catalog", line_id: str) -> list[str]:
     if not line or not line.family_id:
         return []
     return [r[0] for r in cat._con().execute(
-        "SELECT line_id FROM lines WHERE family_id=? AND line_id<>? ORDER BY n_available DESC, n_priced DESC, n_offers DESC",
+        "SELECT line_id FROM lines WHERE family_id=? AND line_id<>? ORDER BY n_priced DESC, n_offers DESC",
         (line.family_id, line_id))]
 
 
@@ -481,6 +534,8 @@ def line_variants(cat: "Catalog", line_id: str, family: bool = True, **slots) ->
     line = cat.get_line(line_id)
     if line is None:
         raise KeyError(line_id)
+    if "edition" in slots:
+        slots = {**slots, "edition": resolve_edition(cat, line, slots["edition"])}
     sibs = product_siblings(cat, line_id, slots) if family else []
     offers = pool_offers(cat, [line_id, *sibs])
     rem, failed, fval, fvals = _apply_slots(offers, slots)
@@ -529,6 +584,14 @@ def _pick_rest(cat: "Catalog", line, rem: list[Offer], quantity, slots) -> PickR
     up = False
     if quantity is not None:
         sel, fits, note = _by_quantity(rem, int(quantity))
+        top = max((qty_bounds(o)[1] * (seats_per_unit(o) or 1) if o.price_unit == "per_pack" else qty_bounds(o)[1]
+                   for o in rem), default=None)
+        if not sel and top is not None and int(quantity) > top:
+            bands = _distinct(rem, "band")
+            return PickResult(status="quantity_out_of_band", quantity=int(quantity), line_id=line.line_id,
+                              nearest={"band": bands, "max_quantity": [top]},
+                              explain=(f"«{line.title}»: самый большой диапазон в фиде до {top} шт., а нужно {quantity}. "
+                                       "Объём выше самого большого диапазона рассчитывает менеджер (цена по запросу)."))
         if not sel:
             bands = _distinct(rem, "band")
             return PickResult(status="no_match", quantity=quantity, nearest={"band": bands}, line_id=line.line_id,
@@ -586,13 +649,16 @@ def pick_offer(cat: "Catalog", line_id: str, *, quantity: int | None = None, fam
         hits = cat.search_lines(line_id.split("/")[-1].replace("-", " "), limit=5)
         return PickResult(status="no_match", explain=f"Линейки {line_id} нет в каталоге.",
                           nearest={"lines": [h.title for h in hits], "line_ids": [h.line_id for h in hits]})
+    if "edition" in slots:
+        slots = {**slots, "edition": resolve_edition(cat, line, slots["edition"])}
     sibs = product_siblings(cat, line_id, slots) if family else []
     res = _pick_in(cat, line, pool_offers(cat, [line_id, *sibs]), quantity, slots)
     if res.offer is not None and res.offer.line_id != line_id:
         sl = cat.get_line(res.offer.line_id)
         res.line_id = res.offer.line_id
         res.explain = f"Позиция из линейки «{sl.title}» того же продукта. {res.explain}"
-    if quantity and (res.status == "quantity_out_of_band" or (res.status == "no_match" and "band" in res.nearest)):
+    above = "max_quantity" in res.nearest  # a volume above the largest band: a manager prices it, no other product
+    if quantity and not above and (res.status == "quantity_out_of_band" or (res.status == "no_match" and "band" in res.nearest)):
         lines = fitting_lines(cat, line.vendor, int(quantity), exclude=line_id, category_id=line.category_id)
         lines = [x for x in lines if x[0] not in sibs]
         if lines:
@@ -629,7 +695,7 @@ def price_offer(cat: "Catalog", offer_id: str, quantity: int | None = None) -> P
         return all(a is None or b is None or a == b for a, b in zip(_group_key(o), _group_key(x)))
 
     near = [x for x in pool if x.id != o.id and same_slots(x) and fit(x, int(quantity))]
-    near.sort(key=lambda x: (x.price is None, -int(x.available), (fit(x, int(quantity))[1] or 0)))
+    near.sort(key=lambda x: (x.price is None, (fit(x, int(quantity))[1] or 0)))
     unit = "Этот пакет покупают" if o.price_unit == "per_pack" else "Эту позицию покупают"
     return PickResult(status="quantity_out_of_band", offer=o, line_id=o.line_id, quantity=int(quantity),
                       price_unit=o.price_unit, unit_price=o.price,

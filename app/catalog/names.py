@@ -22,6 +22,8 @@ _KIND_START = re.compile(
     r")(?=\s|$|[,.;)])",
     re.I,
 )
+# «КриптоПро CSP 5.0: годовая лицензия», «… Серверная лицензия»: the qualifier is the licence, not the product.
+_QUAL_LIC = re.compile(r"[\s:]+(?:годов|серверн|клиентск)\w* лиценз", re.I)
 _QUOTED = re.compile(r"[«\"]([^»\"]{3,80})[»\"]")
 _SPACES = re.compile(r"\s+")
 
@@ -56,6 +58,9 @@ def product_stem(name: str, vendor: str) -> str:
     m = _KIND_START.search(n)
     if m and m.start() < cut:
         cut = m.start()
+    q = _QUAL_LIC.search(n)
+    if q and 3 <= q.start() < cut:
+        cut = q.start()
     stem = n[:cut].strip(" .-–:;")
     if len(stem) < 3:
         q = _QUOTED.search(n)
@@ -72,7 +77,27 @@ def product_stem(name: str, vendor: str) -> str:
         stem += "»"
     elif stem.count("»") > stem.count("«"):
         stem = stem.replace("»", "")
-    return stem
+    return _versioned(stem, n)
+
+
+_VER = r"\d+(?:\.\d+)+"
+_RX_VERSII = re.compile(r"(?<![Дд]ля)\s+версии\s+(" + _VER + r")\b", re.I)
+
+
+def _versioned(stem: str, name: str) -> str:
+    """One product name per version («КриптоПро CSP 5.0»):
+    - «<stem> версии 5.0» -> «<stem> 5.0»;
+    - a stem with no version whose bracket text names the same product with a dotted version
+      («КриптоПро CSP (бессрочная лицензия СКЗИ КриптоПро CSP 5.0)») or «… СКЗИ версии 5.0» (a support
+      certificate of that version) gets that version: the offer belongs to the line of that version."""
+    stem = _RX_VERSII.sub(r" \1", stem)
+    if re.search(r"\d", stem) or len(stem) < 3:
+        return stem
+    rest = name[len(stem):] if name.lower().startswith(stem.lower()) else name
+    m = re.search(r"(?<!\bс )(?<!\bдля )(?<!пользователей )" + re.escape(stem) + r"\s+(" + _VER + r")\b", rest, re.I)
+    if not m and "(" in rest:  # a support certificate of one version, not one «из состава» another product
+        m = re.search(r"\(\s*сертификат\w*(?:(?!из состава)[^()])*?\b(?:скзи|по)\s+версии\s+(" + _VER + r")\b", rest, re.I)
+    return f"{stem} {m.group(1)}" if m else stem
 
 
 _LEGAL = re.compile(r"\b(?:ltd|inc|llc|gmbh|corp|corporation|co|pvt|ооо|ао|пао|зао|программы и лицензии)\b\.?", re.I)

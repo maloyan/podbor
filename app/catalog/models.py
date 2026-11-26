@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 class Category(BaseModel):
@@ -27,7 +27,7 @@ class Offer(BaseModel):
     category_path: str
     url: str
     price: Decimal | None
-    available: bool
+    available: bool  # the feed's raw «available» attribute (same value as feed_available); use in_stock for stock
     band_from: int | None
     band_to: int | None
     band_unit: str | None
@@ -55,6 +55,18 @@ class Offer(BaseModel):
     arch: str | None = None
     family_id: str | None = None
 
+    @computed_field
+    @property
+    def in_stock(self) -> bool:
+        """«Все товары, где есть цена, считаются в наличии» (the shop owner, kick-off 2026-11-26): price > 0."""
+        return self.price is not None and self.price > 0
+
+    @computed_field
+    @property
+    def feed_available(self) -> bool:
+        """The feed's raw «available» attribute. 11,170 priced offers have it false: they are still in stock."""
+        return self.available
+
 
 class LineHit(BaseModel):
     line_id: str
@@ -80,6 +92,14 @@ class LineHit(BaseModel):
     matched_offer_ids: list[str] = Field(default_factory=list)
     matched_license_kinds: list[str] = Field(default_factory=list)
     note: str | None = None
+    # Catalog.similar: one line on why this line is close («та же линейка, другая редакция», …)
+    why: str | None = None
+
+    @computed_field
+    @property
+    def in_stock(self) -> bool:
+        """The line has at least one priced offer (price presence = in stock)."""
+        return self.n_priced > 0
 
 
 class LookupHit(BaseModel):
@@ -93,6 +113,8 @@ class LookupHit(BaseModel):
     n_matched: int = 0
     line: LineHit | None = None  # line of the first offer
     price_status: Literal["priced", "no_price", "mixed"] | None = None  # over the returned offers
+    # how a shop URL resolved: offer_id_in_url | article_in_slug | slug_words | vendor_page (None for other codes)
+    method: str | None = None
 
 
 class VariantMatrix(BaseModel):
@@ -126,6 +148,12 @@ class PickResult(BaseModel):
     candidates: list["PickResult"] = Field(default_factory=list)  # ambiguous: up to 4 priced options
     # slots that the catalog filled because the client did not name them (license_kind=new, org_type=commercial)
     defaults_applied: dict[str, str] = Field(default_factory=dict)
+
+    @computed_field
+    @property
+    def in_stock(self) -> bool:
+        """The picked offer has a price (price presence = in stock)."""
+        return self.offer is not None and self.offer.in_stock
 
 
 class NeedHit(BaseModel):

@@ -222,6 +222,8 @@ def ingest(feed_path: str, db_path: str, verbose: bool = True) -> dict:
     if batch:
         con.executemany(ins, batch)
     con.executescript(INDEXES)
+    _split_series(con, stems)
+    _fill_purpose(con)
     _build_lines(con, stems, cat_paths or {})
     con.execute("INSERT INTO meta VALUES('feed', ?)", (os.path.basename(feed_path),))
     con.execute("INSERT INTO meta VALUES('n_offers', ?)", (str(n),))
@@ -234,6 +236,60 @@ def ingest(feed_path: str, db_path: str, verbose: bool = True) -> dict:
     if verbose:
         print(json.dumps(stats, ensure_ascii=False, indent=1))
     return stats
+
+
+# Vendors whose article series (the letters before the first dash) name different products. Dr.Web, measured on the
+# feed of 2026-11-25: LBW = workstations «Комплексная защита» (descriptions list Windows 7/10/11, names say «ПК»),
+# LBS = Server Security Suite (37 names say so; Windows Server), LBP = server platforms (all 264 descriptions list
+# Windows Server, CentOS, FreeBSD), LBG = Gateway Security Suite, LBM = Mobile Security Suite, LYW = CureNet!,
+# LHW / LHM = Security Space for PC / for mobile devices. One name stem («Антивирус + Центр Управления») covers
+# LBP and LBS offers with 7x different prices: they must not share a line.
+SERIES_SPLIT_VENDORS = {"drweb"}
+_SERIES = re.compile(r"^([A-Z]{3})-")
+
+
+def _split_series(con: sqlite3.Connection, stems: dict[str, Counter]) -> None:
+    """A line of a SERIES_SPLIT_VENDORS vendor that holds offers of several article series is split: the biggest
+    series keeps the line id, each other series gets «<line id>-<series>» and the title «<stem> (серия артикулов X)»."""
+    rows = con.execute(
+        f"SELECT line_id, upper(vendor_code), id FROM offers WHERE vendor_slug IN ({','.join('?' * len(SERIES_SPLIT_VENDORS))}) "
+        "AND vendor_code IS NOT NULL", sorted(SERIES_SPLIT_VENDORS)).fetchall()
+    by_line: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for lid, code, oid in rows:
+        m = _SERIES.match(code or "")
+        if m:
+            by_line[lid][m.group(1)].append(oid)
+    for lid, series in by_line.items():
+        big = [x for x in series if len(series[x]) >= 3]  # a single box or card stays with its product
+        if len(big) < 2:
+            continue
+        keep = max(series, key=lambda s: (len(series[s]), s))
+        stem = stems[lid].most_common(1)[0][0]
+        for s, ids in series.items():
+            if s == keep or s not in big:
+                continue
+            new = f"{lid}-{s.lower()}"
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                con.execute(f"UPDATE offers SET line_id=? WHERE id IN ({','.join('?' * len(chunk))})", (new, *chunk))
+            stems[new][f"{stem} (серия артикулов {s})"] += len(ids)
+
+
+_WS_NAME = re.compile(r"рабоч\w* мест|на (?:одном|одно|1) рабоч\w*", re.I)
+_SRV_NAME = re.compile(r"на (?:одном |1 )?сервер\w*", re.I)
+
+
+def _fill_purpose(con: sqlite3.Connection) -> None:
+    """In a line where some offers have a purpose and others none, a name «на одном рабочем месте» gets
+    «Рабочая станция» and «на сервере» gets «Сервер» (КриптоПро CSP 5.0: workstation 410137, 411620 against the
+    server licence 197958). Lines with no purpose at all stay as they are: no new question for the client."""
+    mixed = [r[0] for r in con.execute("SELECT line_id FROM offers GROUP BY line_id "
+                                       "HAVING sum(purpose IS NULL) > 0 AND sum(purpose IS NOT NULL) > 0")]
+    for lid in mixed:
+        for oid, name in con.execute("SELECT id, name FROM offers WHERE line_id=? AND purpose IS NULL", (lid,)).fetchall():
+            val = "Рабочая станция" if _WS_NAME.search(name) else "Сервер" if _SRV_NAME.search(name) else None
+            if val:
+                con.execute("UPDATE offers SET purpose=? WHERE id=?", (val, oid))
 
 
 def _build_lines(con: sqlite3.Connection, stems: dict[str, Counter], cat_paths: dict[int, tuple[str, int]]) -> None:
@@ -268,7 +324,9 @@ def _build_lines(con: sqlite3.Connection, stems: dict[str, Counter], cat_paths: 
         title = titles[lid]
         cat = a["cats"].most_common(1)[0][0]
         cpath = cat_paths.get(cat, ("", 0))[0]
-        boost = 3.0 * (a["na"] > 0) + 2.0 * (a["np"] > 0) + 0.8 * math.log1p(a["n"])
+        # «Все товары, где есть цена, считаются в наличии» (the shop owner, 2026-11-26): price presence, not the
+        # feed's available flag, ranks a line.
+        boost = 5.0 * (a["np"] > 0) + 0.8 * math.log1p(a["n"])
         products = " ; ".join(l3.get(lid, [])[:12])
         line_rows.append((rid, lid, title, vendor, a["vslug"], cat, cpath, a["n"], a["np"], a["na"], a["pmin_s"],
                           1 if a["rus"][1] else 0, a["rus"][1], a["ptype"].most_common(1)[0][0], boost,

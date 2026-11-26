@@ -49,6 +49,19 @@ IDS = {
     "503609", "503614", "248970", "4857", "434393", "434394", "286232", "224311", "413847", "477550", "229556",
 }
 EXTRA = {"hardware": 20, "price0": 20, "cut": 20}
+# Fix wave 4 (eval/TRIAGE.md): checked only for offers that no rule above takes, so the older content stays the same.
+BUCKETS_W4 = [
+    ("csp_all", r"КриптоПро CSP", None),
+    ("kriptoarm", r"КриптоАРМ", 20),
+    ("drweb_ac", r"Доктор Веб Антивирус \+ Центр Управления", None),
+    ("drweb_sss", r"Dr\.Web Server Security Suite", 40),
+    ("kes_cloud", r"Kaspersky Endpoint Security Cloud", None),
+    ("kts_biz", r"Kaspersky Total Security для бизнеса", 10),
+    ("kes_ext_plus", r"Kaspersky Endpoint Security для бизнеса Расширенный Плюс", 20),
+    ("photoshop", r"Adobe Photoshop", 30),
+    ("ksos_all", r"Kaspersky Small Office Security", None),
+]
+IDS_W4: set[str] = set()
 
 
 def main(src: str, dst: str) -> None:
@@ -59,7 +72,8 @@ def main(src: str, dst: str) -> None:
             if "<offers>" in line:
                 break
     pats = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS]
-    counts = {b: 0 for b, _, _ in BUCKETS} | {k: 0 for k in EXTRA} | {"ids": 0}
+    pats_w4 = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS_W4]
+    counts = {b: 0 for b, _, _ in BUCKETS + BUCKETS_W4} | {k: 0 for k in EXTRA} | {"ids": 0, "ids_w4": 0}
     out = []
     for _, el in ET.iterparse(src, events=("end",)):
         if el.tag != "offer":
@@ -84,6 +98,12 @@ def main(src: str, dst: str) -> None:
                 take = "cut"
             elif price == 0 and counts["price0"] < EXTRA["price0"] and int(el.get("id")) % 11 == 0:
                 take = "price0"
+        if take is None:
+            take = "ids_w4" if el.get("id") in IDS_W4 else None
+            for b, rx, cap in ([] if take else pats_w4):
+                if rx.search(text) and (cap is None or counts[b] < cap):
+                    take = b
+                    break
         if take:
             counts[take] += 1
             out.append(ET.tostring(el, encoding="unicode"))

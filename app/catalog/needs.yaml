@@ -390,7 +390,7 @@ needs:
     words: [эцп, электронн подпис, криптопро, скзи, криптозащит, подпис]
     category_ids: [687, 4742]
     keywords: [криптопро, csp, подпис, скзи, крипто]
-    preferred_lines: [kripto-pro/csp-версии-5.0, kripto-pro/csp, kripto-pro/csp-версии-4.0, kripto-pro/csp-версии-4.0-lic, kripto-pro/csp-для-astra-linux-se, digt/криптоарм-vipnet]
+    preferred_lines: [kripto-pro/csp-5.0, kripto-pro/csp-4.0, kripto-pro/csp-4.0-lic, kripto-pro/csp-для-astra-linux-se, digt/криптоарм-vipnet]
     count: seats
     questions:
       - "Для рабочих мест или для серверов, сколько штук?"

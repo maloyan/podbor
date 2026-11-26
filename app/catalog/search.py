@@ -40,9 +40,20 @@ BRAND_ALIASES: dict[str, list[str]] = {
     "standard": ["стандарт"], "стандарт": ["standard"], "professional": ["профессиональн"],
     "enterprise": ["корпоративн"], "home": ["домашн", "для дома"], "office": ["офис"],
     "endpoint": ["endpoint"], "kasperskiy": ["kaspersky"], "kaspersky": ["касперский"],
+    # Kaspersky business editions in English (kaspersky.com) = the Russian titles of the feed, both ways
+    "select": ["стандартный"], "advanced": ["расширенный"], "стандартный": ["select"], "расширенный": ["advanced"],
+    "kriptopro": ["криптопро"], "kripto": ["крипто"], "криптоарм": ["криптоарм", "kriptoarm"],
+    "kriptoarm": ["криптоарм"], "family": ["семьи"], "семьи": ["family"],
+    "kes": ["kaspersky endpoint security"], "кес": ["kaspersky endpoint security"],
 }
 # Words a client adds that feed titles often lack («alt linux workstation» -> «Альт Рабочая станция»).
 SOFT = {"linux", "линукс", "os", "ос", "software", "по", "программа", "лицензия", "license", "edition", "версия"}
+# Licence words of a request («бессрочная на одно рабочее место»): they live in offer names, not in line titles,
+# so a line search that finds nothing with them tries again without them.
+LICENCE_WORDS = {"бессрочная", "бессрочную", "бессрочной", "бессрочный", "bessrochnaya", "годовая", "годовую",
+                 "рабочее", "рабочее", "рабочих", "место", "места", "мест", "одно", "один", "одну", "одного",
+                 "лицензия", "лицензию", "лицензии", "скзи", "perpetual", "annual", "rabochee", "mesto", "na",
+                 "новая", "новую", "купить", "цена", "стоимость", "сколько", "стоит"}
 
 # Index-side words for brands whose feed spelling differs from client words.
 INDEX_ALIASES: dict[str, list[str]] = {
