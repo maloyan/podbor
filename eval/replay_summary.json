@@ -1,112 +1,138 @@
 {
- "sample": true,
- "n": 40,
+ "sample": false,
+ "n": 495,
  "total_records": 495,
  "run": {
   "date": "2026-11-27",
   "model": "anthropic/claude-haiku-5.5",
-  "commit": "4e6a5c7",
+  "commit": "af1cb04",
   "mode": "auto",
   "turns": "first client message only, plus one rule-based turn"
  },
  "outcomes": {
-  "offer": 12,
-  "question": 8,
-  "kb": 11,
-  "handoff": 7,
-  "refusal": 1,
+  "offer": 136,
+  "question": 141,
+  "kb": 67,
+  "handoff": 147,
+  "refusal": 0,
   "unpriced_card": 0,
   "degraded": 0,
   "error": 0,
-  "other": 1
+  "other": 4
  },
  "share": {
-  "offer": 0.3,
-  "question": 0.2,
-  "kb": 0.275,
-  "handoff": 0.175,
-  "refusal": 0.025,
+  "offer": 0.275,
+  "question": 0.285,
+  "kb": 0.135,
+  "handoff": 0.297,
+  "refusal": 0.0,
   "unpriced_card": 0.0,
   "degraded": 0.0,
   "error": 0.0,
-  "other": 0.025
+  "other": 0.008
  },
- "answered_without_manager": 33,
- "answered_without_manager_share": 0.825,
- "closed_first_turn": 24,
- "closed_first_turn_share": 0.6,
+ "answered_without_manager": 348,
+ "answered_without_manager_share": 0.703,
+ "closed_first_turn": 203,
+ "closed_first_turn_share": 0.41,
  "by_category": {
-  "Счет / КП как документ (с реквизитами)": {
-   "n": 11,
-   "offer": 5,
-   "question": 2,
-   "kb": 3,
-   "handoff": 1
-  },
-  "Конфигурация / спецификация": {
-   "n": 8,
-   "offer": 5,
-   "kb": 2,
-   "refusal": 1
+  "Просто цена конкретного товара": {
+   "n": 131,
+   "offer": 37,
+   "question": 36,
+   "kb": 9,
+   "handoff": 47,
+   "other": 2
   },
   "Прочее (покупка)": {
-   "n": 8,
-   "offer": 1,
-   "question": 1,
-   "kb": 4,
-   "handoff": 2
+   "n": 120,
+   "offer": 21,
+   "question": 38,
+   "kb": 26,
+   "handoff": 35
   },
-  "Просто цена конкретного товара": {
-   "n": 7,
-   "question": 2,
-   "kb": 1,
-   "handoff": 3,
+  "Счет / КП как документ (с реквизитами)": {
+   "n": 76,
+   "offer": 20,
+   "question": 22,
+   "kb": 15,
+   "handoff": 18,
    "other": 1
   },
-  "Физлицо / самозанятый / срок": {
-   "n": 4,
-   "offer": 1,
-   "question": 2,
-   "handoff": 1
-  },
-  "Госзакупки / процедуры": {
-   "n": 1,
-   "question": 1
+  "Конфигурация / спецификация": {
+   "n": 70,
+   "offer": 34,
+   "question": 18,
+   "kb": 4,
+   "handoff": 14
   },
   "Доступность вендора (можно ли купить)": {
-   "n": 1,
-   "kb": 1
+   "n": 45,
+   "offer": 11,
+   "question": 10,
+   "kb": 4,
+   "handoff": 20
+  },
+  "Физлицо / самозанятый / срок": {
+   "n": 27,
+   "offer": 7,
+   "question": 12,
+   "kb": 1,
+   "handoff": 6,
+   "other": 1
+  },
+  "Скидки / льготы / спецусловия": {
+   "n": 15,
+   "offer": 6,
+   "question": 3,
+   "kb": 3,
+   "handoff": 3
+  },
+  "Госзакупки / процедуры": {
+   "n": 8,
+   "question": 2,
+   "kb": 3,
+   "handoff": 3
+  },
+  "Follow-up / не дозвонился": {
+   "n": 3,
+   "kb": 2,
+   "handoff": 1
   }
  },
  "handoff_reasons": {
-  "not_in_catalog": 5,
-  "no_price": 1,
-  "documents": 1
+  "no_price": 65,
+  "not_in_catalog": 58,
+  "client_request": 6,
+  "documents": 6,
+  "low_confidence": 4,
+  "checker_fallback": 4,
+  "tender": 4
  },
  "time_s": {
-  "first_step_p50": 0.39,
-  "first_step_p90": 0.94,
-  "answer_p50": 8.99,
-  "answer_p90": 14.38
+  "first_step_p50": 0.4,
+  "first_step_p90": 1.92,
+  "answer_p50": 7.99,
+  "answer_p90": 14.04
  },
  "paths": {
-  "one_call": 7,
-  "multi": 31,
-  "no_model": 2
+  "one_call": 81,
+  "multi": 386,
+  "no_model": 28
  },
- "no_model_share": 0.05,
- "kp_drafts": 2,
+ "no_model_share": 0.057,
+ "kp_drafts": 9,
  "cost_rub": {
-  "total": 5.17,
-  "per_request": 0.1294,
-  "calls_per_request": 2.45,
-  "tokens_in_per_request": 48767,
-  "tokens_out_per_request": 1269
+  "total": 61.88,
+  "per_request": 0.125,
+  "calls_per_request": 2.36,
+  "tokens_in_per_request": 47126,
+  "tokens_out_per_request": 1187
  },
  "facts": {
   "checked": true,
-  "stated": 138,
-  "correct": 137,
+  "stated": 1583,
+  "correct": 1582,
   "wrong": 1,
   "invented": 0,
   "by_field": {
@@ -122,20 +148,278 @@
    }
   ]
  },
- "flags": {},
+ "flags": {
+  "card_vendor_differs_from_page": [
+   "102597",
+   "102117",
+   "101153"
+  ],
+  "no_price_but_line_priced": [
+   "101287",
+   "100727"
+  ]
+ },
  "demand": {
   "no_price": [
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Adobe Systems",
+    "url": null,
+    "offers": null,
+    "count": 8
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Программы и лицензии Microsoft Corporation",
+    "url": null,
+    "offers": null,
+    "count": 7
+   },
+   {
+    "line_id": "microsoft/microsoft-sql-server-enterprise-edition-2017",
+    "name": "Microsoft SQL Server Enterprise Edition 2017",
+    "vendor": "Программы и лицензии Microsoft Corporation",
+    "url": "https://store.softline.ru/microsoft/7jq-01262-2007/",
+    "offers": 40,
+    "count": 3
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Net Software",
+    "url": null,
+    "offers": null,
+    "count": 2
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "think-cell Software GmbH",
+    "url": null,
+    "offers": null,
+    "count": 2
+   },
+   {
+    "line_id": "multifactor/ооо-мультифактор-multifactor-в-режиме-saas",
+    "name": "Multifactor в режиме SaaS",
+    "vendor": "MULTIFACTOR",
+    "url": "https://store.softline.ru/multifactor/-299559/",
+    "offers": 18,
+    "count": 2
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "OriginLab Corporation",
+    "url": null,
+    "offers": null,
+    "count": 2
+   },
    {
     "line_id": null,
     "name": null,
     "vendor": "StudioСoast Pty Ltd",
     "url": null,
     "offers": null,
+    "count": 2
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "UiPath",
+    "url": null,
+    "offers": null,
+    "count": 2
+   },
+   {
+    "line_id": "grand/пк-гранд-смета",
+    "name": "ПК Гранд-СМЕТА",
+    "vendor": "Гранд",
+    "url": "https://store.softline.ru/grand/3554-219986/",
+    "offers": 623,
+    "count": 2
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Graphisoft",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": "sofinet/точка-доступа-sofinet-sfn300t-ap",
+    "name": "Точка доступа Sofinet SFN300t-AP",
+    "vendor": "Sofinet",
+    "url": "https://store.softline.ru/sofinet/sfn300t-ap-473130/",
+    "offers": 1,
+    "count": 1
+   },
+   {
+    "line_id": "embarcadero/delphi",
+    "name": "Embarcadero Delphi",
+    "vendor": "Embarcadero",
+    "url": "https://store.softline.ru/embarcadero/hda000mlenwb0-203026/",
+    "offers": 30,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Группа Астра",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Альт-Инвест",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Код безопасности",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "UnitedGuard",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": "microsoft/microsoft-exchange-server-enterprise",
+    "name": "Microsoft Exchange Server Enterprise",
+    "vendor": "Программы и лицензии Microsoft Corporation",
+    "url": "https://store.softline.ru/microsoft/395-02449-1704/",
+    "offers": 35,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "АО «Р7»",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "DIRECTUM",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": "webserver/angie-pro",
+    "name": "WebServer Angie PRO",
+    "vendor": "WebServer",
+    "url": "https://store.softline.ru/webserver/-424574/",
+    "offers": 2,
+    "count": 1
+   },
+   {
+    "line_id": "docsvision/5",
+    "name": "Docsvision 5",
+    "vendor": "Docsvision",
+    "url": "https://store.softline.ru/docsvision/-19261/",
+    "offers": 100,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Intel",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Простой Софт",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": "adobe/adobe-creative-cloud-professional-for-teams",
+    "name": "Adobe Creative Cloud Professional for Teams",
+    "vendor": "Adobe Systems",
+    "url": "https://store.softline.ru/adobe/65297757ba01b12-379205/",
+    "offers": 2,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "С-Терра СиЭсПи",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Developer Express",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": "adobe/acrobat-pro",
+    "name": "Adobe Systems Acrobat Pro",
+    "vendor": "Adobe Systems",
+    "url": "https://store.softline.ru/adobe/65234083ba01a12-457/",
+    "offers": 11,
+    "count": 1
+   },
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "Dassault Systèmes SOLIDWORKS Corp.",
+    "url": null,
+    "offers": null,
+    "count": 1
+   },
+   {
+    "line_id": "cogent/aveva-insight-historian",
+    "name": "Cogent Real-Time Systems AVEVA Insight/Historian",
+    "vendor": "Cogent Real-Time Systems Inc.",
+    "url": "https://store.softline.ru/cogent/addahi-342869/",
+    "offers": 2,
     "count": 1
    }
   ],
-  "no_price_requests": 1,
+  "no_price_requests": 53,
   "outside": [
+   {
+    "product": "macOS",
+    "vendor": "Apple",
+    "class_id": "os",
+    "class_title": "Операционная система",
+    "count": 1,
+    "kind": "outside"
+   },
+   {
+    "product": "SharePoint",
+    "vendor": "Microsoft",
+    "class_id": "edms",
+    "class_title": "Документооборот (СЭД)",
+    "count": 1,
+    "kind": "outside"
+   },
    {
     "product": "Siemens NX",
     "vendor": "Siemens",
@@ -143,106 +427,274 @@
     "class_title": "САПР и проектирование",
     "count": 1,
     "kind": "outside"
+   },
+   {
+    "product": "VMware vSphere",
+    "vendor": "VMware",
+    "class_id": "virt",
+    "class_title": "Виртуализация",
+    "count": 1,
+    "kind": "outside"
+   },
+   {
+    "product": "MySQL",
+    "vendor": "Oracle",
+    "class_id": "dbms",
+    "class_title": "СУБД",
+    "count": 1,
+    "kind": "outside"
+   },
+   {
+    "product": "Confluence",
+    "vendor": "Atlassian",
+    "class_id": "project",
+    "class_title": "Управление проектами и задачами",
+    "count": 1,
+    "kind": "outside"
+   },
+   {
+    "product": "Foxit PDF",
+    "vendor": "Foxit",
+    "class_id": "pdf",
+    "class_title": "PDF и распознавание",
+    "count": 1,
+    "kind": "outside"
+   },
+   {
+    "product": null,
+    "vendor": "Softline",
+    "class_id": null,
+    "class_title": null,
+    "count": 3,
+    "kind": "vendor_without_product"
+   },
+   {
+    "product": null,
+    "vendor": "КриптоПро",
+    "class_id": null,
+    "class_title": null,
+    "count": 2,
+    "kind": "vendor_without_product"
+   },
+   {
+    "product": null,
+    "vendor": "«Лаборатория Касперского»",
+    "class_id": null,
+    "class_title": null,
+    "count": 2,
+    "kind": "vendor_without_product"
+   },
+   {
+    "product": null,
+    "vendor": "ООО «ВидеоСофт»",
+    "class_id": null,
+    "class_title": null,
+    "count": 1,
+    "kind": "vendor_without_product"
+   },
+   {
+    "product": null,
+    "vendor": "ИТРИУМ",
+    "class_id": null,
+    "class_title": null,
+    "count": 1,
+    "kind": "vendor_without_product"
+   },
+   {
+    "product": null,
+    "vendor": "Wondershare",
+    "class_id": null,
+    "class_title": null,
+    "count": 1,
+    "kind": "vendor_without_product"
    }
   ],
-  "outside_requests": 1,
-  "not_in_catalog_unnamed": 4,
+  "outside_requests": 17,
+  "not_in_catalog_unnamed": 46,
   "feed_gaps": [
+   {
+    "url": "https://store.softline.ru/antivirusi-bezopasnost/antivirusi-organizatsii/",
+    "count": 4
+   },
+   {
+    "url": "https://store.softline.ru/ofisnie-programmi/ms-office/",
+    "count": 4
+   },
+   {
+    "url": "https://store.softline.ru/operating-systems/os-windows/",
+    "count": 4
+   },
+   {
+    "url": "https://store.softline.ru/astralinux/os2101x8617digsuvsr01-so12-426238/",
+    "count": 2
+   },
+   {
+    "url": "https://store.softline.ru/inferit/iflt5mer34-515861/",
+    "count": 2
+   },
+   {
+    "url": "https://store.softline.ru/websoft/websoft-hsm/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/asus/90nb14x1-m00ez0-517764/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/grafika-i-dizayn/tsifrovoe-foto/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/osio/b240i-019w-492968/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/ryabinov/-441980/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/super-flower/sf-2000f14hp-194493/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/astralinux/os2200x8618digaddws02-so12-525679/",
+    "count": 1
+   },
    {
     "url": "https://store.softline.ru/iru/1994783-473514/",
     "count": 1
    },
    {
-    "url": "https://store.softline.ru/vicon/vicon-boujou-5/",
+    "url": "https://store.softline.ru/digt/-473180/",
     "count": 1
    },
    {
-    "url": "https://store.softline.ru/portable/tablets/",
+    "url": "https://store.softline.ru/kod-bezopasnosti/4-3000f-hw-sp1y-467528/",
     "count": 1
    },
    {
-    "url": "https://store.softline.ru/usedesk/-498105/",
+    "url": "https://store.softline.ru/ansys/ansys-electronics/",
     "count": 1
    },
    {
-    "url": "https://store.softline.ru/r-tools-technology-inc/r-studio/",
+    "url": "https://store.softline.ru/ascon/ascon-0071782-529161/",
     "count": 1
    },
    {
-    "url": "https://store.softline.ru/siemensplms/nx-cad/",
+    "url": "https://store.softline.ru/inferit/s207h61d4-5124-mpt-v1-525536/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/digma/dc420-337917/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/indeed/indeed-privileged-access-manager/",
     "count": 1
    }
   ],
-  "feed_gap_requests": 6,
+  "feed_gap_requests": 72,
   "kb_topics": [
    {
     "id": "kb:get_invoice",
     "title": "Как получить счет на оплату?",
-    "count": 2
+    "count": 22
    },
    {
-    "id": "kb:foreign_buyer",
-    "title": "Можно купить из Казахстана?",
-    "count": 2
+    "id": "kb:get_kp",
+    "title": "Как мне получить от вас коммерческое предложение?",
+    "count": 17
+   },
+   {
+    "id": "kb:electronic_delivery_time",
+    "title": "Когда придет лицензия после оплаты счета?",
+    "count": 10
    },
    {
     "id": "kb:key_not_received",
     "title": "Оплатили счет, ключ не пришел",
-    "count": 2
+    "count": 10
    },
    {
-    "id": "kb:order_as_company",
-    "title": "Какие данные нужны для заказа на юридическое лицо?",
-    "count": 1
-   },
-   {
-    "id": "kb:order_status",
-    "title": "Можно ли отследить заказ в личном кабинете?",
-    "count": 1
-   },
-   {
-    "id": "kb:private_person_buy",
-    "title": "Может ли физлицо купить лицензию?",
-    "count": 1
-   },
-   {
-    "id": "kb:subscription_payment",
-    "title": "Оплатили подписку, когда она восстановится?",
-    "count": 1
-   },
-   {
-    "id": "kb:renewal",
-    "title": "Как продлить лицензию?",
-    "count": 1
-   },
-   {
-    "id": "kb:tech_support_install",
-    "title": "Поможете установить программу?",
-    "count": 1
+    "id": "kb:how_to_order",
+    "title": "Как оформить заказ на сайте?",
+    "count": 9
    },
    {
     "id": "kb:price_vat",
     "title": "Цены указаны с НДС?",
-    "count": 1
+    "count": 7
+   },
+   {
+    "id": "kb:request_waiting",
+    "title": "Когда ответят на мой запрос КП?",
+    "count": 6
+   },
+   {
+    "id": "kb:order_as_company",
+    "title": "Какие данные нужны для заказа на юридическое лицо?",
+    "count": 6
+   },
+   {
+    "id": "kb:pay_invoice_lk",
+    "title": "Как оплатить выставленный счет в личном кабинете?",
+    "count": 6
+   },
+   {
+    "id": "kb:subscription_payment",
+    "title": "Оплатили подписку, когда она восстановится?",
+    "count": 6
+   },
+   {
+    "id": "kb:seller_entity",
+    "title": "От какого юрлица выставляете документы?",
+    "count": 5
+   },
+   {
+    "id": "kb:contract_offer",
+    "title": "Можно к счету приложить договор?",
+    "count": 5
+   },
+   {
+    "id": "kb:foreign_buyer",
+    "title": "Можно купить из Казахстана?",
+    "count": 4
+   },
+   {
+    "id": "kb:private_person_buy",
+    "title": "Может ли физлицо купить лицензию?",
+    "count": 4
+   },
+   {
+    "id": "kb:resale_marketplace",
+    "title": "Можно купить у вас для перепродажи?",
+    "count": 3
    }
   ],
-  "kb_no_answer": 3,
+  "kb_no_answer": 61,
   "kb_no_answer_by_category": {
-   "Счет / КП как документ (с реквизитами)": 3
+   "Скидки / льготы / спецусловия": 4,
+   "Просто цена конкретного товара": 16,
+   "Счет / КП как документ (с реквизитами)": 11,
+   "Доступность вендора (можно ли купить)": 4,
+   "Госзакупки / процедуры": 1,
+   "Прочее (покупка)": 14,
+   "Конфигурация / спецификация": 11
   }
  },
  "followup": {
-  "n": 8,
+  "n": 141,
   "client_text": "rule-based: quantity 10, new licence, 1 year, legal entity",
   "outcomes": {
-   "offer": 5,
-   "question": 1,
-   "handoff": 2
+   "offer": 63,
+   "question": 42,
+   "handoff": 34,
+   "other": 2
   },
-  "closed": 5,
+  "closed": 63,
   "kp": 0,
-  "closed_in_two_turns": 29,
-  "closed_in_two_turns_share": 0.725
+  "closed_in_two_turns": 266,
+  "closed_in_two_turns_share": 0.537
  },
  "manager_time": {
   "inputs": {
@@ -250,11 +702,11 @@
    "first_answer_wait_min": 2,
    "source": "task owner, kick-off 2026-11-26"
   },
-  "closed_without_manager": 29,
-  "manager_minutes_saved": 870,
+  "closed_without_manager": 266,
+  "manager_minutes_saved": 7980,
   "formula_minutes": "closed_without_manager × minutes_per_request",
-  "answered_at_once": 33,
-  "wait_minutes_removed": 66,
+  "answered_at_once": 348,
+  "wait_minutes_removed": 696,
   "formula_wait": "answered_at_once × first_answer_wait_min"
  }
 }
