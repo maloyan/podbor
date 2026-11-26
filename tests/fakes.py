@@ -20,6 +20,8 @@ CATEGORIES = [
     {"id": 20, "path": "Безопасность / Защита почты", "n_offers": 1, "n_priced": 1, "n_lines": 1},
     {"id": 30, "path": "Серверное ПО / Почтовые серверы", "n_offers": 2, "n_priced": 1, "n_lines": 1},
     {"id": 40, "path": "Резервное копирование", "n_offers": 2, "n_priced": 2, "n_lines": 2},
+    {"id": 50, "path": "Оборудование / Токены", "n_offers": 1, "n_priced": 1, "n_lines": 1},
+    {"id": 60, "path": "Офисные пакеты", "n_offers": 1, "n_priced": 0, "n_lines": 1},
 ]
 
 LINES = {
@@ -36,31 +38,45 @@ LINES = {
                 "category_id": 30, "is_russian": False, "russian_source": None, "russian_url": None},
     "acronis": {"line_id": "acronis", "title": "Acronis Cyber Protect Standard", "vendor": "Acronis",
                 "category_id": 40, "is_russian": False, "russian_source": None, "russian_url": None},
+    "drweb-pack": {"line_id": "drweb-pack", "title": "Dr.Web Security Space пакет", "vendor": "Doctor Web",
+                   "category_id": 10, "is_russian": True, "russian_source": "реестр отечественного ПО, запись №1328",
+                   "russian_url": "https://reestr.digital.gov.ru/reestr/302136/"},
+    "rutoken": {"line_id": "rutoken", "title": "Рутокен Lite", "vendor": "Актив", "category_id": 50,
+                "is_russian": True, "russian_source": "реестр", "russian_url": None},
+    "r7": {"line_id": "r7", "title": "Р7-Офис Профессиональный", "vendor": "Р7", "category_id": 60,
+           "is_russian": True, "russian_source": "реестр", "russian_url": None},
     "kiber": {"line_id": "kiber", "title": "Кибер Бэкап Стандартный", "vendor": "Киберпротект",
               "category_id": 40, "is_russian": True, "russian_source": "реестр отечественного ПО, запись №4250",
               "russian_url": "https://reestr.digital.gov.ru/reestr/303210/"},
 }
 
 
-def _offer(oid, line_id, name, article, price, band, edition=None, kind="new", term=12, available=True):
+def _offer(oid, line_id, name, article, price, band, edition=None, kind="new", term=12, available=True,
+           unit="per_unit", buyer=None, product_type="software"):
+    qty = band if unit == "per_unit" else (1, 1)
     return {
         "offer_id": oid, "line_id": line_id, "display_name": name, "article": article,
         "price": Decimal(price) if price else None, "available": available,
-        "band_from": band[0], "band_to": band[1], "qty_min": band[0], "qty_max": band[1],
-        "price_unit": "per_unit", "edition": edition, "license_kind": kind, "term_months": term,
-        "org_type": "commercial", "url": f"{SHOP}/offer/{oid}",
+        "band_from": band[0], "band_to": band[1], "qty_min": qty[0], "qty_max": qty[1],
+        "price_unit": unit, "edition": edition, "license_kind": kind, "term_months": term,
+        "org_type": "commercial", "url": f"{SHOP}/offer/{oid}", "buyer": buyer,
+        "buyer_note": "только для юридических лиц" if buyer == "legal" else None,
+        "product_type": product_type,
     }
 
 
 OFFERS = {o["offer_id"]: o for o in [
-    _offer("1001", "kes-std", "Kaspersky Endpoint Security для бизнеса Стандартный, 10-14 узлов, 1 год", "KL4863RAKFS", "3100", (10, 14)),
-    _offer("1002", "kes-std", "Kaspersky Endpoint Security для бизнеса Стандартный, 50-99 узлов, 1 год", "KL4863RAQFS", "2650", (50, 99)),
-    _offer("1003", "kes-std", "Kaspersky Endpoint Security для бизнеса Стандартный, 50-99 узлов, 1 год, продление", "KL4863RAQFR", "1900", (50, 99), kind="renewal"),
+    _offer("1001", "kes-std", "Kaspersky Endpoint Security для бизнеса Стандартный, 10-14 узлов, 1 год", "KL4863RAKFS", "3100", (10, 14), buyer="legal"),
+    _offer("1002", "kes-std", "Kaspersky Endpoint Security для бизнеса Стандартный, 50-99 узлов, 1 год", "KL4863RAQFS", "2650", (50, 99), buyer="legal"),
+    _offer("1003", "kes-std", "Kaspersky Endpoint Security для бизнеса Стандартный, 50-99 узлов, 1 год, продление", "KL4863RAQFR", "1900", (50, 99), kind="renewal", buyer="legal"),
     _offer("2001", "drweb-dss", "Dr.Web Desktop Security Suite, Комплексная защита, 50 ПК, 1 год", "LBW-BC-12M-50-A3", "2400", (50, 50)),
     _offer("3001", "ksms", "Kaspersky Security для почтовых серверов, 50-99 ящиков, 1 год", "KL4313RAQFS", "1250", (50, 99)),
     _offer("4001", "mdaemon", "MDaemon Messaging Server Pro, 50 пользователей", "", None, (1, 1), edition="Pro", term=0),
     _offer("4002", "mdaemon", "MDaemon Messaging Server Enterprise, 50 пользователей", "MD-ENT-50", "98000", (1, 1), edition="Enterprise", term=0),
     _offer("5001", "acronis", "Acronis Cyber Protect Standard Workstation, 1 год", "", "4300", (1, 999)),
+    _offer("2002", "drweb-pack", "Dr.Web Security Space, пакет на 50 пользователей, 1 год", "LBW-PACK-50", "80818.40", (1, 50), unit="per_pack"),
+    _offer("7001", "rutoken", "Рутокен Lite 64КБ, сертифицированный ФСТЭК", "RT-LITE-64", "2190", (None, None), unit="per_pack", product_type="hardware"),
+    _offer("8001", "r7", "Р7-Офис Профессиональный, 1 пользователь, 1 год", "R7-PRO-1", None, (1, 999)),
     _offer("6001", "kiber", "Кибер Бэкап Стандартный для рабочей станции, бессрочная", "KB-WS-STD", "5200", (1, 999), term=0),
 ]}
 
@@ -114,6 +130,14 @@ class FakeCatalog:
         res = []
         for code in codes:
             c = code.lower().rstrip("*")
+            if "*" in code:
+                pat = code.lower()
+                import fnmatch
+                offs = [o for o in OFFERS.values() if o["article"] and fnmatch.fnmatch(o["article"].lower(), pat)]
+                if offs:
+                    res.append({"code": code, "status": "found", "kind": "wildcard", "offers": offs,
+                                "n_matched": len(offs)})
+                    continue
             hit = next((o for o in OFFERS.values() if o["article"] and o["article"].lower().startswith(c)), None)
             if hit:
                 res.append({"code": code, "status": "found", "offer_id": hit["offer_id"], "line_id": hit["line_id"],
@@ -160,14 +184,35 @@ class FakeCatalog:
         kinds = {o["license_kind"] for o in offers}
         if len(offers) > 1 and len(kinds) > 1:
             return {"status": "ambiguous", "offer": None, "open_slots": ["license_kind"], "nearest": {},
-                    "explain": "новая или продление"}
+                    "split_slot": "license_kind", "split_values": sorted(kinds),
+                    "candidates": offers[:4], "explain": "новая или продление"}
         offer = offers[0]
         if offer["price"] is None:
             return {"status": "no_price", "offer": offer, "quantity": quantity, "unit_price": None, "total": None,
                     "open_slots": [], "nearest": {}, "explain": "цена по запросу"}
+        return self.price_offer(offer["offer_id"], quantity)
+
+    def price_offer(self, offer_id, quantity=None):
+        """Price one exact offer (contract of app/catalog Catalog.price_offer)."""
+        self.calls.append(("price_offer", offer_id, quantity))
+        offer = OFFERS.get(str(offer_id))
+        if offer is None:
+            return {"status": "no_match", "offer": None, "explain": "нет такого предложения"}
+        if offer["price"] is None:
+            return {"status": "no_price", "offer": offer, "quantity": quantity, "explain": "цена по запросу"}
         q = quantity or 1
+        covers = None
+        if offer["price_unit"] == "per_pack" and offer["band_to"]:
+            if quantity and quantity > offer["band_to"]:
+                return {"status": "quantity_out_of_band", "offer": offer, "quantity": quantity,
+                        "nearest": {"band": [f'до {offer["band_to"]}']}, "explain": "пакет меньше"}
+            covers, q = offer["band_to"], 1
+        elif offer["price_unit"] == "per_unit" and quantity and not (offer["qty_min"] <= quantity <= offer["qty_max"]):
+            return {"status": "quantity_out_of_band", "offer": offer, "quantity": quantity,
+                    "nearest": {"band": [f'{offer["band_from"]}-{offer["band_to"]}']}, "explain": "вне диапазона"}
         return {"status": "exact", "offer": offer, "quantity": q, "unit_price": offer["price"],
-                "total": offer["price"] * q, "open_slots": [], "nearest": {},
+                "total": offer["price"] * q, "covers": covers or (quantity if offer["price_unit"] == "per_unit" else None),
+                "open_slots": [], "nearest": {},
                 "explain": f'диапазон {offer["band_from"]}-{offer["band_to"]}'}
 
     def get_offer(self, offer_id):

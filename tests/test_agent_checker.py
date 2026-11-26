@@ -142,3 +142,83 @@ def test_brand_like_cyrillic_name_fails():
 
 def test_offer_id_in_text_fails():
     assert not check_answer(ans("Смотрите предложение 1002345."), seen()).ok
+
+
+# ---- wave 2: juror probes that passed the checker before
+def _seen_kes():
+    s = Seen()
+    s.add_offer("1002", name="Kaspersky Endpoint Security для бизнеса Стандартный 50-99 узлов", article="KL4863RAQFS")
+    s.add_words("КриптоПро CSP 5.0")
+    return s
+
+
+def _ans(text, cards=None):
+    return {"text": text, "cards": cards or [], "quick_replies": [], "sources": [], "handoff": False}
+
+
+def test_money_in_words_rejected():
+    r = check_answer(_ans("Это обойдётся в пятьдесят пять тысяч рублей."), _seen_kes())
+    assert not r.ok and any("словами" in e for e in r.errors)
+
+
+def test_small_price_next_to_price_word_rejected():
+    r = check_answer(_ans("Цена за адрес 999, оформим?"), _seen_kes())
+    assert not r.ok and any("999" in e for e in r.errors)
+    assert check_answer(_ans("Цена указана для 50 пользователей.", ["1002"]), _seen_kes()).ok
+    s = _seen_kes()
+    s.add_number(24)
+    assert check_answer(_ans("Лицензия со сроком 24 месяца.", ["1002"]), s).ok  # «цен» inside «лицензия»
+
+
+def test_unseen_version_and_year_rejected():
+    s = _seen_kes()
+    assert not check_answer(_ans("Подойдёт версия 14.2 для вашей сети."), s).ok
+    assert not check_answer(_ans("Есть версия 2027 этого продукта."), s, client_text="есть 2027?").ok
+    assert check_answer(_ans("Есть КриптоПро CSP 5.0."), s).ok
+    # the client's own year may be repeated in a negative sentence
+    assert check_answer(_ans("Версии 2027 в каталоге нет."), s, client_text="нужна версия 2027").ok
+
+
+def test_client_brand_not_confirmed_as_catalog_fact():
+    s = _seen_kes()
+    client = "есть Kaspersky Total Fortress Enterprise 2027?"
+    bad = check_answer(_ans("Kaspersky Total Fortress Enterprise 2027 есть в каталоге."), s, client_text=client)
+    assert not bad.ok and any("Fortress" in e or "Total" in e for e in bad.errors)
+    good = check_answer(_ans("Kaspersky Total Fortress Enterprise в каталоге нет. Есть Kaspersky Endpoint Security."),
+                        s, client_text=client)
+    assert good.ok, good.errors
+
+
+def test_text_makes_no_claims_about_codes():
+    r = check_answer(_ans("Код не совпадает, но позиция верная.", ["1002"]), _seen_kes())
+    assert not r.ok and any("кодах" in e for e in r.errors)
+
+
+def test_card_reference_needs_a_card_and_no_check_elsewhere():
+    s = _seen_kes()
+    assert not check_answer(_ans("Цену смотрите в карточке."), s).ok
+    assert check_answer(_ans("Цена в карточке.", ["1002"]), s).ok
+    assert not check_answer(_ans("Цена в карточке, сверьте её там.", ["1002"]), s).ok
+    assert not check_answer(_ans("В карточке я не вижу срока.", ["1002"]), s).ok
+
+
+def test_price_placeholders():
+    s = _seen_kes()
+    picks = {"1002": {"quantity": 50, "unit_price": "2650", "total": "132500"}}
+    assert check_answer(_ans("Да, {{total:1002}} за 1 год.", ["1002"]), s, picks=picks).ok
+    assert not check_answer(_ans("Да, {{total:1002}} за 1 год."), s, picks=picks).ok  # a price needs its card
+    assert not check_answer(_ans("Да, {{total:9999}} за 1 год."), s, picks=picks).ok
+    assert not check_answer(_ans("Да, {{total:1002}} за 1 год.", ["1002"]), s, picks={}).ok
+
+
+def test_client_name_needs_a_plain_negation():
+    s = _seen_kes()
+    weak = check_answer(_ans("Отдельной редакции «Standard» в данных не указано."), s, client_text="нужен MDaemon Standard")
+    assert not weak.ok
+    assert check_answer(_ans("Редакции Standard в каталоге нет."), s, client_text="нужен Standard").ok
+
+
+def test_vendor_slug_of_a_seen_line_is_known():
+    s = Seen()
+    s.add_line("drweb/комплексная-защита", "Доктор Веб Комплексная защита", "Доктор Веб")
+    assert check_answer(_ans("DrWeb — российский разработчик."), s).ok

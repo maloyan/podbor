@@ -26,6 +26,9 @@ class Reply(BaseModel):
     text: str | None = None
     send_draft: bool = False
     close: bool = False
+    save_to_kb: bool = False      # learning loop: keep this answer as a knowledge base entry
+    question: str | None = None   # the question form of the entry; default = the last client message
+    author: str | None = None     # manager name for the entry; else header X-Manager-Name
 
 
 @router.get("/queue", dependencies=[Depends(require_token)])
@@ -50,7 +53,7 @@ def dialog(request: Request, dialog_id: str):
 
 
 @router.post("/dialogs/{dialog_id}/reply", dependencies=[Depends(require_token)])
-def reply(request: Request, dialog_id: str, body: Reply):
+def reply(request: Request, dialog_id: str, body: Reply, x_manager_name: str | None = Header(default=None)):
     st = _agent(request).store
     d = st.get(dialog_id)
     if not d:
@@ -71,7 +74,21 @@ def reply(request: Request, dialog_id: str, body: Reply):
         raise HTTPException(422, "нужен text или send_draft")
     st.mark_manager_replied(dialog_id)
     st.set_status(dialog_id, "closed" if body.close else "open")
-    return {"ok": True}
+    out: dict = {"ok": True}
+    if body.save_to_kb:
+        answer = body.text or (d["draft"] or {}).get("text")
+        question = (body.question or "").strip() or next(
+            (m["masked"] or m["content"] for m in reversed(st.messages(dialog_id)) if m["role"] == "user"), "")
+        if not answer or not question:
+            raise HTTPException(422, "для базы знаний нужны вопрос и ответ")
+        out["kb_id"] = st.kb_add(question, answer, (body.author or x_manager_name or "менеджер").strip()[:80], dialog_id)
+    return out
+
+
+@router.get("/kb", dependencies=[Depends(require_token)])
+def kb_added(request: Request):
+    """Knowledge base entries added by managers (source: manager, author, date)."""
+    return {"items": _agent(request).store.kb_added()}
 
 
 @router.post("/kp/{kp_id}/approve", dependencies=[Depends(require_token)])
@@ -93,7 +110,14 @@ def unanswered(request: Request):
             items += list(kb_items())
         except Exception:  # optional method of module D
             pass
-    return {"items": items}
+    # the kb module and the store share one table when they share the database: drop the doubles
+    seen, out = set(), []
+    for it in items:
+        key = (it.get("dialog_id"), it.get("question"))
+        if key not in seen:
+            seen.add(key)
+            out.append(it)
+    return {"items": out}
 
 
 @router.get("/stats", dependencies=[Depends(require_token)])

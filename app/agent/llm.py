@@ -103,6 +103,19 @@ class LLMClient:
         self.retries = retries
         self.backoff = backoff
         self._transport = transport
+        self._client: httpx.AsyncClient | None = None
+
+    def client(self) -> httpx.AsyncClient:
+        """One pooled client per process: no TLS handshake per model call."""
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(timeout=self.timeout, transport=self._transport,
+                                             limits=httpx.Limits(max_connections=50, max_keepalive_connections=20))
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None,
                    tool_choice: str | None = None, temperature: float = 0.2,
@@ -123,8 +136,7 @@ class LLMClient:
         t0 = time.monotonic()
         for attempt in range(self.retries + 1):
             try:
-                async with httpx.AsyncClient(timeout=self.timeout, transport=self._transport) as client:
-                    resp = await client.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
+                resp = await self.client().post(f"{self.base_url}/chat/completions", json=body, headers=headers)
                 if resp.status_code == 429 or resp.status_code >= 500:
                     last = LLMError(f"HTTP {resp.status_code}: {resp.text[:200]}")
                 elif resp.status_code >= 400:

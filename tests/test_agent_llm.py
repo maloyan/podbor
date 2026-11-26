@@ -117,3 +117,17 @@ async def test_anthropic_system_prompt_gets_cache_mark_and_reported_cost():
     assert seen["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
     assert seen["messages"][1]["content"] == "ctx"
     assert r.usage.cost == 0.0001 and r.usage.cached == 900
+
+
+async def test_one_shared_http_client():
+    import httpx as _httpx
+    from app.agent.llm import LLMClient as _C
+    ok = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+          "usage": {"prompt_tokens": 10, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": 7}}}
+    c = _C(base_url="http://x", api_key="k", model="m",
+           transport=_httpx.MockTransport(lambda r: _httpx.Response(200, json=ok)))
+    r1 = await c.chat([{"role": "user", "content": "a"}])
+    first = c.client()
+    await c.chat([{"role": "user", "content": "b"}])
+    assert c.client() is first and r1.usage.cached == 7
+    await c.aclose()

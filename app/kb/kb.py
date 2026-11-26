@@ -196,19 +196,25 @@ class KnowledgeBase:
     def _db(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         con = sqlite3.connect(self.db_path)
+        # One shape for the table that app/agent/memory.py also writes in the same database.
         con.execute(
             "CREATE TABLE IF NOT EXISTS unanswered ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, dialog_id TEXT, question TEXT NOT NULL, "
-            "created_at TEXT NOT NULL)"
+            "created_at TEXT, ts REAL)"
         )
+        cols = {r[1] for r in con.execute("PRAGMA table_info(unanswered)").fetchall()}
+        for col, typ in (("question", "TEXT"), ("created_at", "TEXT"), ("ts", "REAL")):
+            if col not in cols:  # an older shape of the table: add the missing column
+                con.execute(f"ALTER TABLE unanswered ADD COLUMN {col} {typ}")
         return con
 
     def log_unanswered(self, dialog_id: str | None, question: str) -> None:
         """Store a question that the knowledge base could not answer."""
         with self._db() as con:
             con.execute(
-                "INSERT INTO unanswered (dialog_id, question, created_at) VALUES (?, ?, ?)",
-                (dialog_id, question, datetime.now(timezone.utc).isoformat(timespec="seconds")),
+                "INSERT INTO unanswered (dialog_id, question, created_at, ts) VALUES (?, ?, ?, ?)",
+                (dialog_id, question, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                 datetime.now(timezone.utc).timestamp()),
             )
         con.close()
 

@@ -55,7 +55,12 @@ def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None) 
         "url": g(d, "url", "shop_url"),
         "quantity": pick.get("quantity"),
         "total": pick.get("total") if price else None,
+        "covers": pick.get("covers"),
     }
+    if pick.get("covers") and g(d, "price_unit") == "per_pack":
+        card["unit"] = f"за пакет на {pick['covers']}"
+    if g(d, "buyer_note"):
+        card["buyer_note"] = g(d, "buyer_note")
     if not price:
         card["note"] = "цену и срок уточнит менеджер"
     return card

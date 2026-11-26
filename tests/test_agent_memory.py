@@ -73,3 +73,63 @@ def test_stats(tmp_path):
     s = st.stats()
     assert s["dialogs"] == 2 and s["handoff"] == 1 and s["handoff_share"] == 0.5
     assert s["tokens_in"] == 100 and abs(s["cost_rub"] - 0.2) < 1e-9
+
+
+# ---- wave 2
+import sqlite3
+
+from app.kb.kb import KnowledgeBase
+
+
+def _old_store_table(path):
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE unanswered (id INTEGER PRIMARY KEY AUTOINCREMENT, dialog_id TEXT, ts REAL, question TEXT)")
+    con.execute("INSERT INTO unanswered(dialog_id, ts, question) VALUES ('d0', 1.0, 'старый вопрос')")
+    con.commit()
+    con.close()
+
+
+def _old_kb_table(path):
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE unanswered (id INTEGER PRIMARY KEY AUTOINCREMENT, dialog_id TEXT, "
+                "question TEXT NOT NULL, created_at TEXT NOT NULL)")
+    con.commit()
+    con.close()
+
+
+def test_unanswered_one_table_for_kb_and_store_any_order(tmp_path):
+    for i, make_old in enumerate((_old_store_table, _old_kb_table, None)):
+        db = tmp_path / f"d{i}.sqlite"
+        if make_old:
+            make_old(db)
+        st = DialogStore(db)
+        kb = KnowledgeBase(db_path=str(db))
+        kb.log_unanswered("d1", "можно ли оплатить биткоинами?")  # raised OperationalError before
+        st.log_unanswered("d2", "есть ли офис в Алматы?")
+        qs = [r["question"] for r in st.unanswered()]
+        assert "можно ли оплатить биткоинами?" in qs and "есть ли офис в Алматы?" in qs
+        assert len(kb.unanswered()) == len(st.unanswered())
+
+
+def test_stats_outcomes_and_closed_without_manager(tmp_path):
+    st = DialogStore(tmp_path / "d.sqlite")
+    ids = {}
+    for name, outcomes, status in [("offer", ["clarify", "offer"], "open"), ("kb", ["kb"], "open"),
+                                   ("open_q", ["clarify"], "open"), ("ho", ["offer", "handoff"], "handoff"),
+                                   ("ref", ["refuse"], "open")]:
+        did = st.create()
+        st.touch(did, turn=True)
+        for o in outcomes:
+            st.set_outcome(did, o)
+        st.set_status(did, status)
+        ids[name] = did
+    s = st.stats()
+    assert s["outcomes"] == {"offer": 1, "kb": 1, "clarify": 1, "handoff": 1, "refuse": 1}
+    assert s["closed_without_manager"] == 3  # offer, kb, refuse; not the open clarify dialog
+
+
+def test_kb_added_search(tmp_path):
+    st = DialogStore(tmp_path / "d.sqlite")
+    st.kb_add("Можно ли оплатить картой физлица счёт для ООО?", "Нет, счёт ООО оплачивает только юрлицо.", "Анна")
+    assert st.kb_added_search("можно оплатить картой физлица счёт ООО")[0]["author"] == "Анна"
+    assert st.kb_added_search("доставка ключей") == []

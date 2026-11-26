@@ -90,11 +90,12 @@ async def test_checker_fails_twice_gives_safe_handoff(tmp_path):
 
 
 async def test_step_limit_gives_safe_answer(tmp_path):
-    script = [[tool("catalog_search", query="почта")] for _ in range(8)]
+    script = [[tool("catalog_search", query="почта")] for _ in range(6)]
     script.append("")  # forced final without tools is empty
     agent, llm = make_agent(tmp_path, script)
     ev = await collect(agent, None, "почта")
-    assert len([s for s in by_type(ev, "step") if s["tool"] == "catalog_search"]) == 8
+    # wave 2: a normal turn is capped at 6 model steps
+    assert len([s for s in by_type(ev, "step") if s["tool"] == "catalog_search"]) == 6
     assert by_type(ev, "answer")[0]["handoff"] is True
 
 

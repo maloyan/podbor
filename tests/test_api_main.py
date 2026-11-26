@@ -96,7 +96,7 @@ def test_manager_auth_queue_reply_stats(setup):
     q = client.get("/api/manager/queue", headers=h).json()
     assert q["dialogs"][0]["id"] == did and q["dialogs"][0]["handoff_reason"] == "скидка"
     full = client.get(f"/api/manager/dialogs/{did}", headers=h).json()
-    assert full["dialog"]["handoff_summary"] == "хочет скидку 20%"
+    assert "хочет скидку 20%" in full["dialog"]["handoff_summary"]
     r = client.post(f"/api/manager/dialogs/{did}/reply", headers=h, json={"text": "Скидку согласуем, пришлите ИНН"})
     assert r.status_code == 200
     msgs = client.get(f"/api/dialogs/{did}").json()["messages"]
@@ -148,3 +148,77 @@ def test_cors_open(setup):
     r = client.options("/api/chat", headers={"Origin": "https://example.com",
                                              "Access-Control-Request-Method": "POST"})
     assert r.headers.get("access-control-allow-origin") in ("*", "https://example.com")
+
+
+# ---- wave 2
+def test_public_dialog_is_masked_manager_sees_raw(setup):
+    client, llm, _ = setup
+    llm.script += [[tool("catalog_search", query="почта mail@x.ru")], {"text": "Сколько ящиков?", "cards": [],
+                    "quick_replies": [], "sources": [], "handoff": False}]
+    events = chat(client, message="почта, мой mail@x.ru")
+    did = dict(events)["done"]["dialog_id"]
+    assert [d for e, d in events if e == "step"][0]["dialog_id"] == did
+    pub = client.get(f"/api/dialogs/{did}").json()
+    assert "mail@x.ru" not in json.dumps(pub, ensure_ascii=False) and pub["masked"] is True
+    raw = client.get(f"/api/dialogs/{did}", headers={"X-Manager-Token": TOKEN}).json()
+    assert raw["messages"][0]["content"] == "почта, мой mail@x.ru"
+
+
+def test_rate_limit_uses_trusted_proxy_ip(setup, monkeypatch):
+    client, llm, _ = setup
+    monkeypatch.setenv("TRUST_PROXY", "1")
+    for i in range(6):
+        llm.script.append({"text": "Чем помочь?", "cards": [], "quick_replies": [], "sources": [], "handoff": False})
+        r = client.post("/api/chat", json={"message": "привет"},
+                        headers={"CF-Connecting-IP": f"10.0.0.{i}", "X-Forwarded-For": "1.1.1.1"})
+        assert r.status_code == 200  # 6 different clients behind one proxy
+    from app.api.main import client_ip
+
+    class R:
+        headers = {"x-forwarded-for": "5.5.5.5, 10.0.0.1"}
+        client = type("C", (), {"host": "127.0.0.1"})()
+    assert client_ip(R()) == "5.5.5.5"
+    monkeypatch.setenv("TRUST_PROXY", "0")
+    assert client_ip(R()) == "127.0.0.1"
+
+
+def test_kb_miss_lands_in_unanswered_with_real_kb(tmp_path, monkeypatch):
+    from app.kb.kb import KnowledgeBase
+    monkeypatch.setenv("MANAGER_TOKEN", TOKEN)
+    db = tmp_path / "d.sqlite"
+    store = DialogStore(db)  # the store creates the table first, as in production
+    llm = ScriptedLLM([[tool("kb_search", query="квантовый телепорт марсианский")],
+                       {"text": "В базе знаний ответа нет, передаю менеджеру.", "cards": [], "quick_replies": [],
+                        "sources": [], "handoff": True}])
+    agent = Agent(llm=llm, catalog=FakeCatalog(), kb=KnowledgeBase(db_path=str(db)), kp_builder=FakeKP(tmp_path),
+                  store=store, log_dir=tmp_path / "logs")
+    web = tmp_path / "web"
+    web.mkdir()
+    client = TestClient(create_app(agent=agent, web_dir=web))
+    events = chat(client, message="квантовый телепорт марсианский?")
+    steps = [d for e, d in events if e == "step" and d["tool"] == "kb_search"]
+    assert "сбой" not in steps[0]["result_summary"]
+    items = client.get("/api/manager/unanswered", headers={"X-Manager-Token": TOKEN}).json()["items"]
+    assert [i["question"] for i in items] == ["квантовый телепорт марсианский"]
+
+
+def test_manager_reply_saved_to_kb_answers_next_dialog(setup):
+    client, llm, agent = setup
+    h = {"X-Manager-Token": TOKEN}
+    llm.script += [[tool("handoff", reason="вопрос вне базы", summary="оплата картой физлица за ООО")],
+                   {"text": "Передал менеджеру, он ответит здесь.", "cards": [], "quick_replies": [],
+                    "sources": [], "handoff": True}]
+    did = dict(chat(client, message="можно ли оплатить счёт ООО картой физлица?"))["done"]["dialog_id"]
+    r = client.post(f"/api/manager/dialogs/{did}/reply", headers=h,
+                    json={"text": "Нет, счёт ООО оплачивает только организация со своего счёта.", "save_to_kb": True,
+                          "author": "Анна"})
+    assert r.json()["kb_id"] == 1
+    items = client.get("/api/manager/kb", headers=h).json()["items"]
+    assert items[0]["author"] == "Анна" and items[0]["source"] == "manager"
+    assert items[0]["question"] == "можно ли оплатить счёт ООО картой физлица?"
+    llm.script += [[tool("kb_search", query="можно ли оплатить счёт ООО картой физлица")],
+                   {"text": "Нет, счёт ООО оплачивает только организация со своего счёта.", "cards": [],
+                    "quick_replies": [], "sources": ["kbm:1"], "handoff": False}]
+    ans = dict(chat(client, message="Можно ли оплатить счёт для ООО картой физлица?"))["answer"]
+    assert ans["sources"][0]["title"].startswith("ответ менеджера от 20")
+    assert client.get("/api/manager/stats", headers=h).json()["kb_added"] == 1

@@ -13,10 +13,10 @@ def ctx(tmp_path, client_text="хочу защитить почту"):
                        dialog_id=did, seen=Seen(), picks={}, client_text=client_text)
 
 
-def test_eight_tools_with_schemas():
+def test_ten_tools_with_schemas():
     names = [t["function"]["name"] for t in TOOL_SCHEMAS]
-    assert names == ["catalog_search", "lookup_list", "line_variants", "pick_offer", "find_analogs",
-                     "kb_search", "kp_draft", "handoff"]
+    assert names == ["catalog_search", "lookup_list", "line_variants", "pick_offer", "price_offer", "need_variants",
+                     "find_analogs", "kb_search", "kp_draft", "handoff"]
     for t in TOOL_SCHEMAS:
         assert t["type"] == "function" and t["function"]["parameters"]["type"] == "object"
 
@@ -87,7 +87,8 @@ async def test_lookup_list(tmp_path):
     c = ctx(tmp_path)
     r = await run_tool("lookup_list", {"items": ["kl4863raq*", "нет такого"]}, c)
     items = json.loads(r.content)["items"]
-    assert items[0]["status"] == "found" and items[1]["status"] == "not_found"
+    assert items[0]["status"] == "candidates" and items[1]["status"] == "not_found"
+    assert {o["offer_id"] for o in items[0]["offers"]} == {"1002", "1003"}
 
 
 async def test_kp_draft_needs_consent(tmp_path):
@@ -143,3 +144,118 @@ async def test_kb_error_retries_with_clean_query(tmp_path):
     c.kb = PickyKB()
     r = await run_tool("kb_search", {"query": "Dr.Web доставка лицензий"}, c)
     assert json.loads(r.content)["entries"]
+
+
+# ---- wave 2
+async def test_kp_rows_come_from_the_stored_pick_of_a_pack(tmp_path):
+    """A pack of 50 at 80,818.40 must stay 1 × 80,818.40 in the КП, whatever quantity the model sends."""
+    c = ctx(tmp_path, client_text="да, оформите КП")
+    pr = json.loads((await run_tool("price_offer", {"offer_id": "2002", "quantity": 50}, c)).content)
+    assert pr["status"] == "exact" and pr["quantity"] == 1 and pr["covers"] == 50 and pr["total"] == 80818.4
+    r = await run_tool("kp_draft", {"items": [{"offer_id": "2002", "quantity": 50}]}, c)
+    assert json.loads(r.content)["status"] == "draft"
+    row = c.kp_builder.calls[0]["items"][0]
+    assert row["quantity"] == 1 and str(row["price"]) == "80818.40" and str(row["total"]) == "80818.40"
+    # a different quantity must go through price_offer first
+    r = await run_tool("kp_draft", {"items": [{"offer_id": "2002", "quantity": 70}]}, c)
+    assert "price_offer" in json.loads(r.content)["error"]
+    # offer ids only is the normal form
+    r = await run_tool("kp_draft", {"items": ["2002"]}, c)
+    assert json.loads(r.content)["status"] == "draft"
+
+
+async def test_kp_refuses_unpriced_and_mismatched_totals(tmp_path):
+    c = ctx(tmp_path, client_text="да, КП")
+    c.seen.add_offer("1002")
+    r = await run_tool("kp_draft", {"items": ["1002"]}, c)
+    assert "сначала" in json.loads(r.content)["error"].lower()
+    await run_tool("price_offer", {"offer_id": "1002", "quantity": 60}, c)
+    c.picks["1002"]["total"] = "999999"  # a corrupted pick must not reach the PDF
+    r = await run_tool("kp_draft", {"items": ["1002"]}, c)
+    assert "не равен" in json.loads(r.content)["error"] and not c.kp_builder.calls
+
+
+async def test_hardware_quantity_100_is_price_times_100(tmp_path):
+    c = ctx(tmp_path, client_text="да, КП")
+    pr = json.loads((await run_tool("price_offer", {"offer_id": "7001", "quantity": 100}, c)).content)
+    assert pr["quantity"] == 100 and pr["total"] == 219000
+    await run_tool("kp_draft", {"items": ["7001"]}, c)
+    row = c.kp_builder.calls[0]["items"][0]
+    assert row["quantity"] == 100 and str(row["total"]) == "219000"
+
+
+async def test_lookup_list_prices_each_exact_item(tmp_path):
+    c = ctx(tmp_path)
+    r = await run_tool("lookup_list", {"items": [{"code": "KL4863RAQFS", "quantity": 60},
+                                                 {"code": "LBW-PACK-50", "quantity": 50},
+                                                 {"code": "kl4863ra*", "quantity": 60},
+                                                 {"code": "R7-PRO-1", "quantity": 3},
+                                                 {"code": "нет такого"}]}, c)
+    items = json.loads(r.content)["items"]
+    assert [i["status"] for i in items] == ["priced", "priced", "candidates", "no_price", "not_found"]
+    assert items[0]["total"] == 159000 and items[1]["quantity"] == 1
+    assert c.picks["1002"]["quantity"] == 60 and c.picks["2002"]["covers"] == 50
+    assert {"1002", "2002", "8001"} <= set(c.list_cards)
+
+
+async def test_repeated_ambiguous_pick_is_blocked(tmp_path):
+    c = ctx(tmp_path)
+    args = {"line_id": "kes-std", "quantity": 60}
+    first = json.loads((await run_tool("pick_offer", args, c)).content)
+    assert first["status"] == "ambiguous" and first["split_slot"] == "license_kind"
+    assert c.split["slot"] == "license_kind"
+    again = json.loads((await run_tool("pick_offer", args, c)).content)
+    assert "не повторяй" in again["error"]
+    await run_tool("pick_offer", {"line_id": "mdaemon", "slots": {"edition": "Standard"}}, c)
+    stop = json.loads((await run_tool("pick_offer", {"line_id": "acronis", "quantity": 5}, c)).content)
+    assert "остановись" in stop["error"]
+
+
+async def test_no_match_records_absent_value(tmp_path):
+    c = ctx(tmp_path)
+    r = json.loads((await run_tool("pick_offer", {"line_id": "mdaemon", "slots": {"edition": "Standard"}}, c)).content)
+    assert r["status"] == "no_match" and c.absent == ["edition=Standard"]
+
+
+async def test_line_variants_skipped_after_exact(tmp_path):
+    c = ctx(tmp_path)
+    await run_tool("pick_offer", {"line_id": "kes-std", "quantity": 60, "slots": {"license_kind": "new"}}, c)
+    n = len(c.catalog.calls)
+    r = json.loads((await run_tool("line_variants", {"line_id": "kes-std"}, c)).content)
+    assert "не нужен" in r["note"] and len(c.catalog.calls) == n
+
+
+async def test_need_variants_two_priced_vendors(tmp_path):
+    c = ctx(tmp_path)
+    first = json.loads((await run_tool("need_variants", {"category_ids": [10], "quantity": 50}, c)).content)
+    assert "вопрос" in first["error"]  # one clarifying question comes first
+    c.dialog_slots = {"questions_asked": 1}
+    r = json.loads((await run_tool("need_variants", {"category_ids": [10], "quantity": 50}, c)).content)
+    vs = r["variants"]
+    assert len(vs) == 2 and all(v["status"] == "exact" for v in vs)
+    assert len({v["offer"]["name"].split()[0] for v in vs}) == 2
+    assert set(c.variant_ids) <= set(c.picks)
+
+
+async def test_handoff_rejects_negative_reason_and_builds_summary(tmp_path):
+    c = ctx(tmp_path, client_text="а скидку дадите?")
+    r = json.loads((await run_tool("handoff", {"reason": "менеджер не требуется", "summary": "-"}, c)).content)
+    assert "error" in r and c.store.get(c.dialog_id)["status"] == "open"
+    c.dialog_slots = {"need": "защита почты", "quantity": 50}
+    await run_tool("price_offer", {"offer_id": "1002", "quantity": 50}, c)
+    await run_tool("handoff", {"reason": "скидка", "summary": "просит скидку"}, c)
+    summ = c.store.get(c.dialog_id)["handoff_summary"]
+    assert "Потребность: защита почты" in summ and "quantity=50" in summ
+    assert "132500" in summ and "Открытый вопрос клиента: а скидку дадите?" in summ
+
+
+async def test_line_variants_uses_family_variants_when_present(tmp_path):
+    c = ctx(tmp_path)
+    called = []
+    c.catalog.family_variants = lambda lid, **sl: called.append(lid) or {
+        "line": {"line_id": lid, "title": "MDaemon"}, "dimensions": {"term_months": [12, 24, 36]},
+        "open_slots": ["term_months"], "offers": [], "n_offers": 135, "n_priced": 100,
+        "lines_used": ["mdaemon", "mdaemon-ms"]}
+    r = json.loads((await run_tool("line_variants", {"line_id": "mdaemon"}, c)).content)
+    assert called == ["mdaemon"] and r["dimensions"]["term_months"] == [12, 24, 36]
+    assert "mdaemon-ms" in c.seen.line_ids

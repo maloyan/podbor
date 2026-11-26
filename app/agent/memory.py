@@ -6,7 +6,9 @@ both, because each tool call is a step and each answer is a message.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -14,7 +16,31 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from app.agent.checker import Seen
+from app.agent.checker import Seen, norm_tokens
+
+# Columns added after the first release: (table, column, type). Added with ALTER TABLE when missing.
+MIGRATIONS = [
+    ("dialogs", "summary_n", "INTEGER DEFAULT 0"),
+    ("dialogs", "outcome", "TEXT"),
+    ("steps", "tokens_cached", "INTEGER DEFAULT 0"),
+    ("unanswered", "question", "TEXT"),
+    ("unanswered", "created_at", "TEXT"),
+    ("unanswered", "ts", "REAL"),
+]
+OUTCOMES = ("offer", "kb", "clarify", "handoff", "refuse")
+
+
+def migrate(db: sqlite3.Connection) -> None:
+    """Bring old tables to the current shape. Safe to run on every start."""
+    for table, col, typ in MIGRATIONS:
+        cols = {r[1] for r in db.execute(f"PRAGMA table_info({table})").fetchall()}
+        if cols and col not in cols:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    db.commit()
+
+
+def now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS dialogs (
@@ -36,7 +62,11 @@ CREATE TABLE IF NOT EXISTS kps (
   id TEXT PRIMARY KEY, dialog_id TEXT, ts REAL, path TEXT, items TEXT, status TEXT DEFAULT 'draft'
 );
 CREATE TABLE IF NOT EXISTS unanswered (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, dialog_id TEXT, ts REAL, question TEXT
+  id INTEGER PRIMARY KEY AUTOINCREMENT, dialog_id TEXT, question TEXT NOT NULL, created_at TEXT, ts REAL
+);
+CREATE TABLE IF NOT EXISTS kb_added (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, answer TEXT NOT NULL, author TEXT,
+  created REAL, dialog_id TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_msg ON messages(dialog_id);
 CREATE INDEX IF NOT EXISTS ix_steps ON steps(dialog_id);
@@ -55,6 +85,7 @@ class DialogStore:
         self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        migrate(self.db)
         self.lock = threading.Lock()
         self.keep_last = keep_last
         self.summary_chars = summary_chars
@@ -133,11 +164,13 @@ class DialogStore:
     def mark_manager_replied(self, dialog_id: str) -> None:
         self._exec("UPDATE dialogs SET manager_replied=1 WHERE id=?", (dialog_id,))
 
-    def add_usage(self, dialog_id: str, calls: int, tokens_in: int, tokens_out: int, cost_rub: float) -> dict:
+    def add_usage(self, dialog_id: str, calls: int, tokens_in: int, tokens_out: int, cost_rub: float,
+                  tokens_cached: int = 0) -> dict:
         u = self.get(dialog_id)["usage"]
         u["calls"] = u.get("calls", 0) + calls
         u["tokens_in"] = u.get("tokens_in", 0) + tokens_in
         u["tokens_out"] = u.get("tokens_out", 0) + tokens_out
+        u["tokens_cached"] = u.get("tokens_cached", 0) + tokens_cached
         u["cost_rub"] = u.get("cost_rub", 0.0) + cost_rub
         self._exec("UPDATE dialogs SET usage=? WHERE id=?", (_j(u), dialog_id))
         return u
@@ -161,13 +194,11 @@ class DialogStore:
         old, recent = msgs[:-self.keep_last] if len(msgs) > self.keep_last else [], msgs[-self.keep_last:]
         summary = ""
         if old:
-            parts = []
-            for m in old:
-                who = {"user": "Клиент", "assistant": "Агент", "manager": "Менеджер"}[m["role"]]
-                text = (m["masked"] if m["role"] == "user" else m["content"]) or ""
-                parts.append(f"{who}: {text[:200]}")
-            summary = " | ".join(parts)[-self.summary_chars:]
-            self._exec("UPDATE dialogs SET summary=? WHERE id=?", (summary, dialog_id))
+            row = self._rows("SELECT summary, summary_n FROM dialogs WHERE id=?", (dialog_id,))[0]
+            if row["summary_n"] and row["summary_n"] >= len(old) and row["summary"]:
+                summary = row["summary"]  # the model-written rolling summary covers all old messages
+            else:
+                summary = self.fallback_summary(old)
         out = []
         for m in recent:
             if m["role"] == "user":
@@ -180,18 +211,82 @@ class DialogStore:
                 out.append({"role": "assistant", "content": m["content"] + extra})
         return summary, out
 
+    @staticmethod
+    def transcript(msgs: list[dict], chars: int = 200) -> list[str]:
+        parts = []
+        for m in msgs:
+            who = {"user": "Клиент", "assistant": "Агент", "manager": "Менеджер"}[m["role"]]
+            text = (m["masked"] if m["role"] == "user" else m["content"]) or ""
+            cards = (m.get("meta") or {}).get("cards") or []
+            parts.append(f"{who}: {text[:chars]}" + (f" [карточки: {', '.join(cards)}]" if cards else ""))
+        return parts
+
+    def fallback_summary(self, old: list[dict]) -> str:
+        """Code summary when the model summary is missing or failed."""
+        return " | ".join(self.transcript(old))[-self.summary_chars:]
+
+    def old_messages(self, dialog_id: str) -> tuple[list[dict], int]:
+        """(messages older than the kept window, how many of them the stored summary covers)."""
+        msgs = [m for m in self.messages(dialog_id) if m["role"] in ("user", "assistant", "manager")]
+        old = msgs[:-self.keep_last] if len(msgs) > self.keep_last else []
+        row = self._rows("SELECT summary_n FROM dialogs WHERE id=?", (dialog_id,))
+        return old, int(row[0]["summary_n"] or 0) if row else 0
+
+    def set_summary(self, dialog_id: str, summary: str, n: int) -> None:
+        self._exec("UPDATE dialogs SET summary=?, summary_n=? WHERE id=?", (summary, n, dialog_id))
+
+    def set_outcome(self, dialog_id: str, outcome: str) -> None:
+        """Dialog outcome: handoff wins; a clarify answer does not replace an offer, kb or refuse outcome."""
+        rows = self._rows("SELECT outcome FROM dialogs WHERE id=?", (dialog_id,))
+        cur = rows[0]["outcome"] if rows else None
+        if cur == "handoff" or (outcome == "clarify" and cur not in (None, "clarify")):
+            return
+        self._exec("UPDATE dialogs SET outcome=? WHERE id=?", (outcome, dialog_id))
+
+    # learning loop: knowledge base answers written by managers
+    def kb_add(self, question: str, answer: str, author: str | None, dialog_id: str | None = None) -> int:
+        cur = self._exec("INSERT INTO kb_added(question, answer, author, created, dialog_id) VALUES (?,?,?,?,?)",
+                         (question, answer, author, time.time(), dialog_id))
+        return int(cur.lastrowid)
+
+    def kb_added(self, limit: int = 500) -> list[dict]:
+        rows = self._rows("SELECT id, question, answer, author, created, dialog_id FROM kb_added ORDER BY id DESC "
+                          "LIMIT ?", (limit,))
+        for r in rows:
+            r["date"] = dt.datetime.fromtimestamp(r["created"]).date().isoformat()
+            r["source"] = "manager"
+        return rows
+
+    def kb_added_search(self, query: str, k: int = 2, threshold: float = 0.6) -> list[dict]:
+        """Token-stem overlap of the query with the stored questions."""
+        def stems(t: str) -> set[str]:
+            return {w[:5] for w in norm_tokens(t) if len(w) >= 3}
+        q = stems(query)
+        if not q:
+            return []
+        hits = []
+        for e in self.kb_added():
+            eq = stems(e["question"])
+            if not eq:
+                continue
+            score = len(q & eq) / max(len(q), len(eq))
+            if score >= threshold:
+                hits.append((score, e))
+        hits.sort(key=lambda x: -x[0])
+        return [e for _, e in hits[:k]]
+
     # steps
     def add_step(self, dialog_id: str, turn: int, n: int, tool: str, args: dict, result_summary: str,
                  result_size: int = 0, ms: int = 0, tokens_in: int = 0, tokens_out: int = 0,
-                 cost_rub: float = 0.0) -> None:
+                 cost_rub: float = 0.0, tokens_cached: int = 0) -> None:
         self._exec("INSERT INTO steps(dialog_id, ts, turn, n, tool, args, result_summary, result_size, ms, "
-                   "tokens_in, tokens_out, cost_rub) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                   "tokens_in, tokens_out, cost_rub, tokens_cached) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (dialog_id, time.time(), turn, n, tool, _j(args), result_summary, result_size, ms,
-                    tokens_in, tokens_out, cost_rub))
+                    tokens_in, tokens_out, cost_rub, tokens_cached))
 
     def steps(self, dialog_id: str) -> list[dict]:
         rows = self._rows("SELECT turn, n, tool, args, result_summary, result_size, ms, tokens_in, tokens_out, "
-                          "cost_rub, ts FROM steps WHERE dialog_id=? ORDER BY id", (dialog_id,))
+                          "cost_rub, tokens_cached, ts FROM steps WHERE dialog_id=? ORDER BY id", (dialog_id,))
         for r in rows:
             r["args"] = json.loads(r["args"] or "{}")
         return rows
@@ -220,29 +315,40 @@ class DialogStore:
 
     # unanswered questions
     def log_unanswered(self, dialog_id: str, question: str) -> None:
-        self._exec("INSERT INTO unanswered(dialog_id, ts, question) VALUES (?,?,?)",
-                   (dialog_id, time.time(), question))
+        # same shape as app/kb/kb.py writes: both modules share this table in one database
+        self._exec("INSERT INTO unanswered(dialog_id, question, created_at, ts) VALUES (?,?,?,?)",
+                   (dialog_id, question, now_iso(), time.time()))
 
     def unanswered(self, limit: int = 200) -> list[dict]:
-        return self._rows("SELECT dialog_id, ts, question FROM unanswered ORDER BY id DESC LIMIT ?", (limit,))
+        return self._rows("SELECT id, dialog_id, question, created_at, ts FROM unanswered ORDER BY id DESC LIMIT ?",
+                          (limit,))
 
     def stats(self) -> dict:
-        rows = self._rows("SELECT status, usage, turns, busy_ms, manager_replied FROM dialogs")
+        rows = self._rows("SELECT status, usage, turns, busy_ms, manager_replied, outcome FROM dialogs")
         n = len(rows)
-        handoff = sum(1 for r in rows if r["status"] == "handoff" or r["manager_replied"])
+        handoff = sum(1 for r in rows if r["status"] == "handoff" or r["manager_replied"] or r["outcome"] == "handoff")
         usage = [json.loads(r["usage"] or "{}") for r in rows]
         turns = sum(r["turns"] for r in rows)
         active = [r for r in rows if r["turns"]]
+        outcomes = {o: sum(1 for r in active if (r["outcome"] or "clarify") == o) for o in OUTCOMES}
+        # closed with no manager = the dialog ended with an offer, a knowledge base answer or a refusal,
+        # and nobody handed it over; open dialogs that only got questions do not count
+        closed = sum(1 for r in active if r["outcome"] in ("offer", "kb", "refuse")
+                     and r["status"] != "handoff" and not r["manager_replied"])
         return {
             "dialogs": n,
             "handoff": handoff,
             "handoff_share": round(handoff / n, 3) if n else 0.0,
-            "closed_without_manager": sum(1 for r in active if r["status"] != "handoff" and not r["manager_replied"]),
+            "closed_without_manager": closed,
+            "closed_without_manager_share": round(closed / len(active), 3) if active else 0.0,
+            "outcomes": outcomes,
             "turns": turns,
             "avg_turn_ms": int(sum(r["busy_ms"] for r in rows) / turns) if turns else 0,
             "calls": sum(u.get("calls", 0) for u in usage),
             "tokens_in": sum(u.get("tokens_in", 0) for u in usage),
             "tokens_out": sum(u.get("tokens_out", 0) for u in usage),
+            "tokens_cached": sum(u.get("tokens_cached", 0) for u in usage),
             "cost_rub": sum(u.get("cost_rub", 0.0) for u in usage),
             "avg_cost_rub_per_dialog": (sum(u.get("cost_rub", 0.0) for u in usage) / len(active)) if active else 0.0,
+            "kb_added": len(self.kb_added()),
         }

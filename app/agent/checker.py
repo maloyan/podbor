@@ -26,6 +26,12 @@ COMMON_LATIN = {
     "email", "mail", "vpn", "dlp", "edr", "xdr", "siem", "crm", "erp", "api", "pdf", "saas", "cloud", "web",
     "windows", "linux", "macos", "mac", "android", "ios", "server", "online", "store", "softline",
     "id", "it", "ok", "usb", "ssd", "hdd", "cpu", "ram", "nas", "smb", "ad", "ldap", "sso", "pro",
+    # infrastructure words the agent asks about (not catalog facts)
+    "exchange", "outlook", "gmail", "google", "yandex", "vmware", "hyper", "docker", "kubernetes", "smtp", "imap",
+    "pop3", "sql", "active", "directory",
+    # slot codes of the tools; the server turns them into Russian words in quick replies
+    "new", "renewal", "upgrade", "crossgrade", "support", "subscription", "commercial", "academic", "government",
+    "nonprofit", "home",
 }
 COMMON_CYR = {
     "вы", "вас", "вам", "ваш", "ваша", "ваше", "ваши", "вашей", "вашего", "вами", "россия", "российский",
@@ -46,10 +52,44 @@ LATIN_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9+]*")
 CYR_CAP_RE = re.compile(r"\b([А-ЯЁ0-9][а-яё0-9\-]*[А-ЯЁ0-9][А-Яа-яЁё0-9\-]*)")
 QUOTE_RE = re.compile(r"«([^»]{2,80})»")
 TOKEN_RE = re.compile(r"[a-zа-я0-9]+")
+# placeholders that the server fills from the stored picks and the catalog: {{price:ID}} {{total:ID}} ...
+PH_RE = re.compile(r"\{\{\s*(price|total|name|qty|covers)\s*:\s*([\w\-]+)\s*\}\}")
+_NUMW = (r"(?:одн\w*|один|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|\w+надцать|двадцать|тридцать|"
+         r"сорок|пятьдесят|шестьдесят|семьдесят|восемьдесят|девяносто|сто|двести|триста|четыреста|\w+сот|"
+         r"тысяч\w*|полтор\w*|миллион\w*|миллиард\w*)")
+MONEY_WORDS_RE = re.compile(rf"\b{_NUMW}(?:\s+(?:{_NUMW}|и))*\s+(?:руб\w*|₽|доллар\w*|евро)", re.IGNORECASE)
+_UNIT_AFTER = (r"(?:узл|пользоват|шт|лиценз|рабоч|пк|сотрудник|мес|год|лет|ящик|устр|чел|компьютер|мест|сервер|"
+               r"ядр|процесс|адрес|%|-|х\b|x\b)")
+PRICE_NUM_RE = re.compile(
+    r"(?<![а-яёa-z])(?:цен\w*|стоимост\w*|стоит|стоят|сумм\w*|итог\w*)[^.?!\d{}]{0,25}?"
+    r"(\d+(?:[  ]\d{3})*(?:[.,]\d+)?)(?!\d|[.,]\d)" rf"(?!\s*{_UNIT_AFTER})", re.IGNORECASE)
+VERSION_RE = re.compile(r"(?<![\w.,])(\d{1,2}\.\d{1,2}(?:\.\d+)?)(?![\w]|[.,]\d)|(?<![\w.,])((?:19|20)\d{2})(?![\w.,]?\d)")
+CODE_CLAIM_RE = re.compile(
+    r"(артикул\w*|\bкод\w*)[^.?!]{0,40}(совпада|\bверн|неверн|ошиб|отлича|правильн|опечат|не\s+тот)"
+    r"|(опечатк\w*|ошибк\w*)[^.?!]{0,25}(артикул|\bкод)", re.IGNORECASE)
+CARD_REF_RE = re.compile(r"в\s+карточк|смотрите\s+в|сверьте", re.IGNORECASE)
+ELSEWHERE_RE = re.compile(
+    r"сверьте|проверьте\s+(?:на\s+сайте|там|в\s+карточк)|уточните\s+на\s+сайте|\bя\s+не\s+вижу|"
+    r"не\s+вижу\s+в\s+карточк|в\s+карточке\s+(?:я\s+)?не\s+(?:вижу|указан)", re.IGNORECASE)
+# a plain statement that a thing is absent: the client's own names may be repeated only with it
+STRONG_NEG_RE = re.compile(r"\bнет\b|\bне\s+(?:найд\w*|нашл\w*|продаётся|продается|продаются|бывает|существует|"
+                           r"выпуска\w*|предлага\w*|поставля\w*)|отсутству\w*|\bни\s+одн", re.IGNORECASE)
+NEG_RE = re.compile(r"\b(нет|не|ни|отсутству\w*|без|нельзя|только|вместо)\b", re.IGNORECASE)
+SOURCE_ID_RE = re.compile(r"\b(?:ru|kb|kbm|offer):[\w/\-+.а-яё]+", re.IGNORECASE)
+SOFT_CARD_REF = ("{where}: ссылка на карточку, но карточек в ответе нет: добавь карточку в cards "
+                 "или назови цену плейсхолдером")
+SOFT_ELSEWHERE = "{where}: не отправляй клиента проверять самому («сверьте», «не вижу»): дай факт из инструментов"
+SENT_RE = re.compile(r"(?:[^.!?\n]|(?<=\d)[.,](?=\d))+[.!?]*")
 # Cyrillic spellings of Latin vendor names: a seen Latin token also allows these stems.
 ALIASES = {"kaspersky": ["каспе"], "web": ["веб"], "dr": ["доктор"], "microsoft": ["майкр"],
            "acronis": ["акрон"], "mdaemon": ["мдэмо", "эмдэм"], "eset": ["есет"], "cisco": ["циско"],
            "astra": ["астра"], "linux": ["линук"], "myoffice": ["мойоф"], "office": ["офис"]}
+
+
+# Latin spellings of Cyrillic vendor names: a seen Cyrillic stem also allows these words.
+REVERSE_ALIASES = {"докто": ["doctor", "drweb"], "каспе": ["kaspersky"], "майкр": ["microsoft"],
+                   "акрон": ["acronis"], "астра": ["astra"], "мойоф": ["myoffice"], "аскон": ["ascon"],
+                   "актив": ["aktiv", "rutoken"], "руток": ["rutoken"], "крипт": ["cryptopro"]}
 
 
 def vocab_of(text: str) -> set[str]:
@@ -79,11 +119,15 @@ class Seen:
     articles: set[str] = field(default_factory=set)
     vocab: set[str] = field(default_factory=set)
     numbers: set[str] = field(default_factory=set)
+    versions: set[str] = field(default_factory=set)
 
     def add_words(self, text: str | None) -> None:
+        for m in re.finditer(r"\d+(?:[.,]\d+)+", str(text or "")):
+            self.versions.add(m.group(0).replace(",", "."))
         for t in norm_tokens(text or ""):
             self.vocab.add(_stem(t))
             self.vocab.update(ALIASES.get(t, []))
+            self.vocab.update(REVERSE_ALIASES.get(_stem(t), []))
             if t.isdigit():
                 self.numbers.add(t)
 
@@ -106,6 +150,10 @@ class Seen:
 
     def add_line(self, line_id: str, title: str | None = None, vendor: str | None = None) -> None:
         self.line_ids.add(str(line_id))
+        if "/" in str(line_id):  # the vendor slug of the line id («drweb/…», «kaspersky/…») names the vendor
+            slug = str(line_id).split("/", 1)[0]
+            self.add_words(slug.replace("-", " "))
+            self.vocab.add(slug.replace("-", "").lower())
         self.add_words(title)
         self.add_words(vendor)
 
@@ -116,7 +164,8 @@ class Seen:
     def to_json(self) -> str:
         return json.dumps({"offer_ids": sorted(self.offer_ids), "line_ids": sorted(self.line_ids),
                            "sources": self.sources, "articles": sorted(self.articles),
-                           "vocab": sorted(self.vocab), "numbers": sorted(self.numbers)}, ensure_ascii=False)
+                           "vocab": sorted(self.vocab), "numbers": sorted(self.numbers),
+                           "versions": sorted(self.versions)}, ensure_ascii=False)
 
     @classmethod
     def from_json(cls, raw: str | None) -> "Seen":
@@ -124,7 +173,8 @@ class Seen:
             return cls()
         d = json.loads(raw)
         return cls(set(d.get("offer_ids", [])), set(d.get("line_ids", [])), d.get("sources", {}),
-                   set(d.get("articles", [])), set(d.get("vocab", [])), set(d.get("numbers", [])))
+                   set(d.get("articles", [])), set(d.get("vocab", [])), set(d.get("numbers", [])),
+                   set(d.get("versions", [])))
 
 
 @dataclass
@@ -132,6 +182,7 @@ class CheckResult:
     ok: bool
     answer: dict | None
     errors: list[str]
+    soft: list[str] = field(default_factory=list)  # errors that the server can fix by deleting a sentence
 
 
 def parse_final(raw: str | dict | None) -> tuple[dict | None, str | None]:
@@ -158,10 +209,56 @@ def parse_final(raw: str | dict | None) -> tuple[dict | None, str | None]:
     return d, None
 
 
-def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str) -> list[str]:
+def _sentences(text: str) -> list[tuple[str, bool]]:
+    """(sentence, soft) pairs; soft = a question or a negative sentence, where client words may be repeated."""
+    out = []
+    for m in SENT_RE.finditer(text):
+        sent = m.group(0)
+        out.append((sent, "?" in sent or bool(STRONG_NEG_RE.search(sent))))
+    return out
+
+
+def _names_errors(sent: str, known: set[str], where: str) -> list[str]:
     errors = []
+    for m in LATIN_WORD_RE.finditer(sent):
+        for tok in norm_tokens(m.group(0)):
+            if len(tok) < 3 or tok.isdigit() or tok in COMMON_LATIN:
+                continue
+            if tok not in known:
+                errors.append(f"{where}: название «{m.group(0)}» не найдено в результатах инструментов "
+                              f"(если клиент назвал то, чего нет в каталоге, скажи прямо: «… в каталоге нет»)")
+                break
+    for m in CYR_CAP_RE.finditer(sent):
+        word = m.group(1)
+        if word.isupper() and len(word) <= 5 and not re.search(r"\d", word):
+            continue  # abbreviation: НДС, СЭД, СУБД, ВКС
+        toks = norm_tokens(word)
+        if all(t in COMMON_CYR or _stem(t) in known or t.isdigit() for t in toks):
+            continue
+        errors.append(f"{where}: название «{word}» не найдено в результатах инструментов")
+    for m in QUOTE_RE.finditer(sent):
+        span = m.group(1)
+        if not span[:1].isupper():
+            continue
+        toks = [t for t in norm_tokens(span) if len(t) >= 3]
+        if toks and not all(t in COMMON_CYR or t in COMMON_LATIN or _stem(t) in known for t in toks):
+            errors.append(f"{where}: название «{span}» не найдено в результатах инструментов")
+    return errors
+
+
+def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
+                base_vocab: set[str] | None = None, n_cards: int = 0) -> list[str]:
+    errors = []
+    text = PH_RE.sub(" ", text)
     for m in MONEY_RE.finditer(text):
-        errors.append(f"{where}: похоже на сумму денег «{m.group(0).strip()}» (цены показывает карточка)")
+        errors.append(f"{where}: похоже на сумму денег «{m.group(0).strip()}» (цену пиши плейсхолдером {{{{price:ID}}}} или {{{{total:ID}}}})")
+    for m in MONEY_WORDS_RE.finditer(text):
+        errors.append(f"{where}: сумма словами «{m.group(0).strip()}» (цену пиши только плейсхолдером)")
+    for m in PRICE_NUM_RE.finditer(text):
+        if re.search(r"[A-Za-zА-Яа-яЁё]\s*$", text[max(0, m.start(1) - 3):m.start(1)]) and \
+                re.sub(r"\D", "", m.group(1)) in seen.numbers:
+            continue  # a number inside a product name: «Microsoft 365», «Windows 11»
+        errors.append(f"{where}: число «{m.group(1)}» рядом со словом о цене (цену пиши только плейсхолдером)")
     allowed_numbers = seen.numbers | {t for t in client_vocab if t.isdigit()}
     for m in BIGNUM_RE.finditer(text):
         num = re.sub(r"\D", "", m.group(0))
@@ -178,33 +275,29 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str) -> li
             parts = norm_tokens(tok)
             if not all(_stem(p) in seen.vocab for p in parts):
                 errors.append(f"{where}: «{tok}» похоже на артикул или код, которого нет в результатах")
-    known = seen.vocab | client_vocab
-    for m in LATIN_WORD_RE.finditer(text):
-        for tok in norm_tokens(m.group(0)):
-            if len(tok) < 3 or tok.isdigit() or tok in COMMON_LATIN:
-                continue
-            if tok not in known:
-                errors.append(f"{where}: название «{m.group(0)}» не найдено в результатах инструментов")
-                break
-    for m in CYR_CAP_RE.finditer(text):
-        word = m.group(1)
-        if word.isupper() and len(word) <= 5 and not re.search(r"\d", word):
-            continue  # abbreviation: НДС, СЭД, СУБД, ВКС
-        toks = norm_tokens(word)
-        if all(t in COMMON_CYR or _stem(t) in known or t.isdigit() for t in toks):
-            continue
-        errors.append(f"{where}: название «{word}» не найдено в результатах инструментов")
-    for m in QUOTE_RE.finditer(text):
-        span = m.group(1)
-        if not span[:1].isupper():
-            continue
-        toks = [t for t in norm_tokens(span) if len(t) >= 3]
-        if toks and not all(t in COMMON_CYR or t in COMMON_LATIN or _stem(t) in known for t in toks):
-            errors.append(f"{where}: название «{span}» не найдено в результатах инструментов")
+    if CODE_CLAIM_RE.search(text):
+        errors.append(f"{where}: не пиши об артикулах и кодах (совпадает, опечатка и т. п.): их показывает карточка")
+    if ELSEWHERE_RE.search(text):
+        errors.append(SOFT_ELSEWHERE.format(where=where))
+    elif not n_cards and CARD_REF_RE.search(text):
+        errors.append(SOFT_CARD_REF.format(where=where))
+    if SOURCE_ID_RE.search(text):
+        errors.append(f"{where}: id источника в тексте («{SOURCE_ID_RE.search(text).group(0)}»): источники идут в "
+                      f"sources, в тексте пиши словами")
+    tool_known = seen.vocab | {t for t in (base_vocab or set()) if not t.isdigit()}
+    client_known = tool_known | client_vocab
+    for sent, soft in _sentences(text):
+        errors += _names_errors(sent, client_known if soft else tool_known, where)
+        for m in VERSION_RE.finditer(sent):
+            ver = m.group(1) or m.group(2)
+            ok = ver in seen.versions if m.group(1) else ver in seen.numbers
+            if not ok and not soft:
+                errors.append(f"{where}: версия или год «{ver}» не из результатов инструментов")
     return list(dict.fromkeys(errors))
 
 
-def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab: set[str] | None = None) -> CheckResult:
+def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab: set[str] | None = None,
+                 picks: dict | None = None) -> CheckResult:
     """Validate the final answer. Returns the normalised answer or the list of errors."""
     d, err = parse_final(raw)
     if err:
@@ -241,13 +334,27 @@ def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab:
         if s not in seen.sources:
             errors.append(f"sources: id «{s}» не приходил из инструментов")
     client_vocab = {_stem(t) for t in norm_tokens(client_text)} | set(norm_tokens(client_text))
-    if base_vocab:  # words of the category list and the need map that the prompt shows
-        client_vocab |= {t for t in base_vocab if not t.isdigit()}
-    errors += _check_text(text, seen, client_vocab, "text")
+    for m in PH_RE.finditer(text):
+        kind, oid = m.group(1), m.group(2)
+        if oid not in seen.offer_ids:
+            errors.append(f"плейсхолдер {m.group(0)}: id не приходил из инструментов")
+        elif kind in ("price", "total") and oid not in cards:
+            errors.append(f"плейсхолдер {m.group(0)}: цена позиции без карточки; добавь {oid} в cards или убери цену")
+        elif kind in ("total", "qty", "covers") and not (picks or {}).get(oid):
+            errors.append(f"плейсхолдер {m.group(0)}: позиция не посчитана, сначала price_offer или pick_offer")
+    errors += _check_text(text, seen, client_vocab, "text", base_vocab, len(cards))
     for q in qrs:
-        errors += _check_text(q, seen, client_vocab, "quick_replies")
+        errors += _check_text(q, seen, client_vocab, "quick_replies", base_vocab, len(cards))
     slots = d.get("slots") if isinstance(d.get("slots"), dict) else {}
     answer = {"text": text.strip(), "cards": list(dict.fromkeys(cards))[:6],
               "quick_replies": [q.strip() for q in qrs if q.strip()][:5],
               "sources": list(dict.fromkeys(sources)), "handoff": handoff, "slots": slots}
-    return CheckResult(not errors, answer, errors)
+    soft = [e for e in errors if e in (SOFT_CARD_REF.format(where="text"), SOFT_ELSEWHERE.format(where="text"))]
+    return CheckResult(not errors, answer, errors, soft)
+
+
+def drop_card_refs(text: str) -> str:
+    """Server fix for the soft rule: delete the sentences that point at a card that is not there."""
+    kept = [m.group(0) for m in SENT_RE.finditer(text)
+            if not CARD_REF_RE.search(m.group(0)) and not ELSEWHERE_RE.search(m.group(0))]
+    return "".join(kept).strip() or text
