@@ -1,0 +1,2552 @@
+{
+ "summary": {
+  "feed_date": "2026-11-25 14:12",
+  "offers": 136040,
+  "priced": 55771,
+  "priced_share": 41.0,
+  "available": 44601,
+  "distinct_names": 89632,
+  "vendors": 1232,
+  "categories": 9311,
+  "chat_records": 495,
+  "generated_at": "2026-11-26 16:39",
+  "seconds": 35.9
+ },
+ "findings": {
+  "cut_names": {
+   "count": 24545,
+   "base": 136040,
+   "share": 18.0,
+   "max_name_length": 119,
+   "ends_with_comma": 12044,
+   "ends_with_comma_under_100_chars": 5738,
+   "unclosed_bracket": 13490,
+   "cut_and_110_plus_chars": 16635,
+   "cut_priced": 9587,
+   "cut_name_shared_with_other_offer": 20469,
+   "top_vendors": [
+    [
+     "Zoho Corporation Pvt. Ltd.",
+     6734
+    ],
+    [
+     "Программы и лицензии Microsoft Corporation",
+     1164
+    ],
+    [
+     "Adobe Systems",
+     960
+    ],
+    [
+     "Киберпротект",
+     470
+    ],
+    [
+     "TechSmith Corporation",
+     468
+    ]
+   ],
+   "examples": [
+    {
+     "id": "530865",
+     "name": "SETERE СЕТЕРЕ ПДФ Редактор (базовая версия 1.0, для рабочей станции, Локальная, срочная лицензия для Linux сроком на 12",
+     "vendor": "SETERE",
+     "length": 119
+    },
+    {
+     "id": "505",
+     "name": "Adobe Systems Adobe InCopy CC (лицензии Named license для образовательных организаций),",
+     "vendor": "Adobe Systems",
+     "length": 87
+    },
+    {
+     "id": "42950",
+     "name": "IDM Computer Solutions, Inc. UltraEdit (лицензия для коммерческих организаций),",
+     "vendor": "IDM Computer Solutions, Inc.",
+     "price": "0.00",
+     "sales_notes": "Кол-во от 1 до 24 шт."
+    },
+    {
+     "id": "42951",
+     "name": "IDM Computer Solutions, Inc. UltraEdit (лицензия для коммерческих организаций),",
+     "vendor": "IDM Computer Solutions, Inc.",
+     "price": "0.00",
+     "sales_notes": "Кол-во от 25 до 49 шт."
+    }
+   ],
+   "title": "Названия обрезаны или кончаются запятой",
+   "severity": "высокая",
+   "why": "две разные позиции выглядят одинаково в поиске, в корзине и в КП",
+   "effort": "одно правило в выгрузке"
+  },
+  "empty_article": {
+   "count": 91062,
+   "base": 136040,
+   "share": 66.9,
+   "priced_empty": 10830,
+   "priced_total": 55771,
+   "share_of_priced": 19.4,
+   "top_vendors_priced": [
+    [
+     "АРОС",
+     769
+    ],
+    [
+     "Pointdev",
+     689
+    ],
+    [
+     "КриптоПро",
+     631
+    ],
+    [
+     "MDaemon Technologies, Ltd.",
+     510
+    ],
+    [
+     "IPKozhemyakin",
+     421
+    ]
+   ],
+   "examples": [
+    {
+     "id": "48093",
+     "name": "Iceni Technology Iceni Infix (лицензия Fast, flexible, flawless PDF editing), версия Server",
+     "vendor": "Iceni Technology",
+     "price": "1523654"
+    },
+    {
+     "id": "48094",
+     "name": "Iceni Technology Iceni Infix (лицензия Fast, flexible, flawless PDF editing), версия 7",
+     "vendor": "Iceni Technology",
+     "price": "10247"
+    },
+    {
+     "id": "48096",
+     "name": "Iceni Technology Техподдержка и обновление Industrial strength PDF text and image extraction,",
+     "vendor": "Iceni Technology",
+     "price": "82702"
+    }
+   ],
+   "title": "Пустой артикул (vendorCode)",
+   "severity": "средняя",
+   "why": "в КП нет артикула вендора, поиск по артикулу не находит позицию",
+   "effort": "ввод данных по вендору"
+  },
+  "same_names": {
+   "count": 25932,
+   "base": 136040,
+   "share": 19.1,
+   "name_groups_total": 10928,
+   "offers_in_name_groups": 57336,
+   "band_only_groups": 4174,
+   "band_only_offers": 25932,
+   "kaspersky_endpoint_offers_in_band_only_groups": 383,
+   "identical_groups": 3302,
+   "identical_offers": 11033,
+   "identical_example_ids": [
+    "349262",
+    "349263",
+    "349264",
+    "349265",
+    "349266",
+    "349267",
+    "349268",
+    "349269",
+    "349270",
+    "349271",
+    "349272",
+    "349273"
+   ],
+   "identical_example_name": "Telerik Progress Kendo UI (перекрестное обновление лицензии + ASP.NET, MVC &amp; Core, PHP, JSP Developer с",
+   "hidden_param_groups": 1441,
+   "hidden_param_top": [
+    [
+     "Срок действия",
+     862
+    ],
+    [
+     "Срок техподдержки",
+     171
+    ],
+    [
+     "Тип техподдержки",
+     159
+    ],
+    [
+     "Пользователь",
+     125
+    ],
+    [
+     "Тип лицензии",
+     115
+    ]
+   ],
+   "examples": [
+    {
+     "id": "372903",
+     "name": "Kaspersky Endpoint Security Cloud Professional лицензия на 1 год по количеству рабочих станций/файловых серверов",
+     "vendor": "«Лаборатория Касперского»",
+     "vendorCode": "KL4746RAEFS",
+     "sales_notes": "Кол-во от 5 до 9 шт.",
+     "price": "5502.60"
+    },
+    {
+     "id": "372904",
+     "name": "Kaspersky Endpoint Security Cloud Professional лицензия на 1 год по количеству рабочих станций/файловых серверов",
+     "vendor": "«Лаборатория Касперского»",
+     "vendorCode": "KL4746RAKFS",
+     "sales_notes": "Кол-во от 10 до 14 шт.",
+     "price": "5502.60"
+    },
+    {
+     "id": "372905",
+     "name": "Kaspersky Endpoint Security Cloud Professional лицензия на 1 год по количеству рабочих станций/файловых серверов",
+     "vendor": "«Лаборатория Касперского»",
+     "vendorCode": "KL4746RAMFS",
+     "sales_notes": "Кол-во от 15 до 19 шт.",
+     "price": "5323.50"
+    }
+   ],
+   "title": "Одинаковые названия у разных позиций",
+   "severity": "высокая",
+   "why": "клиент не видит, чем позиции отличаются; диапазон есть только в sales_notes и param",
+   "effort": "одно правило в выгрузке"
+  },
+  "placeholder_params": {
+   "count": 7,
+   "base": 23,
+   "share": null,
+   "params_under_10pct": [
+    {
+     "param": "Компоненты пакетов",
+     "offers_with_param": 127828,
+     "real_values": 0,
+     "real_share": 0.0
+    },
+    {
+     "param": "Модель лицензирования",
+     "offers_with_param": 127828,
+     "real_values": 298,
+     "real_share": 0.2
+    },
+    {
+     "param": "Совместимая архитектура/платформа",
+     "offers_with_param": 127828,
+     "real_values": 1029,
+     "real_share": 0.8
+    },
+    {
+     "param": "Номер записи в реестре отечественного ПО",
+     "offers_with_param": 127828,
+     "real_values": 1208,
+     "real_share": 0.9
+    },
+    {
+     "param": "Сертификаты и стандарты",
+     "offers_with_param": 127828,
+     "real_values": 1108,
+     "real_share": 0.9
+    },
+    {
+     "param": "Лицензионная программа",
+     "offers_with_param": 127828,
+     "real_values": 1863,
+     "real_share": 1.5
+    },
+    {
+     "param": "Версия",
+     "offers_with_param": 127828,
+     "real_values": 2129,
+     "real_share": 1.7
+    }
+   ],
+   "small_params_under_10pct": 20,
+   "version_top_real_values": [
+    [
+     "Standard",
+     485
+    ],
+    [
+     "Enterprise",
+     439
+    ],
+    [
+     "Смоленск",
+     318
+    ],
+    [
+     "Воронеж",
+     287
+    ],
+    [
+     "Орел",
+     168
+    ]
+   ],
+   "user_param_undefined": 106415,
+   "user_param_values": 131314,
+   "user_param_undefined_share": 81.0,
+   "examples": [],
+   "title": "Параметры-заглушки",
+   "severity": "средняя",
+   "why": "фильтры по версии и типу клиента пусты",
+   "effort": "одно правило в выгрузке"
+  },
+  "zero_twins": {
+   "count": 2242,
+   "base": 136040,
+   "share": 1.6,
+   "groups": 350,
+   "zero_available": 0,
+   "top_vendors": [
+    [
+     "Zoho Corporation Pvt. Ltd.",
+     2133
+    ],
+    [
+     "e-iceblue",
+     41
+    ],
+    [
+     "Код безопасности",
+     31
+    ],
+    [
+     "МойОфис",
+     7
+    ],
+    [
+     "АО «Информатика»",
+     6
+    ]
+   ],
+   "examples": [
+    {
+     "id": "440021",
+     "name": "e-iceblue Spire.Doc (подписка), Версия Professional Edition Developer OEM",
+     "vendor": "e-iceblue",
+     "price": "433403",
+     "vendorCode": "300425675"
+    },
+    {
+     "id": "52448",
+     "name": "e-iceblue Spire.Doc (подписка), Версия Professional Edition Developer OEM",
+     "vendor": "e-iceblue",
+     "price": "0.00",
+     "vendorCode": ""
+    },
+    {
+     "id": "440022",
+     "name": "e-iceblue Spire.Doc (подписка), Версия Professional Edition Site OEM",
+     "vendor": "e-iceblue",
+     "price": "1891425",
+     "vendorCode": "300425678"
+    },
+    {
+     "id": "52450",
+     "name": "e-iceblue Spire.Doc (подписка), Версия Professional Edition Site OEM",
+     "vendor": "e-iceblue",
+     "price": "0.00",
+     "vendorCode": ""
+    }
+   ],
+   "title": "Нулевые двойники позиций с ценой",
+   "severity": "средняя",
+   "why": "та же позиция показана и с ценой, и «по запросу»",
+   "effort": "одно правило в выгрузке"
+  },
+  "priced_unavailable": {
+   "count": 11170,
+   "base": 55771,
+   "share": 20.0,
+   "available_without_price": 0,
+   "top_vendors": [
+    [
+     "Zoho Corporation Pvt. Ltd.",
+     8032
+    ],
+    [
+     "IPKozhemyakin",
+     421
+    ],
+    [
+     "/n software inc.",
+     309
+    ],
+    [
+     "Код безопасности",
+     242
+    ],
+    [
+     "Stimulsoft",
+     237
+    ]
+   ],
+   "examples": [
+    {
+     "id": "49718",
+     "name": "Zoho Corporation Pvt. Ltd. Zoho ManageEngine ADManager Plus (бессрочная лицензия Perpetual Standard Single",
+     "vendor": "Zoho Corporation Pvt. Ltd.",
+     "price": "156270"
+    },
+    {
+     "id": "505830",
+     "name": "IPKozhemyakin Mailganer (тариф PRO на 3 месяца), 3000 подписчиков",
+     "vendor": "IPKozhemyakin",
+     "price": "11529"
+    },
+    {
+     "id": "213543",
+     "name": "/n software inc. PayPal Integrator (лицензии), версия Node.js",
+     "vendor": "/n software inc.",
+     "price": "137924"
+    }
+   ],
+   "title": "Цена есть, но available=\"false\"",
+   "severity": "средняя",
+   "why": "флаг противоречит правилу «всё, у чего есть цена, в наличии»; площадки скрывают позицию",
+   "effort": "одно правило в выгрузке"
+  },
+  "oldprice": {
+   "count": 80269,
+   "base": 136040,
+   "share": 59.0,
+   "oldprice_tags": 80301,
+   "oldprice_positive": 32,
+   "oldprice_above_price": 32,
+   "examples": [
+    {
+     "id": "521700",
+     "name": "ITV Интеллект X (лицензии), Профессиональная. Подключение видеокамеры",
+     "vendor": "ITV",
+     "price": "9500",
+     "oldprice": "9975"
+    },
+    {
+     "id": "521705",
+     "name": "ITV Интеллект X (лицензии), Детектор драки",
+     "vendor": "ITV",
+     "price": "49000",
+     "oldprice": "51450"
+    },
+    {
+     "id": "504",
+     "name": "Adobe Systems Adobe InCopy CC (лицензии для коммерческих организаций), лицензия, 12 мес.",
+     "vendor": "Adobe Systems",
+     "oldprice": "0.00"
+    }
+   ],
+   "title": "oldprice = 0",
+   "severity": "низкая",
+   "why": "лишний тег, скидок в фиде фактически нет",
+   "effort": "одно правило в выгрузке"
+  },
+  "russian": {
+   "count": 134832,
+   "base": 136040,
+   "share": 0.9,
+   "registry_filled": 1208,
+   "registry_param_present": 127828,
+   "registry_top_vendors": [
+    [
+     "Группа Астра",
+     960
+    ],
+    [
+     "ООО «ГРАФТЕХ»",
+     68
+    ],
+    [
+     "РОСА",
+     57
+    ],
+    [
+     "АО «НППКТ»",
+     32
+    ],
+    [
+     "РЕД СОФТ",
+     22
+    ]
+   ],
+   "vendors": [
+    {
+     "vendor": "«Лаборатория Касперского»",
+     "offers": 2240,
+     "with_registry_number": 0,
+     "priced": 2179,
+     "in_import_categories": 0
+    },
+    {
+     "vendor": "Доктор Веб",
+     "offers": 3767,
+     "with_registry_number": 0,
+     "priced": 3767,
+     "in_import_categories": 0
+    },
+    {
+     "vendor": "Группа Астра",
+     "offers": 1711,
+     "with_registry_number": 960,
+     "priced": 1711,
+     "in_import_categories": 1337
+    },
+    {
+     "vendor": "РЕД СОФТ",
+     "offers": 190,
+     "with_registry_number": 22,
+     "priced": 190,
+     "in_import_categories": 190
+    },
+    {
+     "vendor": "МойОфис",
+     "offers": 167,
+     "with_registry_number": 0,
+     "priced": 49,
+     "in_import_categories": 167
+    },
+    {
+     "vendor": "АО «Р7»",
+     "offers": 267,
+     "with_registry_number": 0,
+     "priced": 0,
+     "in_import_categories": 267
+    }
+   ],
+   "import_categories": [
+    {
+     "id": 223606,
+     "name": "Российские корпоративные мессенджеры (Импортозамещение)",
+     "offers": 0
+    },
+    {
+     "id": 223608,
+     "name": "Российская IP-телефония (Импортозамещение)",
+     "offers": 0
+    },
+    {
+     "id": 404053,
+     "name": "Российские антивирусы (Импортозамещение)",
+     "offers": 0
+    },
+    {
+     "id": 254755,
+     "name": "Облачные платформы (Импортозамещение)",
+     "offers": 28
+    },
+    {
+     "id": 327029,
+     "name": "Российские решения удаленного доступа (Импортозамещение)",
+     "offers": 71
+    },
+    {
+     "id": 233020,
+     "name": "Российские базы данных (Импортозамещение)",
+     "offers": 140
+    },
+    {
+     "id": 402838,
+     "name": "Системы управления базами данных (Импортозамещение)",
+     "offers": 202
+    },
+    {
+     "id": 222324,
+     "name": "Российская коммуникационная платформа (Импортозамещение)",
+     "offers": 241
+    },
+    {
+     "id": 222321,
+     "name": "Российская виртуализация (Импортозамещение)",
+     "offers": 700
+    },
+    {
+     "id": 222323,
+     "name": "Российское офисное ПО (Импортозамещение)",
+     "offers": 775
+    },
+    {
+     "id": 222320,
+     "name": "Российские операционные системы (Импортозамещение)",
+     "offers": 1630
+    }
+   ],
+   "examples": [
+    {
+     "id": "399274",
+     "name": "АргусДок.Сервер (лицензия), Профессиональная лицензия",
+     "vendor": "АргусДок",
+     "registry": "15388"
+    }
+   ],
+   "title": "Признак российского ПО почти пуст",
+   "severity": "высокая",
+   "why": "на вопрос «есть ли российский аналог» фид сам не отвечает",
+   "effort": "ввод данных по вендору"
+  },
+  "categories": {
+   "count": 8760,
+   "base": 9311,
+   "share": 94.1,
+   "categories": 9311,
+   "levels": {
+    "1": 54,
+    "2": 497,
+    "3": 8760
+   },
+   "categories_with_offers": 335,
+   "levels_with_offers": {
+    "2": 335
+   },
+   "level3_with_offers": 0,
+   "level3_total": 8760,
+   "level3_under_parent_with_offers": 8694,
+   "level2_without_offers": 162,
+   "hidden_chars": 19,
+   "hidden_examples": [
+    {
+     "id": 249064,
+     "name": "'\\u200bContentReader Server'"
+    },
+    {
+     "id": 133162,
+     "name": "'ABBYY \\u200bAligner'"
+    },
+    {
+     "id": 178815,
+     "name": "'ITProject RFID Access\\xa0Request '"
+    },
+    {
+     "id": 249063,
+     "name": "'Content AI \\u200bIntelligent Search'"
+    }
+   ],
+   "extra_spaces": 103,
+   "mixed_script": 23,
+   "mixed_examples": [
+    {
+     "id": 11,
+     "name": "Сontent AI Screenshot Reader",
+     "odd": "«Сontent»: С (кириллица)"
+    },
+    {
+     "id": 131,
+     "name": "Решение Сontent AI для обработки ДУЛ",
+     "odd": "«Сontent»: С (кириллица)"
+    },
+    {
+     "id": 41,
+     "name": "Сontent AI Lingvo x6 English",
+     "odd": "«Сontent»: С (кириллица)"
+    }
+   ],
+   "duplicate_names": 43,
+   "duplicate_categories": 86,
+   "duplicate_same_parent": 17,
+   "duplicate_examples": [
+    {
+     "name": "Softprom PlanDesigner",
+     "ids": [
+      133416,
+      222375
+     ]
+    },
+    {
+     "name": "Softprom UPE",
+     "ids": [
+      133417,
+      222365
+     ]
+    },
+    {
+     "name": "Дельта-К",
+     "ids": [
+      394877,
+      395171
+     ]
+    }
+   ],
+   "examples": [],
+   "title": "Дерево категорий",
+   "severity": "низкая",
+   "why": "товары висят на уровне 2, уровень 3 пуст; скрытые символы",
+   "effort": "одно правило в выгрузке"
+  },
+  "text_noise": {
+   "count": 13940,
+   "base": 136040,
+   "share": 10.2,
+   "mixed_script_names": 893,
+   "mixed_top_words": [
+    [
+     "Cофт",
+     264
+    ],
+    [
+     "SisТrade",
+     77
+    ],
+    [
+     "Компaс",
+     75
+    ],
+    [
+     "ПM",
+     58
+    ],
+    [
+     "Cтандартная",
+     37
+    ],
+    [
+     "ENСR",
+     36
+    ],
+    [
+     "Сoncept",
+     24
+    ],
+    [
+     "Битрикc",
+     23
+    ],
+    [
+     "PTС",
+     21
+    ],
+    [
+     "cбор",
+     18
+    ]
+   ],
+   "greek_letters": 63,
+   "html_entities_in_names": 5628,
+   "html_entities_in_vendor": 700,
+   "html_entity_vendors": [
+    [
+     "O&amp;O Software GmbH",
+     580
+    ],
+    [
+     "Click&amp;DECiDE",
+     83
+    ],
+    [
+     "G&amp;G",
+     7
+    ],
+    [
+     "Roedl &amp; Partner",
+     6
+    ]
+   ],
+   "double_spaces": 7827,
+   "leading_trailing_spaces": 285,
+   "hidden_chars": 204,
+   "trailing_punctuation": {
+    ".": 1123,
+    "-": 445,
+    ":": 63,
+    "–": 64,
+    ";": 80,
+    "/": 24
+   },
+   "vendor_as_phrase": [
+    [
+     "Программы и лицензии Microsoft Corporation",
+     7407
+    ]
+   ],
+   "vendor_mixed_script": [
+    [
+     "SisТrade",
+     77
+    ],
+    [
+     "VR Сoncept",
+     24
+    ],
+    [
+     "StudioСoast Pty Ltd",
+     10
+    ],
+    [
+     "Смарт-Cофт",
+     264
+    ]
+   ],
+   "examples": [
+    {
+     "id": "37789",
+     "name": "Смарт-Cофт Kaspersky Gate Antivirus для Traffic Inspector (лицензия Anti-Virus на 1 год ), 5 учетных записей",
+     "vendor": "Смарт-Cофт",
+     "word": "«Cофт»: C (латиница)"
+    },
+    {
+     "id": "49765",
+     "name": "SisТrade Flexo or Packaging&amp;lt;75 employ max 10 users, Flexo or Packaging&amp;lt;75 employ max 10 users",
+     "vendor": "SisТrade",
+     "word": "«SisТrade»: Т (кириллица)"
+    },
+    {
+     "id": "510893",
+     "name": "АСКОН КОМПАС-3D (учебный Комплект ADEM-VX CAM), ADEM-VX CAM для Компaс-3D (1PM)",
+     "vendor": "АСКОН",
+     "word": "«Компaс»: a (латиница)"
+    },
+    {
+     "id": "282302",
+     "name": "Icecream Apps Icecream PDF Split &amp; Merge PRO (лицензия на 1 пользователя, 1 ПК),",
+     "vendor": "Icecream Apps"
+    },
+    {
+     "id": "448457",
+     "name": "Моноблок DIGMA PRO Unity 23 256 ΓБ",
+     "vendor": "DIGMA"
+    }
+   ],
+   "title": "Латиница в русских словах, `&amp;`, двойные пробелы",
+   "severity": "средняя",
+   "why": "поиск по «Компас» или «Софт» пропускает позиции",
+   "effort": "одно правило в выгрузке + ввод данных"
+  },
+  "units": {
+   "count": 19167,
+   "base": 136040,
+   "share": 14.1,
+   "derived_units": {
+    "per_unit_no_signal_software": 84790,
+    "per_unit_range": 21383,
+    "per_pack": 21742,
+    "per_unit_goods": 8125
+   },
+   "uncertain": {
+    "seat_number_cut_from_name": 1161,
+    "any": 19167,
+    "pack_with_open_quantity": 18158,
+    "pack_in_name_differs_from_param": 235
+   },
+   "uncertain_priced": 8101,
+   "no_signal_software_priced": 31936,
+   "examples": [
+    {
+     "id": "25014",
+     "name": "Corel Corporation Parallels Mac Management (лицензия, 50 пользователей), Лицензия на 1 год",
+     "vendor": "Corel Corporation",
+     "sales_notes": "Кол-во от 5 шт.",
+     "users_param": [
+      10
+     ],
+     "name_pack": 50
+    },
+    {
+     "id": "500695",
+     "name": "PROMT Expert NMT, рег (номер ПО 11503, Комплектация: англо-русско-английский, только для домашнего использования, 12",
+     "vendor": "PROMT",
+     "sales_notes": "",
+     "users_param": [],
+     "name_pack": null
+    },
+    {
+     "id": "10144",
+     "name": "4D View Expansion 15 (лицензия), 5 пользователей",
+     "vendor": "4D",
+     "sales_notes": "",
+     "users_param": [
+      5
+     ],
+     "name_pack": 5
+    }
+   ],
+   "title": "Неясно, за что цена: место или пакет",
+   "severity": "высокая",
+   "why": "от этого зависит сумма заказа и КП",
+   "effort": "одно правило в выгрузке"
+  },
+  "descriptions": {
+   "count": 135292,
+   "base": 136040,
+   "share": 0.5,
+   "empty": 1412,
+   "median_length": 92.0,
+   "generated_key_value": 129840,
+   "generated_share": 95.4,
+   "useful": 748,
+   "useful_priced": 679,
+   "useful_share_of_priced": 1.2,
+   "examples": [
+    {
+     "id": "48093",
+     "name": "Iceni Technology Iceni Infix (лицензия Fast, flexible, flawless PDF editing), версия Server",
+     "vendor": "Iceni Technology",
+     "description": "Язык интерфейса: английский • Платформа: Windows • Тип лицензии: полная версия • Минимальная покупка: от 1 шт."
+    },
+    {
+     "id": "539273",
+     "name": "Сертификат на оказание кадровых услуг Пакет №1.4. Аудит воинского учета, на предмет рисков для персонала и компании",
+     "vendor": "Точка Опоры",
+     "description": "Услуга проверяет выдержат ли ваши кадровые документы сверку с военкоматом. Находим несоответствия, за которые организацию штрафуют, и даём план исправления учет…"
+    }
+   ],
+   "title": "Описание не говорит, что делает продукт",
+   "severity": "средняя",
+   "why": "поиск по задаче («защитить почту») не находит товар",
+   "effort": "ввод данных по вендору"
+  },
+  "urls": {
+   "count": 29971,
+   "base": 136040,
+   "share": 22.0,
+   "empty_slug_top_vendors": [
+    [
+     "АРОС",
+     1498
+    ],
+    [
+     "DIRECTUM",
+     1087
+    ],
+    [
+     "НТЦ «АПМ»",
+     894
+    ],
+    [
+     "Pointdev",
+     689
+    ],
+    [
+     "КриптоПро",
+     631
+    ]
+   ],
+   "slug_differs_from_article": 6131,
+   "slug_differs_top_vendors": [
+    [
+     "PRO32",
+     3494
+    ],
+    [
+     "АСКОН",
+     920
+    ],
+    [
+     "Киберпротект",
+     206
+    ],
+    [
+     "Группа Астра",
+     169
+    ],
+    [
+     "РЕД СОФТ",
+     138
+    ]
+   ],
+   "examples": [
+    {
+     "id": "42950",
+     "name": "IDM Computer Solutions, Inc. UltraEdit (лицензия для коммерческих организаций),",
+     "vendor": "IDM Computer Solutions, Inc.",
+     "url": "https://store.softline.ru/idm-computer-solutions-inc/-42950/"
+    },
+    {
+     "id": "418859",
+     "name": "Lingvo by Content AI Выпуск x6 Многоязычная Академическая версия 18+ Per Seat 1 год, пакет из 10 лицензий",
+     "vendor": "Content AI (ООО «Контент ИИ», ранее ABBYY Россия)",
+     "url": "https://store.softline.ru/contentai/l16-06swl001-ad-11-418859/",
+     "vendorCode": "L16-06SWL001/AD-10"
+    },
+    {
+     "id": "447381",
+     "name": "ABBY Aligner 2.0 (лицензия Freelance Download Full на 3 года), цена за 1 лицензию",
+     "vendor": "Content AI (ООО «Контент ИИ», ранее ABBYY Россия)",
+     "url": "https://store.softline.ru/contentai/02-0s1p00-405-447381/",
+     "vendorCode": "АА02-0S1P00-405"
+    }
+   ],
+   "title": "URL без слов и со старым артикулом",
+   "severity": "низкая",
+   "why": "хуже для поиска и для ссылки в КП",
+   "effort": "одно правило в выгрузке"
+  },
+  "vendor_demand": {
+   "count": 138,
+   "base": 277,
+   "share": 49.8,
+   "records": 495,
+   "records_naming_vendor": 267,
+   "top_vendors": [
+    {
+     "vendor": "Программы и лицензии Microsoft Corporation",
+     "requests": 76,
+     "offers": 7407,
+     "priced": 12,
+     "priced_share": 0.2,
+     "available": 10,
+     "requests_hit_priced_line": 17,
+     "requests_only_unpriced_line": 17,
+     "requests_no_line": 42,
+     "hit_share": 22.4,
+     "records_by_status": {
+      "priced": [
+       [
+        "102933",
+        "Microsoft 365 Персональный, Электронная подписка для 1 пользователя, на 1 год"
+       ],
+       [
+        "102229",
+        "Microsoft Windows 11 Pro FQC-10572"
+       ],
+       [
+        "101989",
+        "Microsoft Windows 11 Pro FQC-10572, электронный ключ"
+       ],
+       [
+        "101792",
+        "Microsoft Windows 11 Pro FQC-10572"
+       ],
+       [
+        "101765",
+        "Microsoft 365 Персональный, Электронная подписка для 1 пользователя, на 1 год"
+       ],
+       [
+        "101739",
+        "Microsoft Exchange Online"
+       ],
+       [
+        "101460",
+        "Microsoft 365 Персональный"
+       ],
+       [
+        "101388",
+        "Microsoft Exchange Online"
+       ],
+       [
+        "101195",
+        "Microsoft Windows 11 Pro FQC-10572"
+       ],
+       [
+        "101155",
+        "Microsoft Windows 11 Pro FQC-10572"
+       ],
+       [
+        "101103",
+        "Microsoft Windows 11 Pro FQC-10572"
+       ],
+       [
+        "101085",
+        "Microsoft Exchange Online"
+       ],
+       [
+        "101077",
+        "Microsoft Windows 11 Pro FQC-10572"
+       ],
+       [
+        "100963",
+        "Microsoft 365 для семьи (Family) 6GQ-00084: подписка на 6 пользователей, 1 год"
+       ],
+       [
+        "100822",
+        "Microsoft 365 для семьи"
+       ],
+       [
+        "100817",
+        "Microsoft Windows 11 Pro FQC-10572"
+       ],
+       [
+        "100749",
+        "Microsoft Exchange Online"
+       ]
+      ],
+      "unpriced": [
+       [
+        "103028",
+        "Microsoft Power BI"
+       ],
+       [
+        "102883",
+        "Microsoft SQL Server Enterprise Edition 2017 (для государственных организаций: Лицензия Open License + Software"
+       ],
+       [
+        "102702",
+        "Microsoft Windows Server Standard 2019"
+       ],
+       [
+        "102586",
+        "Microsoft Office Профессиональный 2021"
+       ],
+       [
+        "102090",
+        "Microsoft Office 365"
+       ],
+       [
+        "101966",
+        "Microsoft SQL Server Enterprise Edition 2017 (для государственных организаций: Лицензия Open License + Software"
+       ],
+       [
+        "101932",
+        "Microsoft Exchange Server Enterprise (лицензия Open License), Single OLP NL"
+       ],
+       [
+        "101586",
+        "Microsoft SQL Server Enterprise Edition 2017 (для государственных организаций: Лицензия Open License + Software"
+       ],
+       [
+        "101564",
+        "Microsoft Visual Studio Enterprise Sub MSDN"
+       ],
+       [
+        "101559",
+        "Microsoft Windows Server Standard 2019"
+       ],
+       [
+        "101557",
+        "Microsoft Azure Active Directory"
+       ],
+       [
+        "101173",
+        "Microsoft Dynamics 365"
+       ],
+       [
+        "101153",
+        "Microsoft SQL Server Enterprise Edition 2017 (для государственных организаций: Лицензия Open License + Software"
+       ],
+       [
+        "100903",
+        "Microsoft SQL Server Enterprise Edition 2017 (для государственных организаций: Лицензия Open License + Software"
+       ],
+       [
+        "100892",
+        "Microsoft SQL Server Enterprise Edition 2017 (для государственных организаций: Лицензия Open License + Software"
+       ],
+       [
+        "100871",
+        "Microsoft SQL Server Enterprise Edition 2017 (для государственных организаций: Лицензия Open License + Software"
+       ],
+       [
+        "100692",
+        "Microsoft Power BI"
+       ]
+      ],
+      "none": [
+       [
+        "102983",
+        null
+       ],
+       [
+        "102918",
+        null
+       ],
+       [
+        "102882",
+        null
+       ],
+       [
+        "102802",
+        null
+       ],
+       [
+        "102790",
+        null
+       ],
+       [
+        "102722",
+        null
+       ],
+       [
+        "102703",
+        null
+       ],
+       [
+        "102635",
+        null
+       ],
+       [
+        "102633",
+        null
+       ],
+       [
+        "102613",
+        null
+       ],
+       [
+        "102571",
+        null
+       ],
+       [
+        "102554",
+        null
+       ],
+       [
+        "102500",
+        null
+       ],
+       [
+        "102434",
+        null
+       ],
+       [
+        "102328",
+        null
+       ],
+       [
+        "102022",
+        null
+       ],
+       [
+        "101994",
+        null
+       ],
+       [
+        "101954",
+        null
+       ],
+       [
+        "101881",
+        null
+       ],
+       [
+        "101832",
+        null
+       ],
+       [
+        "101789",
+        null
+       ],
+       [
+        "101766",
+        null
+       ],
+       [
+        "101711",
+        null
+       ],
+       [
+        "101698",
+        null
+       ],
+       [
+        "101629",
+        null
+       ],
+       [
+        "101614",
+        null
+       ],
+       [
+        "101606",
+        null
+       ],
+       [
+        "101605",
+        null
+       ],
+       [
+        "101326",
+        null
+       ],
+       [
+        "101223",
+        null
+       ],
+       [
+        "101181",
+        null
+       ],
+       [
+        "101146",
+        null
+       ],
+       [
+        "101120",
+        null
+       ],
+       [
+        "101053",
+        null
+       ],
+       [
+        "101040",
+        null
+       ],
+       [
+        "101010",
+        null
+       ],
+       [
+        "100999",
+        null
+       ],
+       [
+        "100910",
+        null
+       ],
+       [
+        "100796",
+        null
+       ],
+       [
+        "100766",
+        null
+       ],
+       [
+        "100703",
+        null
+       ],
+       [
+        "100664",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "«Лаборатория Касперского»",
+     "requests": 42,
+     "offers": 2240,
+     "priced": 2179,
+     "priced_share": 97.3,
+     "available": 2179,
+     "requests_hit_priced_line": 28,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 14,
+     "hit_share": 66.7,
+     "records_by_status": {
+      "priced": [
+       [
+        "102917",
+        "Kaspersky Endpoint Security для бизнеса Расширенный"
+       ],
+       [
+        "102873",
+        "Kaspersky Endpoint Security для бизнеса Стандартный лицензия для академических учреждений Версия на 1 год. Количество"
+       ],
+       [
+        "102790",
+        "Kaspersky Total Security для бизнеса"
+       ],
+       [
+        "102788",
+        "Kaspersky Endpoint Security для бизнеса Стандартный"
+       ],
+       [
+        "102713",
+        "Kaspersky Endpoint Security для бизнеса Расширенный"
+       ],
+       [
+        "102697",
+        "Kaspersky Security для почтовых серверов"
+       ],
+       [
+        "102673",
+        "Kaspersky Endpoint Security для бизнеса Стандартный"
+       ],
+       [
+        "102551",
+        "Kaspersky Endpoint Security для бизнеса Стандартный"
+       ],
+       [
+        "102543",
+        "Kaspersky Endpoint Security для бизнеса Расширенный"
+       ],
+       [
+        "102399",
+        "Kaspersky Endpoint Security для бизнеса Стандартный продление лицензии на 1 год. Количество узлов"
+       ],
+       [
+        "102317",
+        "Kaspersky Security для почтовых серверов базовая лицензия на 2 года по количеству почтовых адресов"
+       ],
+       [
+        "102160",
+        "Kaspersky Standard"
+       ],
+       [
+        "102128",
+        "Kaspersky Endpoint Security Cloud"
+       ],
+       [
+        "101954",
+        "Kaspersky Total Security для бизнеса"
+       ],
+       [
+        "101773",
+        "Kaspersky Small Office Security"
+       ],
+       [
+        "101711",
+        "Kaspersky Small Office Security"
+       ],
+       [
+        "101614",
+        "Kaspersky Security для виртуальных и облачных сред"
+       ],
+       [
+        "101574",
+        "Kaspersky Small Office Security"
+       ],
+       [
+        "101246",
+        "Kaspersky Endpoint Security для бизнеса Стандартный"
+       ],
+       [
+        "101166",
+        "Kaspersky Certified media Pack Customized Russian Edition Media Pack - Установочный комплект Дистрибутив. Русская"
+       ],
+       [
+        "101165",
+        "Kaspersky Standard"
+       ],
+       [
+        "101146",
+        "Kaspersky Certified media Pack Customized Russian Edition Media Pack - Установочный комплект Дистрибутив. Русская"
+       ],
+       [
+        "101104",
+        "Kaspersky Security для виртуальных и облачных сред"
+       ],
+       [
+        "101079",
+        "Kaspersky Endpoint Security Cloud Cross-grade на 1 год по количеству рабочих станций/файловых серверов"
+       ],
+       [
+        "101027",
+        "Kaspersky Endpoint Security для бизнеса Стандартный"
+       ],
+       [
+        "100859",
+        "Kaspersky Standard"
+       ],
+       [
+        "100845",
+        "Kaspersky Endpoint Security для бизнеса Расширенный"
+       ],
+       [
+        "100661",
+        "Kaspersky Security для виртуальных и облачных сред"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "103024",
+        null
+       ],
+       [
+        "103011",
+        null
+       ],
+       [
+        "102903",
+        null
+       ],
+       [
+        "102888",
+        null
+       ],
+       [
+        "102785",
+        null
+       ],
+       [
+        "102655",
+        null
+       ],
+       [
+        "102467",
+        null
+       ],
+       [
+        "102430",
+        null
+       ],
+       [
+        "102413",
+        null
+       ],
+       [
+        "102371",
+        null
+       ],
+       [
+        "102284",
+        null
+       ],
+       [
+        "101521",
+        null
+       ],
+       [
+        "100988",
+        null
+       ],
+       [
+        "100700",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "КриптоПро",
+     "requests": 35,
+     "offers": 631,
+     "priced": 631,
+     "priced_share": 100.0,
+     "available": 631,
+     "requests_hit_priced_line": 27,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 8,
+     "hit_share": 77.1,
+     "records_by_status": {
+      "priced": [
+       [
+        "102972",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "102928",
+        "КриптоПро CSP для Astra Linux SE, Лицензия на право использования СКЗИ КриптоПро CSP версии 5.0 класс КС3 на одном"
+       ],
+       [
+        "102789",
+        "Крипто-Про TSP"
+       ],
+       [
+        "102457",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "102379",
+        "КриптоПро CSP (бессрочная лицензия СКЗИ КриптоПро CSP 5.0), на одном рабочем месте"
+       ],
+       [
+        "102358",
+        "КриптоПро Ключ"
+       ],
+       [
+        "102350",
+        "КриптоПро CSP (бессрочная лицензия СКЗИ КриптоПро CSP 5.0), на одном рабочем месте"
+       ],
+       [
+        "102320",
+        "КриптоПро CSP 5.0: серверная лицензия СКЗИ"
+       ],
+       [
+        "102272",
+        "КриптоПро NGate"
+       ],
+       [
+        "101912",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "101896",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "101649",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "101639",
+        "КриптоПро CSP (бессрочная лицензия СКЗИ КриптоПро CSP 5.0), на одном рабочем месте"
+       ],
+       [
+        "101606",
+        "КриптоПро Ключ"
+       ],
+       [
+        "101462",
+        "КриптоПро CSP (бессрочная лицензия СКЗИ КриптоПро CSP 5.0), на одном рабочем месте"
+       ],
+       [
+        "101419",
+        "КриптоПро Ключ"
+       ],
+       [
+        "101368",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "101354",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "101223",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "101032",
+        "КриптоПро CSP (бессрочная лицензия СКЗИ КриптоПро CSP 5.0), на одном рабочем месте"
+       ],
+       [
+        "100972",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "100948",
+        "КриптоПро CSP 5.0"
+       ],
+       [
+        "100925",
+        "КриптоПро CSP (бессрочная лицензия СКЗИ КриптоПро CSP 5.0), на одном рабочем месте"
+       ],
+       [
+        "100910",
+        "КриптоПро TSP Server"
+       ],
+       [
+        "100790",
+        "КриптоПро Ключ"
+       ],
+       [
+        "100664",
+        "КриптоПро CSP (бессрочная лицензия СКЗИ КриптоПро CSP 5.0), на одном рабочем месте"
+       ],
+       [
+        "100654",
+        "КриптоПро CSP 5.0"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102718",
+        null
+       ],
+       [
+        "102404",
+        null
+       ],
+       [
+        "101699",
+        null
+       ],
+       [
+        "101608",
+        null
+       ],
+       [
+        "101388",
+        null
+       ],
+       [
+        "101156",
+        null
+       ],
+       [
+        "101121",
+        null
+       ],
+       [
+        "100891",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "Группа Астра",
+     "requests": 32,
+     "offers": 1711,
+     "priced": 1711,
+     "priced_share": 100.0,
+     "available": 1711,
+     "requests_hit_priced_line": 23,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 9,
+     "hit_share": 71.9,
+     "records_by_status": {
+      "priced": [
+       [
+        "102839",
+        "Astra Linux Special Edition 1.8, х86-64, «Максимальный» («Смоленск»), РУСБ.10015-01 (МО), способ передачи BOX, для"
+       ],
+       [
+        "102487",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "102447",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "102364",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "102099",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "102087",
+        "Astra Linux Special Edition 1.8, х86-64, «Максимальный» («Смоленск»), РУСБ.10015-01 (ФСТЭК), способ передачи диск, для"
+       ],
+       [
+        "102049",
+        "Astra Linux Special Edition 1.8, x86-64, «Максимальный» («Смоленск»), РУСБ.10015-01 (ФСТЭК), электронный, серверная до"
+       ],
+       [
+        "101945",
+        "Astra Linux Special Edition 1.8, х86-64, «Максимальный» («Смоленск»), РУСБ.10015-01 (ФСТЭК), способ передачи"
+       ],
+       [
+        "101823",
+        "Astra Linux Special Edition 1.8, х86-64, «Максимальный» («Смоленск»), РУСБ.10015-01 (ФСТЭК), способ передачи"
+       ],
+       [
+        "101788",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "101743",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "101691",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "101682",
+        "Astra Linux Special Edition 1.8, х86-64, «Максимальный» («Смоленск»), РУСБ.10015-01 (ФСТЭК), способ передачи"
+       ],
+       [
+        "101407",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "101390",
+        "Astra Linux Special Edition 1.8, х86-64, «Усиленный» («Воронеж»), РУСБ.10015-01 (ФСТЭК), способ передачи электронный,"
+       ],
+       [
+        "101379",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "101355",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "101296",
+        "Astra Linux Special Edition 1.8, x86-64, «Максимальный» («Смоленск»), РУСБ.10015-01 (ФСТЭК), электронный, серверная до"
+       ],
+       [
+        "100940",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "100807",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "100757",
+        "Astra Linux Special Edition 1.8, х86-64, «Максимальный» («Смоленск»), РУСБ.10015-01 (ФСТЭК), способ передачи"
+       ],
+       [
+        "100700",
+        "Astra Linux Special Edition 1.8"
+       ],
+       [
+        "100666",
+        "Astra Linux Special Edition 1.8, х86-64, «Орел», РУСБ.10015-10, способ передачи электронный, для рабочей станции, на"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102936",
+        null
+       ],
+       [
+        "102928",
+        null
+       ],
+       [
+        "102666",
+        null
+       ],
+       [
+        "102274",
+        null
+       ],
+       [
+        "101805",
+        null
+       ],
+       [
+        "101492",
+        null
+       ],
+       [
+        "101485",
+        null
+       ],
+       [
+        "101137",
+        null
+       ],
+       [
+        "100737",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "BaseALT",
+     "requests": 14,
+     "offers": 311,
+     "priced": 311,
+     "priced_share": 100.0,
+     "available": 311,
+     "requests_hit_priced_line": 9,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 5,
+     "hit_share": 64.3,
+     "records_by_status": {
+      "priced": [
+       [
+        "103025",
+        "Альт Рабочая станция 11"
+       ],
+       [
+        "103009",
+        "BaseALT Альт Рабочая станция 11 (бессрочная лицензия), архитектура ARMv8"
+       ],
+       [
+        "102953",
+        "Альт Образование 11"
+       ],
+       [
+        "102394",
+        "BaseALT Альт Домен на основе Альт СП Сервер релиз 10 (сертификат на сопровождение, техподдержку на 1 год), Уровень"
+       ],
+       [
+        "102365",
+        "BaseALT Альт Сервер 11 (бессрочная лицензия для образовательных организаций), для среднего специального и высшего"
+       ],
+       [
+        "102107",
+        "BaseALT Альт СП Сервер, релиз 10 (сертификат на сопровождение, техподдержку), c правом использования виртуализации,"
+       ],
+       [
+        "100944",
+        "BaseALT Альт Образование 11 (бессрочная лицензия для образовательных организаций), для дошкольного и среднего"
+       ],
+       [
+        "100917",
+        "Альт Виртуализация 11"
+       ],
+       [
+        "100765",
+        "Альт Сервер 11"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102186",
+        null
+       ],
+       [
+        "101574",
+        null
+       ],
+       [
+        "101187",
+        null
+       ],
+       [
+        "100859",
+        null
+       ],
+       [
+        "100700",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "Adobe Systems",
+     "requests": 13,
+     "offers": 1571,
+     "priced": 0,
+     "priced_share": 0.0,
+     "available": 0,
+     "requests_hit_priced_line": 0,
+     "requests_only_unpriced_line": 10,
+     "requests_no_line": 3,
+     "hit_share": 0.0,
+     "records_by_status": {
+      "priced": [],
+      "unpriced": [
+       [
+        "102993",
+        "Adobe Photoshop Pro"
+       ],
+       [
+        "102963",
+        "Adobe Creative Cloud – All Apps"
+       ],
+       [
+        "102958",
+        "Adobe Creative Cloud – All Apps"
+       ],
+       [
+        "102225",
+        "Adobe Systems Acrobat Pro"
+       ],
+       [
+        "101811",
+        "Adobe Photoshop"
+       ],
+       [
+        "101358",
+        "Adobe Systems Adobe Creative Cloud Professional for Teams (продление),"
+       ],
+       [
+        "101236",
+        "Adobe Photoshop"
+       ],
+       [
+        "101231",
+        "Adobe Systems Acrobat Pro (продление подписки for teams Multiple Platforms Multi European Languages Commercial),"
+       ],
+       [
+        "101142",
+        "Adobe Creative Cloud – All Apps"
+       ],
+       [
+        "101039",
+        "Adobe Creative Cloud – All Apps"
+       ]
+      ],
+      "none": [
+       [
+        "102937",
+        null
+       ],
+       [
+        "101702",
+        null
+       ],
+       [
+        "101120",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "Код безопасности",
+     "requests": 13,
+     "offers": 709,
+     "priced": 645,
+     "priced_share": 91.0,
+     "available": 403,
+     "requests_hit_priced_line": 7,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 6,
+     "hit_share": 53.8,
+     "records_by_status": {
+      "priced": [
+       [
+        "102554",
+        "Код безопасности Secret Net Studio 8"
+       ],
+       [
+        "102530",
+        "Код безопасности: «Континент АП/ZTN»"
+       ],
+       [
+        "102434",
+        "Код безопасности Secret Net Studio"
+       ],
+       [
+        "102382",
+        "Код безопасности Secret Net Studio"
+       ],
+       [
+        "102168",
+        "Код безопасности Континент TLS"
+       ],
+       [
+        "101699",
+        "Код безопасности: Secret Net LSP"
+       ],
+       [
+        "101266",
+        "Код безопасности Secret Net Studio"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102578",
+        null
+       ],
+       [
+        "102247",
+        null
+       ],
+       [
+        "101683",
+        null
+       ],
+       [
+        "101272",
+        null
+       ],
+       [
+        "101168",
+        null
+       ],
+       [
+        "101045",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "РЕД СОФТ",
+     "requests": 10,
+     "offers": 190,
+     "priced": 190,
+     "priced_share": 100.0,
+     "available": 190,
+     "requests_hit_priced_line": 8,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 2,
+     "hit_share": 80.0,
+     "records_by_status": {
+      "priced": [
+       [
+        "103033",
+        "РЕД ОС"
+       ],
+       [
+        "102202",
+        "РЕД СОФТ РЕД ОС (инсталляционный пакет для образовательных учреждений), Инсталляционный комплект образовательной"
+       ],
+       [
+        "101891",
+        "РЕД СОФТ РЕД ОС (техническая поддержка Стандартный уровень), Конфигурация Сервер. Стандартная редакция. 1 год."
+       ],
+       [
+        "101589",
+        "РЕД СОФТ Инсталляционный комплект сертифицированной редакции операционной системы РЕД ОС, цена за 1 дистрибутив"
+       ],
+       [
+        "101429",
+        "РЕД ОС"
+       ],
+       [
+        "101117",
+        "РЕД ОС"
+       ],
+       [
+        "101025",
+        "РЕД СОФТ РЕД ОС Стандартная редакция, Конфигурация Рабочая станция (бессрочная лицензия, без ограничения срока"
+       ],
+       [
+        "100932",
+        "РЕД ОС"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "100700",
+        null
+       ],
+       [
+        "100625",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "НПО «Эшелон»",
+     "requests": 9,
+     "offers": 524,
+     "priced": 524,
+     "priced_share": 100.0,
+     "available": 524,
+     "requests_hit_priced_line": 6,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 3,
+     "hit_share": 66.7,
+     "records_by_status": {
+      "priced": [
+       [
+        "101860",
+        "НПО «Эшелон» Сканер-ВС 7, Основная лицензия НПЕШ.00606-01 на 1 год, рег (№ 231), на 1024 IP адреса"
+       ],
+       [
+        "101838",
+        "НПО «Эшелон» Сканер-ВС 7 (лицензия Enterprise включает компонент «Инспектор» на 1 год), на 1024 актива"
+       ],
+       [
+        "101796",
+        "НПО «Эшелон» Сканер-ВС 7, Основная лицензия НПЕШ.00606-01 на 1 год, рег (№ 231), на 32 IP адреса"
+       ],
+       [
+        "101730",
+        "НПО «Эшелон» Сканер-ВС 7, Основная лицензия НПЕШ.00606-01 на 1 год, рег (№ 231), на 4 IP адреса"
+       ],
+       [
+        "101216",
+        "НПО «Эшелон» Сканер-ВС 7, Лицензия НПЕШ.00606-01, включает компонент Инспектор, на 1 год, рег (№ 231), на 8 IP адресов"
+       ],
+       [
+        "100898",
+        "НПО «Эшелон» Сканер-ВС 7, Лицензия НПЕШ.00606-01, включает компонент Инспектор, на 1 год, рег (№ 231), на 128 IP"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102554",
+        null
+       ],
+       [
+        "101238",
+        null
+       ],
+       [
+        "100737",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "Доктор Веб",
+     "requests": 6,
+     "offers": 3767,
+     "priced": 3767,
+     "priced_share": 100.0,
+     "available": 3767,
+     "requests_hit_priced_line": 3,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 3,
+     "hit_share": 50.0,
+     "records_by_status": {
+      "priced": [
+       [
+        "101836",
+        "Dr.Web Security Space"
+       ],
+       [
+        "101456",
+        "Доктор Веб Dr.Web Server Security Suite, Антивирус + Центр Управления лицензия на 1 год на 1 год на 25 устройств"
+       ],
+       [
+        "101137",
+        "Доктор Веб Комплексная защита + Центр управления на 1 год на 7 ПК"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "103024",
+        null
+       ],
+       [
+        "102264",
+        null
+       ],
+       [
+        "100700",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "АСКОН",
+     "requests": 6,
+     "offers": 920,
+     "priced": 920,
+     "priced_share": 100.0,
+     "available": 920,
+     "requests_hit_priced_line": 3,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 3,
+     "hit_share": 50.0,
+     "records_by_status": {
+      "priced": [
+       [
+        "102360",
+        "АСКОН КОМПАС-Электрик Express V25"
+       ],
+       [
+        "102082",
+        "АСКОН КОМПАС-3D V25, Библиотеки (лицензия), Штампы 3D"
+       ],
+       [
+        "101621",
+        "АСКОН КОМПАС-3D V25"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102840",
+        null
+       ],
+       [
+        "102378",
+        null
+       ],
+       [
+        "102347",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "Content AI (ООО «Контент ИИ», ранее ABBYY Россия)",
+     "requests": 6,
+     "offers": 59,
+     "priced": 59,
+     "priced_share": 100.0,
+     "available": 59,
+     "requests_hit_priced_line": 2,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 4,
+     "hit_share": 33.3,
+     "records_by_status": {
+      "priced": [
+       [
+        "101509",
+        "ContentReader PDF 16 Business"
+       ],
+       [
+        "100872",
+        "Content AI FineReader 15 Corporate"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102814",
+        null
+       ],
+       [
+        "101710",
+        null
+       ],
+       [
+        "101153",
+        null
+       ],
+       [
+        "101120",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "Инферит",
+     "requests": 6,
+     "offers": 21,
+     "priced": 9,
+     "priced_share": 42.9,
+     "available": 9,
+     "requests_hit_priced_line": 1,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 5,
+     "hit_share": 16.7,
+     "records_by_status": {
+      "priced": [
+       [
+        "102711",
+        "МиниПК Инферит SMBox"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102323",
+        null
+       ],
+       [
+        "102289",
+        null
+       ],
+       [
+        "101662",
+        null
+       ],
+       [
+        "101492",
+        null
+       ],
+       [
+        "101338",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "Актив",
+     "requests": 5,
+     "offers": 80,
+     "priced": 80,
+     "priced_share": 100.0,
+     "available": 80,
+     "requests_hit_priced_line": 2,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 3,
+     "hit_share": 40.0,
+     "records_by_status": {
+      "priced": [
+       [
+        "102824",
+        "Актив Рутокен ЭЦП"
+       ],
+       [
+        "101640",
+        "Актив Рутокен ЭЦП"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102618",
+        null
+       ],
+       [
+        "101658",
+        null
+       ],
+       [
+        "101462",
+        null
+       ]
+      ]
+     }
+    },
+    {
+     "vendor": "AnyDesk",
+     "requests": 4,
+     "offers": 11,
+     "priced": 11,
+     "priced_share": 100.0,
+     "available": 11,
+     "requests_hit_priced_line": 3,
+     "requests_only_unpriced_line": 0,
+     "requests_no_line": 1,
+     "hit_share": 75.0,
+     "records_by_status": {
+      "priced": [
+       [
+        "102610",
+        "AnyDesk (лицензия на 1 год), Solo"
+       ],
+       [
+        "102529",
+        "AnyDesk "
+       ],
+       [
+        "100808",
+        "AnyDesk (лицензия на 1 год), Standard"
+       ]
+      ],
+      "unpriced": [],
+      "none": [
+       [
+        "102847",
+        null
+       ]
+      ]
+     }
+    }
+   ],
+   "top_requests": 277,
+   "top_requests_hit_priced": 139,
+   "top_hit_share": 50.2,
+   "absent_vendors": [
+    [
+     "JetBrains",
+     1
+    ]
+   ],
+   "method": "vendor aliases (prefix match in the request text); a request hits a priced line when its page URL resolves to an offer or line of that vendor with a price, else when the catalog line search (app.catalog.store.Catalog.search_lines, vendor filter, top 1) returns a line with a priced offer",
+   "examples": [
+    {
+     "record_id": "102993"
+    },
+    {
+     "record_id": "102963"
+    }
+   ],
+   "title": "Частые вендоры в обращениях без цены",
+   "severity": "высокая",
+   "why": "клиент спрашивает то, что нельзя купить на сайте",
+   "effort": "неизвестно (коммерческий вопрос)"
+  },
+  "request_urls": {
+   "count": 38,
+   "base": 282,
+   "share": 13.5,
+   "product_page_records": 282,
+   "distinct_urls": 191,
+   "offer_page_records": 112,
+   "offer_id_not_in_feed": 40,
+   "offer_id_not_in_feed_distinct_urls": 38,
+   "offer_url_changed": 12,
+   "unresolved_by_catalog": 38,
+   "unresolved_patterns": {
+    "страница позиции, id нет в фиде": 26,
+    "страница линейки, линейка не найдена": 12
+   },
+   "resolution_methods": {
+    "product:slug_words": 158,
+    "offer:offer_id_in_url": 70,
+    "offer:not_found": 26,
+    "product:not_found": 12,
+    "offer:fuzzy": 10,
+    "offer:slug_words": 5,
+    "offer:article_in_slug": 1
+   },
+   "examples": [
+    {
+     "record_id": "102985",
+     "category": "Просто цена конкретного товара",
+     "url": "store.softline.ru/asus/90nb14x1-m00ez0-517764/"
+    },
+    {
+     "record_id": "102877",
+     "category": "Просто цена конкретного товара",
+     "url": "store.softline.ru/ryabinov/-441980/"
+    },
+    {
+     "record_id": "102859",
+     "category": "Прочее (покупка)",
+     "url": "store.softline.ru/super-flower/sf-2000f14hp-194493/"
+    },
+    {
+     "record_id": "102883",
+     "category": "Физлицо / самозанятый / срок",
+     "url": "store.softline.ru/microsoft/microsoft-office-dlya-doma-i-biznesa-2024/",
+     "feed_url": "https://store.softline.ru/microsoft/7jq-00271-2024/"
+    }
+   ],
+   "title": "Ссылки из обращений не ведут на позицию фида",
+   "severity": "средняя",
+   "why": "клиент пришёл со страницы, которой нет в фиде",
+   "effort": "одно правило (редирект)"
+  },
+  "pages": {
+   "count": 38,
+   "base": 210,
+   "share": 18.1,
+   "cached_pages": 210,
+   "cached_family_pages": 41,
+   "offer_pages_in_feed": 62,
+   "checked_from": "2026-11-26 11:28 UTC",
+   "checked_to": "2026-11-26 12:12 UTC",
+   "refetched": [],
+   "article_mismatch": 7,
+   "article_examples": [
+    {
+     "url": "https://store.softline.ru/kaspersky/kl4867lakds-4845/",
+     "header_article": "KL4867RAKDS",
+     "characteristics_article": "KL4867LAKDS",
+     "feed_vendorCode": "KL4867RAKDS"
+    },
+    {
+     "url": "https://store.softline.ru/kaspersky/kl4863lapfs-4985/",
+     "header_article": "KL4863RAPFS",
+     "characteristics_article": "KL4863LAPFS",
+     "feed_vendorCode": "KL4863RAPFS"
+    },
+    {
+     "url": "https://store.softline.ru/redsoft/redos-pck-trn-0126-499435/",
+     "header_article": "REDOS-PCK-TRN-0826",
+     "characteristics_article": "REDOS-PCK-TRN-0126",
+     "feed_vendorCode": "REDOS-PCK-TRN-0826"
+    }
+   ],
+   "two_delivery_terms": 37,
+   "delivery_examples": [
+    {
+     "url": "https://store.softline.ru/kaspersky/kl4867lakds-4845/",
+     "delivery_terms": [
+      "от 5 дней",
+      "от 1 рабочего дня"
+     ]
+    },
+    {
+     "url": "https://store.softline.ru/astralinux/tc1000x8600digsktws00-st36-482096/",
+     "delivery_terms": [
+      "от 14 дней",
+      "от 10 раб"
+     ]
+    },
+    {
+     "url": "https://store.softline.ru/microsoft/ep2-06797-473568/",
+     "delivery_terms": [
+      "от 5 минут",
+      "5‒5 раб"
+     ]
+    }
+   ],
+   "price_compare": {
+    "match": 53,
+    "request_price_ok": 9
+   },
+   "price_differs": 9,
+   "price_max_abs_diff_pct": 0.2,
+   "price_examples": [
+    {
+     "url": "https://store.softline.ru/microsoft/ep2-06797-473568/",
+     "id": "473568",
+     "name": "Microsoft Office для дома 2024, Электронная лицензия на 1 ПК, бессрочная",
+     "feed_price": "16547",
+     "page_price": "16580",
+     "diff_pct": 0.2
+    },
+    {
+     "url": "https://store.softline.ru/microsoft/ep2-06605-473582/",
+     "id": "473582",
+     "name": "Microsoft Office для дома и бизнеса 2024, Электронная лицензия на 1 ПК, бессрочная",
+     "feed_price": "36584",
+     "page_price": "36657",
+     "diff_pct": 0.2
+    },
+    {
+     "url": "https://store.softline.ru/alt-n-technologies-ltd/-19576/",
+     "id": "19576",
+     "name": "MDaemon Technologies, Ltd. MDaemon Messaging Server (лицензия с подпиской на обновления на 1 год), 20 пользователей",
+     "feed_price": "77556",
+     "page_price": "77711",
+     "diff_pct": 0.2
+    }
+   ],
+   "licensing_source": {
+    "family_page": 24,
+    "none": 38
+   },
+   "offer_pages_not_in_feed": {
+    "no_price": 9,
+    "request_price": 30
+   },
+   "offer_pages_not_in_feed_total": 39,
+   "examples": [],
+   "title": "Страница товара расходится сама с собой",
+   "severity": "средняя",
+   "why": "два артикула и два срока доставки на одной странице",
+   "effort": "одно правило в шаблоне страницы"
+  }
+ }
+}
