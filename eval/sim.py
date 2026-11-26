@@ -102,7 +102,7 @@ async def next_message(case: dict, state: dict, answer: dict, llm: ClientLLM) ->
     text = answer.get("text") or ""
     cards = answer.get("cards") or []
     quick = answer.get("quick_replies") or []
-    if cards:
+    if cards or answer.get("spec_table"):  # a list table is the offer of a pasted list
         state["cards_seen"] = True
     if answer.get("kp_url"):
         state["kp_done"] = True

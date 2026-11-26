@@ -1,0 +1,1026 @@
+"""Specification check: a pasted list of positions, checked row by row against the catalog by code. No model.
+
+Evidence: 70 of the 495 real client requests are of the class «Конфигурация / спецификация» (43 hold an article),
+and the shop's own «Запрос цены» form takes a file with a list.
+
+Path of one list:
+1. detect(text): 2+ lines (or «;»-separated items, or a table pasted from Excel with tabs) where 2+ items hold an
+   article-like token or a quantity («- 50 шт», «x10», «2 лицензии», «на 25 пользователей»). Up to MAX_ROWS rows;
+   the rows above it are returned as overflow (the manager gets them). Free text around the list is kept.
+2. parse_row(line): article, name, quantity, the unit word, term and licence kind words.
+3. resolve_row(catalog, row): catalog.lookup for the article (exact, then the strict one-typo fuzzy), else a line
+   search by the name with the strict fit (every client word starts a title word); the offer by pick_offer with a
+   new licence and 1 year by default; the price by price_offer with the row's own unit word. Exactly one status:
+   exact | check | needs_unit | no_price | not_found.
+4. answer_text + table(rows): the short text and ONE table card `spec_table`. All money is Decimal, by code.
+
+The state lives in the dialog slot `spec`: simple edits (add a row, remove row N, change the quantity of row N, an
+answer to the open question of a «проверьте» row) are applied by code on the next turns.
+"""
+from __future__ import annotations
+
+import re
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from app.agent.pii import mask_pii
+from app.agent.ports import as_dict
+
+MAX_ROWS = 40
+CLIENT_CHARS = 60
+STATUSES = ("exact", "check", "needs_unit", "no_price", "not_found")
+STATUS_LABELS = {"exact": "точно", "check": "проверьте", "needs_unit": "уточните единицу",
+                 "no_price": "цена по запросу", "not_found": "нет в каталоге"}
+KP_BUTTON = "Сделать КП на точные позиции"
+CLARIFY_BUTTON = "Уточнить позиции «проверьте»"
+MANAGER_BUTTON = "Позвать оператора"  # app/agent/policy.py OPERATOR_BUTTON: the widget calls the operator at once
+
+# ---------------------------------------------------------------- parsing
+
+ARTICLE_RE = re.compile(r"(?<![\w*+.\[\]-])(?=[\w*+.\[\]-]*\d)(?=[\w*+.\[\]-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9*+.\[\]-]{5,}"
+                        r"(?<![.\-])(?![\w*+\[\]-])")
+ID_STORE_RE = re.compile(r"\b(?:ID\s*Store|ID|арт(?:икул)?\.?)\s*[:№#]?\s*(\d{4,7})\b", re.IGNORECASE)
+ARTICLE_WORD_RE = re.compile(r"\b(?:артикул\w*|арт\.|код\s+товара|sku|part\s*number|p/n)\s*[:№#]?\s*", re.IGNORECASE)
+UNIT_WORDS = (r"шт\b\.?|штук\w*|лицензи\w*|лиц\.|пользовател\w*|польз\.|юзер\w*|users?\b|пк\b|компьютер\w*|узл\w*|узел\b|"
+              r"nodes?\b|устройств\w*|devices?\b|рабоч\w*\s+мест\w*|рабоч\w*\s+станц\w*|мест\w*\b|почтов\w*\s+ящик\w*|"
+              r"ящик\w*|mailbox\w*|администратор\w*|оператор\w*|сервер\w*|servers?\b|ядр\w*|ядер\b|cores?\b|сесси\w*|"
+              r"подключени\w*|копи\w*|pcs\b|ключ\w*|сотрудник\w*|экз\.?|комплект\w*|пакет\w*")
+QTY_UNIT_RE = re.compile(rf"(?<![\w.,/-])(\d{{1,5}})\s*({UNIT_WORDS})", re.IGNORECASE)
+CART_UNIT_RE = re.compile(r"шт|штук|экз|комплект|пакет|копи|pcs", re.IGNORECASE)
+QTY_X_RE = re.compile(r"(?:(?<=\s)|^)[xх×*]\s*(\d{1,5})(?![\w.,])|(?<![\w.,/-])(\d{1,5})\s*[xх×](?=\s|$)", re.IGNORECASE)
+QTY_WORD_RE = re.compile(r"(?:кол-?во|количеств\w*|qty)\s*[:=-]?\s*(\d{1,5})", re.IGNORECASE)
+QTY_TAIL_RE = re.compile(r"(?:[-–—:|,=]|\s)\s*(\d{1,5})\s*\.?\s*$")
+TERM_Y_RE = re.compile(r"\b(?:на|сроком\s+на)?\s*(\d{1,2}|один|два|три|пять)\s*[- ]?(?:х\s+)?(год|года|лет)\b", re.IGNORECASE)
+TERM_ONE_RE = re.compile(r"\b(?:на|сроком\s+на)\s+год\b|\bгодов\w+", re.IGNORECASE)
+TERM_M_RE = re.compile(r"\b(?:на\s+)?(\d{1,2})\s*(?:мес\w*|month\w*|m)\b\.?", re.IGNORECASE)
+PERP_RE = re.compile(r"бессрочн\w*|perpetual", re.IGNORECASE)
+RENEW_RE = re.compile(r"продлени\w*|продлить|renewal|\bпродл\.", re.IGNORECASE)
+ACADEMIC_RE = re.compile(r"академ\w*|образоват\w*|edu\b", re.IGNORECASE)
+BULLET_RE = re.compile(r"^\s*(?:№\s*\d{1,3}[.)]?|\d{1,3}\s*[.)]|[-–—•*·]+)\s*")
+HEADER_RE = re.compile(r"^(?:артикул|наименование|название|кол-?во|количество|цена|сумма|№|n|позиция|товар)\b", re.I)
+WORD_NUMS = {"один": 1, "два": 2, "три": 3, "пять": 5}
+# words of a client row that do not name the product (the strict fit ignores them)
+GENERIC = {"лицензия", "лицензии", "лицензий", "лицензию", "лицензиями", "базовая", "базовой", "электронная",
+           "электронный", "ключ", "ключа", "ключи", "подписка", "подписки", "подписку", "версия", "версии", "редакция",
+           "редакции", "новая", "новой", "новые", "продление", "продления", "для", "бизнеса", "на", "по", "и", "с",
+           "шт", "штук", "год", "года", "лет", "месяцев", "мес", "коммерческая", "коммерческой", "box", "esd", "oem"}
+
+
+def _clean(s: str) -> str:
+    return re.sub(r"\s+", " ", s or "").strip(" \t,;:–—-|.")
+
+
+def _term(text: str) -> int | None:
+    if PERP_RE.search(text):
+        return 0
+    m = TERM_Y_RE.search(text)
+    if m:
+        n = m.group(1).lower()
+        v = int(n) if n.isdigit() else WORD_NUMS.get(n, 0)
+        if 0 < v <= 5:
+            return 12 * v
+    m = TERM_M_RE.search(text)
+    if m and 0 < int(m.group(1)) <= 60:
+        return int(m.group(1))
+    if TERM_ONE_RE.search(text):
+        return 12
+    return None
+
+
+def _strip_terms(text: str) -> str:
+    for rx in (TERM_Y_RE, TERM_M_RE, TERM_ONE_RE):
+        text = rx.sub(" ", text)
+    return text
+
+
+def _articles(text: str) -> list[str]:
+    out = []
+    m = ID_STORE_RE.search(text)
+    if m and re.search(r"id\s*store|\bid\b", m.group(0), re.I):
+        out.append(f"ID Store {m.group(1)}")
+    for m in ARTICLE_RE.finditer(re.sub(r"https?://\S+", " ", text)):
+        tok = m.group(0)
+        if re.fullmatch(r"\d+-[A-Za-z]+|\d+[A-Za-z]{1,3}", tok) or re.fullmatch(r"[A-Za-z]+\d{1,4}", tok):
+            continue  # «12M», «Office2021», «x64»: not an article of the feed
+        out.append(tok)
+    return out
+
+
+def _qty(text: str) -> tuple[int | None, str | None, tuple[int, int] | None]:
+    """(quantity, unit word, span) of one row text with the articles and terms removed."""
+    for rx in (QTY_UNIT_RE, QTY_WORD_RE, QTY_X_RE):
+        m = rx.search(text)
+        if m:
+            num = next(x for x in m.groups() if x and x.isdigit())
+            unit = m.group(2) if rx is QTY_UNIT_RE else None
+            v = int(num)
+            if 0 < v < 100000:
+                return v, (unit.strip().lower() if unit else None), m.span()
+    m = QTY_TAIL_RE.search(text)
+    if m and not re.search(r"(?:windows|office|server|сервер|версия|version|v)\s*$", text[:m.start()].strip(), re.I):
+        v = int(m.group(1))
+        prev = text[:m.start()].strip()
+        # «Server 2022 Standard - 4»: a separator before the number; «Office 2021»: a version year, no separator
+        if 0 < v < 100000 and (re.search(r"[-–—:|,=]\s*\d{1,5}\s*\.?\s*$", text) or not re.fullmatch(r"(19|20)\d\d", m.group(1))):
+            if prev:
+                return v, None, m.span()
+    return None, None, None
+
+
+def parse_row(line: str) -> dict:
+    """One row of the client's list: {raw, article, name, quantity, unit_word, term_months, license_kind, org_type}."""
+    raw = mask_pii(" ".join((line or "").split()))
+    cells = [c.strip() for c in (line or "").split("\t")]
+    body = BULLET_RE.sub("", (line or "").strip()) if len(cells) <= 1 else ""
+    qty = unit = None
+    if len([c for c in cells if c]) >= 2:  # a table row pasted from Excel: one cell per field
+        cells = [c for c in cells if c]
+        nums = [c for c in cells if re.fullmatch(r"\d{1,5}(?:[.,]0+)?\s*(?:шт\.?)?", c, re.I)]
+        if nums:
+            qty = int(re.match(r"\d+", nums[-1]).group(0))
+            cells.remove(nums[-1])
+        cells = [c for c in cells if not re.fullmatch(r"\d{1,3}[.)]?", c)]  # a row number column
+        arts = [a for c in cells for a in _articles(c) if a == c.strip() or a.startswith("ID Store")]
+        article = arts[0] if arts else None
+        rest = [c for c in cells if c.strip() != article and not (article and c.strip() == article)]
+        # a money cell (price or sum of the client's own table) is not the name
+        rest = [c for c in rest if not re.fullmatch(r"[\d\s]+(?:[.,]\d{1,2})?\s*(?:₽|руб\.?|р\.)?", c)]
+        body = max(rest, key=len) if rest else ""
+        text_for_slots = " ".join(cells)
+    else:
+        arts = _articles(body)
+        article = arts[0] if arts else None
+        text_for_slots = body
+    term = _term(text_for_slots)
+    kind = "renewal" if RENEW_RE.search(text_for_slots) else None
+    org = "academic" if ACADEMIC_RE.search(text_for_slots) else None
+    name = body
+    if article:
+        name = name.replace(article, " ")
+        name = ID_STORE_RE.sub(" ", name) if article.startswith("ID Store") else name
+    name = ARTICLE_WORD_RE.sub(" ", name)
+    if qty is None:
+        q, unit, span = _qty(_strip_terms(name))
+        stripped = _strip_terms(name)
+        if q is not None:
+            qty = q
+            name = stripped[:span[0]] + " " + stripped[span[1]:]
+        else:
+            name = stripped
+    else:
+        name = _strip_terms(name)
+    name = re.sub(r"\(\s*\)|\bна\s*$|\bна\s+(?=[,;—–-])", " ", name)
+    name = re.sub(r"\s+(?:на|для|по|в|x|х)\s*$", "", _clean(name), flags=re.I)
+    name = _clean(re.sub(r"\s*[—–-]\s*$", "", name))
+    return {"raw": raw[:CLIENT_CHARS], "article": article, "name": name or None, "quantity": qty,
+            "unit_word": unit, "term_months": term, "license_kind": kind, "org_type": org}
+
+
+def _is_item(row: dict) -> bool:
+    if row["article"]:
+        return True
+    return row["quantity"] is not None and bool(re.search(r"[A-Za-zА-Яа-яЁё]{3,}", row["name"] or ""))
+
+
+def _segments(text: str) -> list[str]:
+    lines = [ln for ln in (text or "").replace("\r", "").split("\n")]
+    out: list[str] = []
+    for ln in lines:
+        if ";" in ln and "\t" not in ln:
+            parts = [p for p in ln.split(";") if p.strip()]
+            if len(parts) >= 2 and sum(_is_item(parse_row(p)) for p in parts) >= 2:
+                out.extend(parts)
+                continue
+        out.append(ln)
+    return out
+
+
+def detect(text: str) -> dict | None:
+    """{items, overflow, free} of a pasted list, or None when the message is not a list (fewer than 2 items)."""
+    if not text or ("\n" not in text and ";" not in text):
+        return None
+    items: list[dict] = []
+    free: list[str] = []
+    overflow: list[str] = []
+    for seg in _segments(text):
+        if not seg.strip():
+            continue
+        if HEADER_RE.match(seg.strip()) and not re.search(r"\d", seg):
+            continue  # the header row of a pasted table
+        row = parse_row(seg)
+        if _is_item(row):
+            if len(items) < MAX_ROWS:
+                items.append(row)
+            else:
+                overflow.append(row["raw"])
+        else:
+            free.append(" ".join(seg.split()))
+    if len(items) + len(overflow) < 2:
+        return None
+    return {"items": items, "overflow": overflow, "free": mask_pii(" ".join(free))[:400]}
+
+
+# ---------------------------------------------------------------- intents and edits
+
+KP_RE = re.compile(r"сдела\w*\s+кп|кп\s+на\s+точн|\bда\W+кп\b|давайте\s+кп|оформля\w*|оформ\w*\s+кп|подготов\w*\s+кп|"
+                   r"выстав\w*\s+кп|^\W*кп\W*$|сделайте\s+(?:коммерческ|предлож)|коммерческ\w*\s+предложени\w*\s+на\s+(?:точн|эти|все)|"
+                   r"(?:нужно|нужен|пришлите|сформируйте|составьте)\s+кп|\bкп\s+(?:пожалуйста|плиз)",
+                   re.IGNORECASE)
+CLARIFY_RE = re.compile(r"уточн\w*\s+(?:позици|строк)|позиции\s+«?проверьте|^\W*уточнить\W*$", re.IGNORECASE)
+ORDINALS = {"перв": 1, "втор": 2, "трет": 3, "четв": 4, "пят": 5, "шест": 6, "седьм": 7, "восьм": 8, "девят": 9,
+            "десят": 10}
+_ORD = r"(перв|втор|трет|четв|пят|шест|седьм|восьм|девят|десят)\w*"
+REMOVE_RE = re.compile(rf"(?:убер|удал|исключ|вычеркн|убир)\w*\s+(?:(?:позици\w*|строк\w*|пункт\w*)\s*№?\s*(\d{{1,2}})|"
+                       rf"{_ORD}\s+(?:позици|строк|пункт)\w*|(\d{{1,2}})\s*-?\w*\s+(?:позици|строк|пункт)\w*)", re.I)
+QTY_EDIT_RE = re.compile(rf"(?:(?:позици\w*|строк\w*|пункт\w*)\s*№?\s*(\d{{1,2}})|{_ORD}\s+(?:позици|строк|пункт)\w*)"
+                         rf"\D{{0,40}}?(\d{{1,5}})\s*(?:шт|лиц|польз|пк|узл|мест|устр|ящик)?", re.I)
+QTY_EDIT_VERB_RE = re.compile(r"измен|помен|постав|сделай|сделайте|исправ|должно\s+быть|нужно|нужен|вместо|→|=|—|-\s*\d|"
+                              r"количеств|кол-?во", re.I)
+ADD_RE = re.compile(r"^\W*(?:добав\w*|ещё|еще|докин\w*|плюс)\b", re.IGNORECASE)
+MORE_RE = re.compile(r"\b(?:ещё|еще|дополнительно|плюс)\b", re.IGNORECASE)
+
+
+KP_NOW_RE = re.compile(r"(?:сдела|подготов|оформ|выстав|сформир|состав|пришл|пришлит)\w*\s+(?:\w+\s+){0,2}"
+                       r"(?:кп\b|коммерческ)", re.IGNORECASE)
+
+
+def kp_now(free_text: str) -> bool:
+    """The list comes with an order to make the КП now («Сделайте КП: …»), not only a word «КП» («нужно КП на:»,
+    then the table comes first with the button)."""
+    return bool(KP_NOW_RE.search(free_text or ""))
+
+
+def kp_intent(text: str) -> bool:
+    return bool(KP_RE.search(text or ""))
+
+
+def clarify_intent(text: str) -> bool:
+    return bool(CLARIFY_RE.search(text or ""))
+
+
+def _row_no(m: re.Match, groups: tuple[int, ...]) -> int | None:
+    for i in groups:
+        v = m.group(i)
+        if v and v.isdigit():
+            return int(v)
+        if v and not v.isdigit():
+            return ORDINALS.get(v.lower()[:4] if v.lower()[:4] in ORDINALS else v.lower()[:5])
+    return None
+
+
+def _tokens(s: str) -> list[str]:
+    return [w for w in re.findall(r"[a-zа-яё0-9]+", (s or "").lower().replace("ё", "е")) if len(w) >= 2]
+
+
+def _same_row(row_in: dict, rows: list[dict]) -> dict | None:
+    """The row of the table that a new client row names: the same article, or every name word in a row name."""
+    if row_in.get("article"):
+        art = row_in["article"].lower()
+        hit = next((r for r in rows if str(r.get("article") or "").lower() == art
+                    or str((r.get("in") or {}).get("article") or "").lower() == art), None)
+        if hit:
+            return hit
+    words = [w for w in _tokens(row_in.get("name") or "") if w not in GENERIC and not w.isdigit()
+             and w not in ("лицензий", "лицензии", "добавьте", "добавить", "ещё", "еще")]
+    if not words:
+        return None
+    for r in rows:
+        hay = _tokens(" ".join([str(r.get("name") or ""), str((r.get("in") or {}).get("name") or ""),
+                                str(r.get("client") or "")]))
+        if all(any(h.startswith(w[:5]) or w.startswith(h[:5]) for h in hay if len(h) >= 2) for w in words):
+            return r
+    return None
+
+
+def edit_command(text: str, rows: list[dict]) -> tuple[str, dict] | None:
+    """A simple edit of the table by code: ("remove", {n}) | ("quantity", {n, quantity}) | ("add_qty", {n, delta}) |
+    ("add", {row}); None for anything else (the model path answers with the table in its context)."""
+    t = " ".join((text or "").split())
+    if not t or "?" in t:
+        return None
+    ns = {int(r["n"]) for r in rows}
+    m = REMOVE_RE.search(t)
+    if m:
+        n = _row_no(m, (1, 2, 3))
+        if n in ns:
+            return "remove", {"n": n}
+    m = QTY_EDIT_RE.search(t)
+    if m and QTY_EDIT_VERB_RE.search(t):
+        n = _row_no(m, (1, 2))
+        if n in ns:
+            return "quantity", {"n": n, "quantity": int(m.group(3))}
+    if ADD_RE.search(t):
+        body = re.sub(r"^\W*(?:добав\w*|докин\w*)\s*", "", t, flags=re.I)
+        more = bool(MORE_RE.search(body))
+        body = MORE_RE.sub(" ", body)
+        row = parse_row(body)
+        if row["quantity"] is None or not (row["article"] or row["name"]):
+            return None
+        hit = _same_row(row, rows)
+        if hit is not None:
+            return "add_qty", {"n": int(hit["n"]), "delta": int(row["quantity"])}
+        if more and not row["article"] and not row["name"]:
+            return None
+        return "add", {"row": row}
+    return None
+
+
+# ---------------------------------------------------------------- resolution by the catalog
+
+def g(d: Any, *names: str, default: Any = None) -> Any:
+    for n in names:
+        if isinstance(d, dict) and d.get(n) is not None:
+            return d[n]
+    return default
+
+
+def _dec(x: Any) -> Decimal | None:
+    if x in (None, ""):
+        return None
+    try:
+        v = Decimal(str(x))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return v if v != 0 else None
+
+
+def _s(x: Any) -> str | None:
+    v = _dec(x)
+    if v is None:
+        return None
+    return str(v.quantize(Decimal(1))) if v == v.to_integral() else str(v.quantize(Decimal("0.01")))
+
+
+def money(x: Any) -> str:
+    v = (_dec(x) or Decimal(0)).quantize(Decimal("0.01"))
+    whole, frac = f"{v:.2f}".split(".")
+    whole = f"{int(whole):,}".replace(",", " ")
+    return f"{whole} ₽" if frac == "00" else f"{whole},{frac} ₽"
+
+
+def _kw_ok(fn: Any, name: str) -> bool:
+    import inspect  # noqa: PLC0415
+    try:
+        ps = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in ps or any(p.kind == p.VAR_KEYWORD for p in ps.values())
+
+
+def _price(catalog: Any, oid: str, qty: int | None, unit: str | None) -> dict:
+    from app.agent.tools import price_offer  # noqa: PLC0415  (one price rule for the chat and the table)
+    return as_dict(price_offer(catalog, oid, qty, unit)) or {}
+
+
+def _offer(catalog: Any, oid: Any) -> dict:
+    try:
+        return as_dict(catalog.get_offer(str(oid))) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _oid(o: dict) -> str | None:
+    v = g(o, "offer_id", "id")
+    return str(v) if v is not None else None
+
+
+SLOT_ASK = {"license_kind": "уточните: новая лицензия или продление?", "term_months": "уточните срок лицензии",
+            "edition": "уточните редакцию", "org_type": "уточните тип организации (коммерческая или образовательная)",
+            "band": "уточните количество", "quantity": "уточните количество", "variant": "уточните, какая позиция нужна",
+            "article": "уточните артикул", "platform": "уточните платформу", "unit_count": "уточните единицу лицензии"}
+KIND_RU = {"new": "новая", "renewal": "продление", "upgrade": "обновление", "support": "техподдержка",
+           "subscription": "подписка", "crossgrade": "cross-grade", "other": "другое"}
+
+
+def _value_label(slot: str, v: Any) -> str:
+    if v is None:
+        return "не указано"
+    if slot == "license_kind":
+        return KIND_RU.get(str(v), str(v))
+    if slot == "term_months":
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            return str(v)
+        if n == 0:
+            return "бессрочная"
+        return f"{n // 12} год" if n == 12 else (f"{n // 12} года" if n % 12 == 0 and n < 60 else f"{n} мес.")
+    return str(v)
+
+
+def _base(n: int, row_in: dict) -> dict:
+    return {"n": n, "client": row_in.get("raw") or "", "status": "not_found", "offer_id": None, "name": None,
+            "article": None, "url": None, "quantity": row_in.get("quantity"), "covers": None, "unit_label": None,
+            "unit_price": None, "total": None, "note": None, "ask": None, "slot": None, "options": [],
+            "candidates": [], "suggestions": [], "hint": None, "in": {k: row_in.get(k) for k in (
+                "article", "name", "quantity", "unit_word", "term_months", "license_kind", "org_type", "raw")}}
+
+
+def _fill_offer(row: dict, off: dict) -> None:
+    row["offer_id"] = _oid(off)
+    row["name"] = g(off, "display_name", "name")
+    art = g(off, "article", "vendor_code")
+    row["article"] = art or (f"ID Store {row['offer_id']}" if row["offer_id"] else None)
+    row["url"] = g(off, "url", "shop_url")
+    row["unit_label"] = g(off, "unit_label")
+    row["price_unit"] = g(off, "price_unit")
+
+
+def _from_price(row: dict, pr: dict, off: dict, qty: int | None) -> dict:
+    """Status of a row from one priced offer (price_offer or pick_offer result)."""
+    off = as_dict(g(pr, "offer")) or off
+    _fill_offer(row, off)
+    st = g(pr, "status")
+    if st == "exact":
+        row["unit_price"], row["total"] = _s(g(pr, "unit_price")), _s(g(pr, "total"))
+        row["quantity"], row["covers"] = g(pr, "quantity"), g(pr, "covers")
+        if row["total"] is None:
+            row["status"] = "no_price"
+            return row
+        if qty is None and g(off, "price_unit") != "per_pack":
+            row.update(status="check", slot="quantity", ask="уточните количество: в списке его нет, посчитал 1 шт.")
+            return row
+        row["status"] = "exact"
+        cov = g(pr, "covers")
+        if g(off, "price_unit") == "per_pack" and cov:
+            row["note"] = f"пакет на {cov}, с запасом" if qty and int(cov) > int(qty) else f"пакет на {cov}"
+        elif g(pr, "coverage") == "band" and (g(off, "band_from") or g(off, "band_to")):
+            lo, hi = g(off, "band_from"), g(off, "band_to")
+            row["note"] = f"цена за 1 шт. в диапазоне {lo or 1}–{hi}" if hi else f"цена за 1 шт. от {lo}"
+        return row
+    if st == "no_price":
+        row["status"] = "no_price"
+        row["quantity"] = qty
+        return row
+    if st == "ambiguous" and g(pr, "needs_unit_count"):
+        one = as_dict((g(pr, "candidates", default=[]) or [{}])[0]) or {}
+        o1 = as_dict(g(one, "offer")) or off
+        _fill_offer(row, o1)
+        row.update(status="needs_unit", unit_price=_s(g(one, "unit_price") or g(o1, "price")), total=None,
+                   quantity=qty, slot="unit_count", ask=g(pr, "unit_question") or SLOT_ASK["unit_count"],
+                   unit_label=g(pr, "unit_label") or row["unit_label"])
+        return row
+    if st == "ambiguous":
+        cands = [as_dict(c) for c in (g(pr, "candidates", default=[]) or [])][:4]
+        top = next((c for c in cands if g(c, "status") == "exact"), cands[0] if cands else {})
+        if g(top, "offer"):
+            _fill_offer(row, as_dict(top["offer"]))
+            row["unit_price"], row["total"] = _s(g(top, "unit_price")), _s(g(top, "total"))
+            row["quantity"], row["covers"] = g(top, "quantity") or qty, g(top, "covers")
+        slot = g(pr, "split_slot") or "variant"
+        vals = [v for v in (g(pr, "split_values", default=[]) or []) if v is not None][:6]
+        row.update(status="check", slot=slot, options=[_value_label(slot, v) for v in vals],
+                   candidates=[c for c in (_oid(as_dict(g(x, "offer")) or {}) for x in cands) if c],
+                   ask=SLOT_ASK.get(slot, "уточните позицию") + (
+                       (": " + " или ".join(_value_label(slot, v) for v in vals[:3])) if vals and slot != "license_kind" else ""))
+        row["_values"] = vals
+        return row
+    if st == "quantity_out_of_band":
+        near = g(pr, "nearest", default={}) or {}
+        ids = [str(x) for x in (near.get("offer_ids") or [])]
+        row.update(status="check", slot="quantity", quantity=qty)
+        lo, hi = g(off, "band_from") or g(off, "qty_min"), g(off, "band_to") or g(off, "qty_max")
+        band = f"{lo or 1}–{hi}" if hi else None
+        if ids:
+            alt = _offer_priced(row["_catalog"], ids[0], qty, (row.get("in") or {}).get("unit_word"))
+            if alt is not None:
+                row["candidates"] = [ids[0]]
+                row["alt"] = alt
+                row["ask"] = (f"артикул {row['article']} рассчитан на {band or 'другое количество'}; для {qty} шт. "
+                              f"подходит {alt['article']}: взять его?")
+                row["options"] = ["да", "нет"]
+                return row
+        row["ask"] = f"количество {qty} вне диапазона позиции ({band or 'другое'}): уточните количество или артикул"
+        return row
+    row.update(status="check", slot="variant", ask=str(g(pr, "explain") or "уточните позицию")[:160])
+    return row
+
+
+def _offer_priced(catalog: Any, oid: str, qty: int | None, unit: str | None) -> dict | None:
+    pr = _price(catalog, oid, qty, unit)
+    if g(pr, "status") != "exact":
+        return None
+    off = as_dict(g(pr, "offer")) or _offer(catalog, oid)
+    return {"offer_id": oid, "article": g(off, "article", "vendor_code") or f"ID Store {oid}",
+            "name": g(off, "display_name", "name"), "unit_price": _s(g(pr, "unit_price")), "total": _s(g(pr, "total"))}
+
+
+def _lookup(catalog: Any, code: str) -> dict:
+    try:
+        return as_dict((catalog.lookup([code]) or [None])[0]) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _holds(o: dict, q: int) -> bool:
+    if g(o, "price_unit") == "per_unit":
+        lo, hi = g(o, "qty_min", "band_from"), g(o, "qty_max", "band_to")
+        return (lo is None or q >= int(lo)) and (hi is None or q <= int(hi))
+    hi = g(o, "band_to")
+    return hi is None or q <= int(hi)
+
+
+def _slots_fit(o: dict, row_in: dict) -> bool:
+    if row_in.get("term_months") is not None and g(o, "term_months") is not None \
+            and int(g(o, "term_months")) != int(row_in["term_months"]):
+        return False
+    if row_in.get("license_kind") and g(o, "license_kind") and g(o, "license_kind") != row_in["license_kind"]:
+        return False
+    return True
+
+
+def _by_article(catalog: Any, row: dict, row_in: dict) -> dict | None:
+    hit = _lookup(catalog, row_in["article"])
+    if g(hit, "status") != "found":
+        sug = [str(x) for x in (g(hit, "suggestions", default=[]) or [])][:3]
+        if sug:
+            row["suggestions"] = sug
+        return None
+    offers = [as_dict(o) for o in (g(hit, "offers", default=[]) or [])]
+    if not offers and g(hit, "offer_id"):
+        o = _offer(catalog, hit["offer_id"])
+        offers = [o] if o else []
+    if not offers:
+        lines = [as_dict(x) for x in (g(hit, "lines", default=[]) or [])] or (
+            [{"line_id": hit["line_id"]}] if g(hit, "line_id") else [])
+        if lines:
+            return _by_line(catalog, row, row_in, str(g(lines[0], "line_id")), strict=True)
+        return None
+    qty = row_in.get("quantity")
+    unit = row_in.get("unit_word")
+    fuzzy = bool(g(hit, "fuzzy")) or g(hit, "method") == "fuzzy"
+    pool = offers
+    if len(pool) > 1:
+        pool = [o for o in pool if _slots_fit(o, row_in)] or pool
+        if qty:
+            pool = [o for o in pool if _holds(o, int(qty))] or pool
+    if all(_dec(g(o, "price")) is None for o in pool):
+        _fill_offer(row, pool[0])
+        row.update(status="no_price", quantity=qty)
+        return row
+    if len(pool) > 1 or fuzzy:
+        priced = [o for o in pool if _dec(g(o, "price")) is not None]
+        top = priced[0] if priced else pool[0]
+        pr = _price(catalog, _oid(top), qty, unit)
+        _from_price(row, pr, top, qty)
+        if fuzzy:
+            matched = g(hit, "matched_code") or row.get("article")
+            row.update(status="check", slot="article", options=["да", "нет"],
+                       ask=f"артикула {row_in['article']} в каталоге нет; ближайший {matched}: это он?")
+        else:
+            row.update(status="check", slot="variant", candidates=[_oid(o) for o in pool[:4]],
+                       ask=f"под артикулом {len(pool)} позиции: уточните, какая нужна")
+            for dim in ("license_kind", "term_months", "edition", "org_type"):
+                vals = list(dict.fromkeys(g(o, dim) for o in pool if g(o, dim) is not None))
+                if len(vals) >= 2:  # the one slot that tells the offers apart: one question by code
+                    labels = [_value_label(dim, v) for v in vals[:4]]
+                    row.update(slot=dim, options=labels, _values=vals[:4],
+                               ask=SLOT_ASK.get(dim, "уточните позицию") if dim == "license_kind"
+                               else f"{SLOT_ASK.get(dim, 'уточните позицию')}: " + " или ".join(labels))
+                    break
+        return row
+    o = pool[0]
+    if g(o, "price_unit") == "per_pack" and qty and (unit is None or CART_UNIT_RE.match(unit)):
+        # «LBW-BC-12M-50-A3 — 2 шт»: an article with a cart unit counts packs of that article, not seats
+        pr = _price(catalog, _oid(o), None, None)
+        _from_price(row, pr, o, None)
+        if row["status"] == "exact":
+            price = Decimal(str(row["unit_price"]))
+            row.update(quantity=int(qty), total=_s(price * int(qty)),
+                       note=f"пакет на {row['covers']}" + (f" × {qty}" if int(qty) > 1 else "") if row.get("covers") else None)
+        return row
+    return _from_price(row, _price(catalog, _oid(o), qty, unit), o, qty)
+
+
+def _strict_hit(name: str, hits: list[dict]) -> tuple[dict | None, float]:
+    """The first line whose title holds every significant word of the client's name (prefix match), and the share
+    of matched words of the best line (for a close «проверьте» match)."""
+    try:
+        from app.catalog.search import cyr2lat  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        cyr2lat = None
+    words = [w for w in _tokens(name) if w not in GENERIC and not (w.isdigit() and len(w) < 2)]
+    if not words:
+        return None, 0.0
+    best = 0.0
+    for h in hits:
+        title = " ".join([str(g(h, "title", default="")), str(g(h, "vendor", default=""))])
+        tt = _tokens(title)
+        forms = set(tt) | ({cyr2lat(x) for x in tt} if cyr2lat else set())
+
+        def hit(w: str) -> bool:
+            cands = [w] + ([cyr2lat(w)] if cyr2lat and re.match(r"[а-я]", w) else [])
+            if w.isdigit():
+                return w in forms
+            return any(f.startswith(c[:5]) or c.startswith(f[:5]) for c in cands for f in forms if len(f) >= 2)
+        share = sum(hit(w) for w in words) / len(words)
+        if share == 1.0:
+            return h, 1.0
+        best = max(best, share)
+    return None, best
+
+
+def _edition_hit(catalog: Any, name: str, hits: list[dict]) -> dict | None:
+    """A line whose title holds the product words and whose offers hold the rest («AnyDesk Standard»: the title is
+    «AnyDesk», «Standard» is an edition of its offers)."""
+    fn = getattr(catalog, "line_variants", None)
+    if not callable(fn):
+        return None
+    words = [w for w in _tokens(name) if w not in GENERIC and not w.isdigit()]
+    for h in hits[:3]:
+        title = set(_tokens(str(g(h, "title", default="")) + " " + str(g(h, "vendor", default=""))))
+        rest = [w for w in words if not any(t.startswith(w[:5]) or w.startswith(t[:5]) for t in title if len(t) >= 2)]
+        if not rest or len(rest) == len(words):
+            continue
+        try:
+            vm = as_dict(fn(str(g(h, "line_id")))) or {}
+        except Exception:  # noqa: BLE001
+            continue
+        hay = set(_tokens(" ".join(str(v) for v in (g(vm, "dimensions", default={}) or {}).get("edition") or [])
+                          + " " + " ".join(str(g(o, "display_name", "name", default="")) for o in g(vm, "offers", default=[]) or [])))
+        if all(any(t.startswith(w[:5]) for t in hay) for w in rest):
+            return h
+    return None
+
+
+def _pick(catalog: Any, lid: str, row_in: dict) -> dict:
+    """pick_offer with the row's values and the defaults (new licence, 1 year, commercial); a default that the line
+    does not have is dropped; an open slot whose value the row names is filled from the row text."""
+    qty = row_in.get("quantity")
+    base: dict = {}
+    if row_in.get("unit_word") and _kw_ok(catalog.pick_offer, "quantity_unit"):
+        base["quantity_unit"] = row_in["unit_word"]
+    given = {k: row_in[k] for k in ("license_kind", "term_months", "org_type") if row_in.get(k) is not None}
+    defaults = {"license_kind": "new", "term_months": 12}
+    slots = {**defaults, **given}
+    text = " ".join(str(row_in.get(k) or "") for k in ("name", "raw")).lower()
+    pr: dict = {}
+    for _ in range(5):
+        pr = as_dict(catalog.pick_offer(str(lid), quantity=qty, **base, **slots)) or {}
+        st = g(pr, "status")
+        near = g(pr, "nearest", default={}) or {}
+        if st == "no_match":
+            drop = [k for k in slots if k in near and k not in given]
+            if not drop:
+                break
+            for k in drop:
+                slots.pop(k)
+            continue
+        if st == "ambiguous" and not g(pr, "needs_unit_count"):
+            slot = g(pr, "split_slot")
+            vals = [v for v in (g(pr, "split_values", default=[]) or []) if v is not None]
+            said = [v for v in vals if isinstance(v, str) and re.search(rf"(?<!\w){re.escape(v.lower())}(?!\w)", text)]
+            if slot == "org_type" and "org_type" not in given:
+                said = ["commercial"]
+            if slot and len(said) == 1 and slot not in slots:
+                slots[slot] = said[0]
+                continue
+        break
+    return pr
+
+
+def _by_line(catalog: Any, row: dict, row_in: dict, lid: str, strict: bool) -> dict:
+    qty = row_in.get("quantity")
+    pr = _pick(catalog, lid, row_in)
+    off = as_dict(g(pr, "offer")) or {}
+    _from_price(row, pr, off, qty)
+    if g(pr, "status") == "no_match":
+        row.update(status="check", slot="variant",
+                   ask=("такой позиции линейки нет: " + str(g(pr, "explain") or ""))[:160])
+    if not strict and row["status"] == "exact":
+        row.update(status="check", slot="variant", ask="близкое совпадение по названию: это нужная позиция?",
+                   options=["да", "нет"])
+    if row["status"] == "exact" and (g(pr, "defaults_applied") or (row_in.get("term_months") is None)):
+        o = _offer(catalog, row["offer_id"])
+        bits = [KIND_RU.get(str(g(o, "license_kind")), "")] if g(o, "license_kind") in ("new", "renewal") else []
+        if g(o, "term_months") is not None:
+            bits.append(_value_label("term_months", g(o, "term_months")))
+        if bits and row_in.get("term_months") is None:
+            row["note"] = "; ".join(x for x in [row.get("note"), ", ".join(b for b in bits if b) + " (по умолчанию)"] if x)
+    return row
+
+
+def _outside(catalog: Any, name: str) -> str | None:
+    fn = getattr(catalog, "outside_class", None)
+    if not callable(fn) or not name:
+        return None
+    try:
+        hit = as_dict(fn(name, limit=3)) or {}
+    except Exception:  # noqa: BLE001
+        return None
+    if not hit:
+        return None
+    titles = [str(g(x, "title")) for x in (g(hit, "lines", default=[]) or []) if g(x, "title")][:2]
+    if not titles:
+        return None
+    return f"{g(hit, 'product')} в каталоге нет; продукты того же класса ({g(hit, 'class_title')}): " + ", ".join(titles)
+
+
+def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
+    """One row of the list against the catalog. The result holds exactly one status of STATUSES."""
+    row = _base(n, row_in)
+    row["_catalog"] = catalog
+    try:
+        done = None
+        if row_in.get("article"):
+            done = _by_article(catalog, row, row_in)
+        if done is None and row_in.get("name"):
+            try:
+                hits = [as_dict(h) for h in (catalog.search_lines(row_in["name"], limit=5) or [])]
+            except TypeError:
+                hits = [as_dict(h) for h in (catalog.search_lines(row_in["name"]) or [])]
+            h, share = _strict_hit(row_in["name"], hits)
+            if h is None and hits and share >= 0.5:
+                h = _edition_hit(catalog, row_in["name"], hits)
+            if h is not None:
+                done = _by_line(catalog, row, row_in, str(g(h, "line_id")), strict=True)
+            elif hits and share >= 0.6 and not row_in.get("article"):
+                done = _by_line(catalog, row, row_in, str(g(hits[0], "line_id")), strict=False)
+        if done is None:
+            row["status"] = "not_found"
+            row["hint"] = _outside(catalog, row_in.get("name") or "")
+    except Exception as e:  # noqa: BLE001  one bad row never breaks the table
+        row.update(status="check", ask="не удалось сверить строку: проверит менеджер", hint=str(e)[:120])
+    row.pop("_catalog", None)
+    if row["status"] not in ("check",):
+        row.pop("_values", None)
+    return row
+
+
+def resolve(catalog: Any, items: list[dict], start: int = 1) -> list[dict]:
+    return [resolve_row(catalog, it, start + i) for i, it in enumerate(items)]
+
+
+def renumber(rows: list[dict]) -> list[dict]:
+    for i, r in enumerate(rows, 1):
+        r["n"] = i
+    return rows
+
+
+# ---------------------------------------------------------------- answers to an open question of a row
+
+YES_RE = re.compile(r"^\W*(?:да|ага|верно|он|она|это\s+он|подходит|берём|берем|ок|ok)\b", re.IGNORECASE)
+NO_RE = re.compile(r"^\W*(?:нет|не\s+то|не\s+он|другой)\b", re.IGNORECASE)
+
+
+def first_open(rows: list[dict]) -> dict | None:
+    return next((r for r in rows if r["status"] in ("check", "needs_unit")), None)
+
+
+def question(row: dict) -> str:
+    """The one question of a row, said to the client."""
+    what = row.get("name") or row.get("client")
+    ask = str(row.get("ask") or "уточните позицию")
+    ask = ask[:1].lower() + ask[1:] if ask[:2] != ask[:2].upper() else ask
+    return f"Позиция {row['n']} («{_short(what, 50)}»): {ask}".rstrip(".") + (
+        "" if str(row.get("ask") or "").endswith("?") else "?")
+
+
+def _short(s: Any, n: int) -> str:
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[: n - 1].rstrip() + "…"
+
+
+def apply_answer(catalog: Any, row: dict, text: str) -> dict | None:
+    """The client's answer to the open question of a «проверьте» or unit row, by code; None when the text is not an
+    answer to it (the turn goes on as usual)."""
+    t = " ".join((text or "").split())
+    row_in = dict(row.get("in") or {})
+    slot = row.get("slot")
+    if slot in ("article", "variant") and row.get("options") == ["да", "нет"] and YES_RE.search(t):
+        if row.get("offer_id") and row.get("total"):
+            new = dict(row)
+            new.update(status="exact", ask=None, slot=None, options=[])
+            return new
+        return None
+    if slot == "quantity" and row.get("alt") and YES_RE.search(t):
+        alt = row["alt"]
+        new = resolve_row(catalog, {**row_in, "article": alt["article"]}, row["n"])
+        return new if new["status"] != "not_found" else None
+    if NO_RE.search(t) and slot in ("article", "variant", "quantity"):
+        return None
+    m = re.search(r"(?<![\w.])(\d{1,5})(?![\w.])", t)
+    if slot in ("quantity", "unit_count") and m:
+        row_in["quantity"] = int(m.group(1))
+        um = QTY_UNIT_RE.search(t)
+        if um:
+            row_in["unit_word"] = um.group(2).lower()
+        elif slot == "unit_count":
+            # «3» after «Сколько администраторов нужно?»: the number counts the licence's own unit
+            row_in["unit_word"] = row.get("unit_label") or None
+        return _re_resolve(catalog, row, row_in)
+    vals = row.get("_values") or []
+    if slot and vals:
+        low = t.lower()
+        pick = None
+        for v in vals:
+            label = _value_label(slot, v).lower()
+            if label and (label in low or (isinstance(v, str) and v.lower() in low)):
+                pick = v
+                break
+        if pick is None and slot == "license_kind":
+            pick = "renewal" if RENEW_RE.search(t) else ("new" if re.search(r"\bнов\w*", t, re.I) else None)
+        if pick is None and slot == "term_months":
+            pick = _term(t)
+        if pick is not None:
+            if slot in ("license_kind", "term_months", "org_type"):
+                row_in[slot] = pick
+            else:
+                row_in["name"] = f"{row_in.get('name') or ''} {pick}".strip()
+            return _re_resolve(catalog, row, row_in)
+    return None
+
+
+def _re_resolve(catalog: Any, row: dict, row_in: dict) -> dict:
+    # the offer the row already found is the starting point: its article is exact
+    if row.get("offer_id") and not row_in.get("article") and row.get("slot") in ("unit_count", "quantity"):
+        row_in["article"] = row.get("article")
+    new = resolve_row(catalog, row_in, row["n"])
+    new["client"] = row.get("client") or new["client"]
+    return new
+
+
+# ---------------------------------------------------------------- the answer
+
+def counts(rows: list[dict]) -> dict:
+    c = {s: 0 for s in STATUSES}
+    for r in rows:
+        c[r["status"]] = c.get(r["status"], 0) + 1
+    return c
+
+
+def exact_total(rows: list[dict]) -> Decimal:
+    return sum((Decimal(str(r["total"])) for r in rows if r["status"] == "exact" and r.get("total")), Decimal("0"))
+
+
+def answer_text(rows: list[dict], overflow: list[str] | None = None) -> str:
+    c = counts(rows)
+    parts = [f"точно {c['exact']}"]
+    if c["check"]:
+        parts.append(f"проверьте {c['check']}")
+    if c["needs_unit"]:
+        parts.append(f"уточните единицу {c['needs_unit']}")
+    if c["no_price"]:
+        parts.append(f"цена по запросу {c['no_price']}")
+    if c["not_found"]:
+        parts.append(f"нет в каталоге {c['not_found']}")
+    text = f"Сверил {len(rows)} {_plural(len(rows), ('позицию', 'позиции', 'позиций'))}: " + ", ".join(parts) + "."
+    if c["exact"]:
+        text += f" Итого по точным позициям: {money(exact_total(rows))}."
+    if overflow:
+        text += (f" Ещё {len(overflow)} {_plural(len(overflow), ('позиция', 'позиции', 'позиций'))} после "
+                 f"{MAX_ROWS}-й не разобрал: передал их менеджеру.")
+    return text
+
+
+def _plural(n: int, forms: tuple[str, str, str]) -> str:
+    n10, n100 = n % 10, n % 100
+    if n10 == 1 and n100 != 11:
+        return forms[0]
+    if 2 <= n10 <= 4 and not 12 <= n100 <= 14:
+        return forms[1]
+    return forms[2]
+
+
+def quick_replies(rows: list[dict]) -> list[str]:
+    c = counts(rows)
+    out = []
+    if c["exact"]:
+        out.append(KP_BUTTON)
+    if c["check"] or c["needs_unit"]:
+        out.append(CLARIFY_BUTTON)
+    if not out:  # the widget always shows its own operator button; a list with nothing to do offers it here too
+        out.append(MANAGER_BUTTON)
+    return out
+
+
+def _qty_text(r: dict) -> str | None:
+    q = r.get("quantity")
+    if q in (None, ""):
+        return None
+    unit = (r.get("in") or {}).get("unit_word")
+    if r.get("status") == "needs_unit" and unit:
+        return f"{q} {unit} (не та единица)"  # the client's own unit, never «шт.» of the licence
+    if r.get("price_unit") == "per_pack" and r.get("covers"):
+        return f"{q} шт. (пакет на {r['covers']})"
+    return f"{q} шт."
+
+
+def table(rows: list[dict], overflow: list[str] | None = None) -> dict:
+    """The table card of the widget. Every number is a string made by code."""
+    out = []
+    for r in rows:
+        out.append({"n": r["n"], "client": _short(r.get("client"), CLIENT_CHARS), "status": r["status"],
+                    "status_label": STATUS_LABELS[r["status"]], "name": r.get("name"), "article": r.get("article"),
+                    "url": r.get("url"), "offer_id": r.get("offer_id"), "quantity": r.get("quantity"),
+                    "qty_text": _qty_text(r), "unit_label": r.get("unit_label"),
+                    "unit_price": r.get("unit_price"), "total": r.get("total") if r["status"] == "exact" else None,
+                    "note": r.get("note"), "ask": r.get("ask") if r["status"] in ("check", "needs_unit") else None,
+                    "suggestions": r.get("suggestions") or [], "hint": r.get("hint")})
+    c = counts(rows)
+    return {"kind": "spec_table", "rows": out, "counts": c, "n": len(rows),
+            "exact_total": _s(exact_total(rows)) if c["exact"] else None,
+            "exact_total_text": money(exact_total(rows)) if c["exact"] else None,
+            "overflow": [_short(x, CLIENT_CHARS) for x in overflow or []]}
+
+
+def context_text(state: dict) -> str:
+    """The table for the model (no money: the server shows the numbers)."""
+    lines = ["Клиент прислал список позиций; код сверил его с каталогом (таблица уже показана клиенту, цены и суммы "
+             "в ней посчитал код; не пиши их). Строки:"]
+    for r in state.get("rows") or []:
+        what = f"{r.get('name')} (арт. {r.get('article')})" if r.get("name") else "не найдено"
+        lines.append(f"{r['n']}) «{r.get('client')}» → {what}, {r.get('quantity') or '?'} шт., статус: "
+                     f"{STATUS_LABELS[r['status']]}" + (f", вопрос: {r['ask']}" if r.get("ask") else ""))
+    lines.append("Простые правки (добавить строку, убрать строку N, изменить количество) код делает сам. На другой "
+                 "вопрос ответь коротко; КП на точные позиции делается по кнопке «Сделать КП на точные позиции».")
+    return "\n".join(lines)
+
+
+def not_in_kp(rows: list[dict], overflow: list[str] | None = None) -> str:
+    """One line for the manager: the rows that did not go into the КП, by status."""
+    parts = []
+    for st in ("check", "needs_unit", "no_price", "not_found"):
+        rs = [r for r in rows if r["status"] == st]
+        if rs:
+            parts.append(f"{STATUS_LABELS[st]}: " + "; ".join(
+                f"№{r['n']} «{_short(r.get('client'), 50)}»" + (f" → {r['article']}" if r.get("article") else "")
+                for r in rs))
+    if overflow:
+        parts.append(f"не разобрано (после {MAX_ROWS}-й): " + "; ".join(f"«{_short(x, 50)}»" for x in overflow))
+    return ("Не вошли в КП: " + " | ".join(parts) + ".") if parts else ""
+
+
+def manager_summary(state: dict) -> str:
+    """Lines for the manager summary of a dialog that holds a checked list."""
+    rows = state.get("rows") or []
+    if not rows:
+        return ""
+    lines = ["Список клиента: " + answer_text(rows, state.get("overflow"))]
+    left = not_in_kp(rows, state.get("overflow"))
+    if left:
+        lines.append(left.replace("Не вошли в КП", "Неточные позиции", 1))
+    if state.get("free"):
+        lines.append(f"Текст клиента вокруг списка: «{_short(state['free'], 300)}».")
+    return "\n".join(lines)
+
+
+def handoff_code(rows: list[dict], overflow: list[str] | None = None) -> str | None:
+    """The hand-off code of the rows left out of the КП (None when nothing is left)."""
+    left = {r["status"] for r in rows if r["status"] != "exact"}
+    if not left and not overflow:
+        return None
+    if left == {"no_price"} and not overflow:
+        return "no_price"
+    if left == {"not_found"} and not overflow:
+        return "not_in_catalog"
+    return "low_confidence"
+
+
+def kp_rows(catalog: Any, rows: list[dict]) -> list[dict]:
+    """КП rows of the exact table rows, checked against the feed again (price) and summed in Decimal. Rows of the same
+    offer are merged (one row, the quantities summed, priced again for the sum)."""
+    merged: dict[str, dict] = {}
+    order: list[str] = []
+    for r in rows:
+        if r["status"] != "exact" or not r.get("offer_id"):
+            continue
+        oid = str(r["offer_id"])
+        if oid in merged:
+            if r.get("price_unit") == "per_pack":
+                merged[oid]["quantity"] += int(r["quantity"])
+                merged[oid]["total"] = merged[oid]["price"] * merged[oid]["quantity"]
+                continue
+            want = int(merged[oid]["client_qty"]) + int(r.get("quantity") or 0)
+            pr = _price(catalog, oid, want, None)
+            if g(pr, "status") == "exact":
+                merged[oid].update(quantity=int(g(pr, "quantity")), price=Decimal(str(g(pr, "unit_price"))),
+                                   total=Decimal(str(g(pr, "total"))), client_qty=want, covers=g(pr, "covers"))
+            continue
+        off = _offer(catalog, oid)
+        feed = _dec(g(off, "price"))
+        price = Decimal(str(r["unit_price"]))
+        if feed is None or feed != price:
+            raise ValueError(f"{oid}: цена в каталоге изменилась, сверьте список заново")
+        note = None
+        if g(off, "price_unit") == "per_pack" and r.get("covers"):
+            note = f"{int(r['quantity'])} шт. (пакет на {r['covers']})"
+        merged[oid] = {"offer_id": oid, "article": g(off, "article") or f"ID Store {oid}",
+                       "name": g(off, "display_name", "name"), "quantity": int(r["quantity"]), "price": price,
+                       "total": Decimal(str(r["total"])), "covers": r.get("covers"), "note": note,
+                       "client_qty": int(r.get("quantity") or 0)}
+        order.append(oid)
+    out = []
+    cent = Decimal("0.01")
+    for oid in order:
+        m = merged[oid]
+        if (m["price"] * m["quantity"]).quantize(cent) != Decimal(str(m["total"])).quantize(cent):
+            raise ValueError(f"{oid}: сумма строки не равна цене × количество")
+        out.append({k: v for k, v in m.items() if k != "client_qty"})
+    return out
+
+
+def store_state(rows: list[dict], overflow: list[str], free: str, pending: int | None = None) -> dict:
+    """The dialog slot `spec` (JSON)."""
+    return {"rows": [{k: v for k, v in r.items() if not k.startswith("_") or k == "_values"} for r in rows],
+            "overflow": list(overflow or []), "free": free or "", "pending": pending}

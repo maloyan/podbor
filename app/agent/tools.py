@@ -349,6 +349,7 @@ class ToolContext:
     turn_exact: list = field(default_factory=list)    # exact picks (not hints) of this turn, in order
     only_one: str | None = None                       # the one product that covers every need of the client
     cover_needs: dict = field(default_factory=dict)   # offer id -> the client's needs it covers (need_variants)
+    missing_needs: dict = field(default_factory=dict)  # offer id -> the client's needs it does not cover (compare)
 
 
 @dataclass
@@ -1456,6 +1457,8 @@ def _need_variants(a: dict, ctx: ToolContext) -> tuple[dict, str]:
                 ctx.seen.add_words(w)
             if v.get("offer") and cov:
                 ctx.cover_needs[v["offer"]["offer_id"]] = cov
+            if v.get("offer"):
+                ctx.missing_needs[v["offer"]["offer_id"]] = miss
         if g(pr, "coverage"):
             v["coverage"] = g(pr, "coverage")
         mm = [str(x) for x in (g(pr, "mismatch", default=[]) or [])]
@@ -1759,6 +1762,19 @@ def kp_delivery(ctx: ToolContext, rows: list[dict]) -> str:
     return "; ".join(parts) or "уточнит менеджер"
 
 
+def build_kp_draft(ctx: ToolContext, rows: list[dict], client: str | None = None) -> str:
+    """Write the КП draft of checked rows (kp_rows or spec.kp_rows), store it, set ctx.kp_url. Returns the КП id."""
+    valid = dt.date.today() + dt.timedelta(days=5)
+    coupon = (ctx.dialog_slots.get("coupon") or ctx.slot_updates.get("coupon")) or None
+    args = (rows, client, "100% предоплата", kp_delivery(ctx, rows), valid)
+    # the 5 % coupon of the dialog (once, never two): the builder adds the row «Скидка 5 % по купону» in Decimal
+    path = ctx.kp_builder(*args, discount={"percent": COUPON_PERCENT, "code": coupon}) if coupon else ctx.kp_builder(*args)
+    kp_id = ctx.store.add_kp(ctx.dialog_id, str(path), rows)
+    ctx.kp_url = kp_link(ctx.store, kp_id)
+    ctx.kp_offer_ids = [r["offer_id"] for r in rows]
+    return kp_id
+
+
 def _kp_draft(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     from app.agent.policy import TENDER_RE  # noqa: PLC0415
     if TENDER_RE.search(ctx.client_text or ""):
@@ -1770,14 +1786,8 @@ def _kp_draft(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     if not items:
         raise ToolArgError("items: нужен список offer_id")
     rows = kp_rows(ctx, items)
-    valid = dt.date.today() + dt.timedelta(days=5)
+    kp_id = build_kp_draft(ctx, rows, a.get("client") or None)
     coupon = (ctx.dialog_slots.get("coupon") or ctx.slot_updates.get("coupon")) or None
-    args = (rows, a.get("client") or None, "100% предоплата", kp_delivery(ctx, rows), valid)
-    # the 5 % coupon of the dialog (once, never two): the builder adds the row «Скидка 5 % по купону» in Decimal
-    path = ctx.kp_builder(*args, discount={"percent": COUPON_PERCENT, "code": coupon}) if coupon else ctx.kp_builder(*args)
-    kp_id = ctx.store.add_kp(ctx.dialog_id, str(path), rows)
-    ctx.kp_url = kp_link(ctx.store, kp_id)
-    ctx.kp_offer_ids = [r["offer_id"] for r in rows]
     return {"status": "draft", "positions": len(rows), "coupon_5": bool(coupon),
             "note": "Черновик КП передан менеджеру на проверку. Ссылку покажет виджет."}, f"КП {kp_id}, {len(rows)} поз."
 

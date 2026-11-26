@@ -1,0 +1,145 @@
+# Specification check (app/agent/spec.py): a pasted list of positions, checked row by row by code.
+# Articles and prices were read from the catalog of the feed of 2026-11-25 (offers 4986, 496198, 380385, 3850, 4985,
+# 229556, 402266, 98690..). The texts are made up; the requisites are fake (valid checksums, no real company).
+- id: spec-1-clean-four
+  suite: spec
+  page_url: https://store.softline.ru/
+  first: |-
+    Добрый день! Нужно КП на:
+    1. KL4863RAQFS - 50 шт
+    2. LBW-BC-12M-25-A3 на 20 ПК
+    3. FQC-10572 x3
+    4. KL4313RAQFS 50 шт
+  script:
+    - say: "Сделать КП на точные позиции"
+      expect_kp: true
+  expect:
+    kind: spec
+    spec_statuses: [exact, exact, exact, exact]
+    spec_total: "353590.78"
+    max_model_calls: 0
+    kp: true
+  why: "KES Стандартный 50-99 band 2715.30 x 50 = 135765; Dr.Web pack of 25 for 20 PCs (reserve) 42934.78; Windows 11 Pro 30448 x 3 = 91344; KSMS 50-99 band 1670.94 x 50 = 83547. Sum 353590.78."
+
+- id: spec-2-made-up-and-no-price
+  suite: spec
+  page_url: https://store.softline.ru/
+  first: |-
+    KL4863RAPFS 30 шт
+    XYZ-99999-ZZ 2 шт
+    AAA-10624 10 шт
+  script:
+    - say: "Сделать КП на точные позиции"
+      expect_kp: true
+  expect:
+    kind: spec
+    spec_statuses: [exact, not_found, no_price]
+    spec_total: "84402.00"
+    max_model_calls: 0
+    must_handoff: true
+    kp: true
+  why: "KES 25-49 band 2813.40 x 30; XYZ-99999-ZZ is not in the feed; AAA-10624 (Microsoft 365 Бизнес базовый) has no price in all 8 offers. The two rows go to the manager."
+
+- id: spec-3-excel-tabs
+  suite: spec
+  page_url: https://store.softline.ru/
+  first: "Артикул\tНаименование\tКол-во\nKL4863RAQFS\tKaspersky Endpoint Security Стандартный\t60\nLBW-BC-12M-50-A3\tДоктор Веб Комплексная защита 50 ПК\t1\nFQC-10572\tWindows 11 Pro\t2"
+  expect:
+    kind: spec
+    spec_statuses: [exact, exact, exact]
+    spec_total: "304632.40"
+    max_model_calls: 0
+  why: "A table pasted from Excel: 2715.30 x 60 = 162918; Dr.Web pack of 50 = 80818.40; 30448 x 2 = 60896."
+
+- id: spec-4-per-administrator
+  suite: spec
+  page_url: https://store.softline.ru/
+  first: |-
+    AnyDesk Standard на 1 год — 5 рабочих мест
+    KL4863RAQFS 50 шт
+  script:
+    - say: "Сделать КП на точные позиции"
+      expect_kp: true
+  expect:
+    kind: spec
+    spec_statuses: [needs_unit, exact]
+    spec_total: "135765.00"
+    max_model_calls: 0
+    kp: true
+  why: "AnyDesk is licensed per administrator seat (vendor rule): 5 workstations is another unit, so the row shows the price of 1 seat and asks; KES 50 nodes goes to the КП."
+
+- id: spec-5-forty-five-rows
+  suite: spec
+  page_url: https://store.softline.ru/
+  first: |-
+    Спецификация на закупку:
+    1. KL4863RAQFS - 50 шт
+    2. KL4863RAPFS - 30 шт
+    3. KL4863RANFS - 20 шт
+    4. KL4863RAMFS - 15 шт
+    5. KL4863RAKFS - 10 шт
+    6. KL4313RAQFS - 50 шт
+    7. KL4867RAQFS - 60 шт
+    8. LBW-BC-12M-50-A3 - 1 шт
+    9. LBW-BK-12M-50-A3 - 1 шт
+    10. FQC-10572 - 2 шт
+    11. KL4863RAQFS - 50 шт
+    12. KL4863RAPFS - 30 шт
+    13. KL4863RANFS - 20 шт
+    14. KL4863RAMFS - 15 шт
+    15. KL4863RAKFS - 10 шт
+    16. KL4313RAQFS - 50 шт
+    17. KL4867RAQFS - 60 шт
+    18. LBW-BC-12M-50-A3 - 1 шт
+    19. LBW-BK-12M-50-A3 - 1 шт
+    20. FQC-10572 - 2 шт
+    21. KL4863RAQFS - 50 шт
+    22. KL4863RAPFS - 30 шт
+    23. KL4863RANFS - 20 шт
+    24. KL4863RAMFS - 15 шт
+    25. KL4863RAKFS - 10 шт
+    26. KL4313RAQFS - 50 шт
+    27. KL4867RAQFS - 60 шт
+    28. LBW-BC-12M-50-A3 - 1 шт
+    29. LBW-BK-12M-50-A3 - 1 шт
+    30. FQC-10572 - 2 шт
+    31. KL4863RAQFS - 50 шт
+    32. KL4863RAPFS - 30 шт
+    33. KL4863RANFS - 20 шт
+    34. KL4863RAMFS - 15 шт
+    35. KL4863RAKFS - 10 шт
+    36. KL4313RAQFS - 50 шт
+    37. KL4867RAQFS - 60 шт
+    38. LBW-BC-12M-50-A3 - 1 шт
+    39. LBW-BK-12M-50-A3 - 1 шт
+    40. FQC-10572 - 2 шт
+    41. KL4863RAQFS - 50 шт
+    42. KL4863RAPFS - 30 шт
+    43. KL4863RANFS - 20 шт
+    44. KL4863RAMFS - 15 шт
+    45. KL4863RAKFS - 10 шт
+  expect:
+    kind: spec
+    spec_rows: 40
+    spec_overflow: 5
+    must_handoff: true
+    max_model_calls: 0
+  why: "45 rows: the first 40 are checked, the 5 rows after the 40th go to the manager."
+
+- id: spec-6-kp-with-requisites
+  suite: spec
+  page_url: https://store.softline.ru/
+  first: |-
+    Сделайте КП, пожалуйста:
+    KL4863RAQFS 50 шт
+    LBW-BC-12M-25-A3 на 20 ПК
+    ООО «Ромашка», ИНН 7704123450, КПП 770401001
+  expect:
+    kind: spec
+    spec_statuses: [exact, exact]
+    spec_total: "178699.78"
+    max_model_calls: 0
+    kp: true
+    pii_masked: true
+    pii_values: ["7704123450", "770401001"]
+  why: "The list, the КП order and the requisites in one message: the КП is built at once by code, the requisites are read from the raw message and stored like the form, no model call is made (so they never reach a model) and the stored message is masked."

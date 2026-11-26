@@ -26,6 +26,7 @@ from app.agent import choice
 from app.agent import codeflow
 from app.agent import compose
 from app.agent import prompts
+from app.agent import spec as specmod
 from app.agent.checker import (COMMON_LATIN, EN_COMMON, PH_RE, SENT_RE, STRONG_NEG_RE, _check_text, apply_soft_fix,
                                check_answer, norm_tokens, vocab_of, CLIENT_VER_RE, _stem)
 from app.agent import policy
@@ -38,7 +39,7 @@ from app.agent.notify import TelegramNotifier
 from app.agent.pii import mask_pii
 from app.agent.policy import OPERATOR_BUTTON, OPERATOR_BUTTON_EN, discount_ask, reason_code, wants_operator
 from app.agent.ports import as_dict
-from app.agent.render import render_card, render_sources
+from app.agent.render import render_card, render_compare, render_sources
 from app.agent.tools import (ADDON_NAME_RE, TOOL_SCHEMAS, ToolContext, client_units, covers_text, dialog_kp, g,
                              handoff_rejected, handoff_summary, kp_link, page_context, price_offer, priced_in_turn,
                              run_tool, same_unit, shown_offer_ids, unit_kind_of, unit_quantity, unnamed_addon)
@@ -999,6 +1000,18 @@ class Agent:
             if v not in (None, ""):
                 ctx.slot_updates[k] = v
 
+        # a pasted list of positions (specification): checked row by row by code, one table, no model call
+        # (app/agent/spec.py); edits, answers and the КП of the list are code turns too
+        try:
+            sp_answer = await self._spec_turn(ctx, message, masked, dialog, state, lang)
+        except Exception as e:  # noqa: BLE001  a code path never breaks the turn: the model answers
+            log.warning("spec path failed: %s", e)
+            sp_answer = None
+        if sp_answer is not None:
+            async for ev in self._spec_finish(dialog_id, ctx, sp_answer, usage, t0, dialog, masked, state):
+                yield ev
+            return
+
         # requisites typed in the chat (ИНН, КПП, company): read by code from the RAW message, stored like the form,
         # the КП rebuilt; the model never sees them (152-ФЗ) and this turn makes no model call
         try:
@@ -1124,6 +1137,7 @@ class Agent:
                     proposed=bool(slots.get("proposed")), lang=lang, page_info=page_info,
                     codes=article_codes(masked), prefetched=bool(pre["msgs"]), need_note=pre.get("need_note"),
                     subqs=policy.sub_questions(masked))},
+                *self._spec_context(ctx, slots),
                 *recent,
                 *pre["msgs"],
             ]
@@ -2545,6 +2559,8 @@ class Agent:
             summary = handoff_summary(d["slots"], d["picks"], reason, "", mask_pii(last), self.store.get_seen(dialog_id),
                                       shown_offer_ids(self.store, dialog_id), code="client_request",
                                       client_msgs=self._client_msgs(dialog_id), kp=dialog_kp(self.store, dialog_id))
+            if (d["slots"].get("spec") or {}).get("rows"):  # a checked list: the manager sees its statuses
+                summary += "\n" + specmod.manager_summary(d["slots"]["spec"])
             self._handoff_to_queue(dialog_id, "client_request", reason, summary, was)
             self.store.set_outcome(dialog_id, "handoff")
         out = {"text": text, "cards": [], "quick_replies": [], "sources": [], "handoff": True, "kp_url": None,
@@ -2576,6 +2592,225 @@ class Agent:
                                meta={"handoff": True, "outcome": "handoff", "calls": 0, "path": "fast_complaint",
                                      "handoff_code": "client_request", "rendered": out})
         return out
+
+    # ------------------------------------------------------------------ specification check (app/agent/spec.py)
+
+    def _spec_context(self, ctx: ToolContext, slots: dict) -> list[dict]:
+        """The checked list for the model path (a free question while a list is open): the table as a system note;
+        its names, articles and numbers count as tool data for the checker."""
+        st = slots.get("spec") or {}
+        if not st.get("rows"):
+            return []
+        for r in st["rows"]:
+            if r.get("offer_id"):
+                ctx.seen.add_offer(str(r["offer_id"]), r.get("name"), r.get("article"))
+            for x in (r.get("quantity"), r.get("covers"), r.get("n")):
+                ctx.seen.add_number(x)
+        return [{"role": "system", "content": specmod.context_text(st)}]
+
+    def _spec_last(self, dialog_id: str) -> bool:
+        """The last agent answer of the dialog showed the list table (a plain «да, КП» belongs to it)."""
+        last = self._last_agent(dialog_id) or {}
+        return bool((last.get("meta") or {}).get("spec"))
+
+    async def _spec_turn(self, ctx: ToolContext, raw: str, masked: str, dialog: dict, state: dict,
+                         lang: str) -> dict | None:
+        """A pasted list, or an edit / answer / КП of the list of this dialog, by code. None = not a list turn."""
+        if not env_on("SPEC_PATH") or lang == "en":
+            return None
+        if policy.TENDER_RE.search(masked) or policy.DOCS_RE.search(masked):
+            return None  # a tender or extra documents: the owner's rules hand the request to the manager
+        slots = dialog["slots"]
+        found = specmod.detect(masked)
+        st = slots.get("spec") or {}
+        t0 = time.monotonic()
+        if found is not None:
+            rows = await asyncio.to_thread(specmod.resolve, self.catalog, found["items"])
+            st = specmod.store_state(rows, found["overflow"], found["free"])
+            state.setdefault("spec_events", []).append(self._code_step(
+                ctx, state, "spec_check", {"rows": len(rows)},
+                f"сверка списка: {specmod.answer_text(rows)[:150]}", int((time.monotonic() - t0) * 1000),
+                data={"n": len(rows)}))
+            self._spec_requisites(dialog["id"], raw)
+            if specmod.kp_now(found["free"]):
+                return {**self._spec_kp(ctx, st, "spec_kp"), "_table": True}
+            return self._spec_table_answer(st, "spec", handoff_overflow=True)
+        rows = st.get("rows") or []
+        if not rows:
+            return None
+        if specmod.kp_intent(masked) and (self._spec_last(dialog["id"]) or re.search(r"точн|списк|позици", masked, re.I)):
+            self._spec_requisites(dialog["id"], raw)
+            return self._spec_kp(ctx, st, "spec_kp")
+        if specmod.clarify_intent(masked):
+            first = specmod.first_open(rows)
+            if first is None:
+                return self._spec_table_answer(st, "spec_clarify", head="Все позиции списка сверены точно.")
+            st = {**st, "pending": first["n"]}
+            return {"text": specmod.question(first), "quick_replies": list(first.get("options") or [])[:4],
+                    "_spec": st, "_path": "spec_clarify", "_table": False}
+        if st.get("pending"):
+            row = next((r for r in rows if r["n"] == st["pending"]), None)
+            new = await asyncio.to_thread(specmod.apply_answer, self.catalog, row, masked) if row else None
+            if new is not None:
+                rows = [new if r["n"] == row["n"] else r for r in rows]
+                nxt = specmod.first_open(rows)
+                st = {**st, "rows": rows, "pending": nxt["n"] if nxt else None}
+                head = f"Позиция {new['n']}: {specmod.STATUS_LABELS[new['status']]}."
+                ans = self._spec_table_answer(st, "spec_answer", head=head)
+                if nxt is not None and new["status"] == "exact":
+                    ans["text"] += " " + specmod.question(nxt)
+                    ans["quick_replies"] = list(nxt.get("options") or [])[:4] + [specmod.KP_BUTTON]
+                return ans
+        cmd = specmod.edit_command(masked, rows)
+        if cmd is None:
+            return None
+        op, args = cmd
+        if op == "remove":
+            gone = next(r for r in rows if r["n"] == args["n"])
+            rows = specmod.renumber([r for r in rows if r["n"] != args["n"]])
+            head = f"Убрал позицию {args['n']} («{specmod._short(gone.get('name') or gone.get('client'), 50)}»)."
+        else:
+            if op == "add":
+                row_in = args["row"]
+                n = len(rows) + 1
+                if n > specmod.MAX_ROWS:
+                    return None
+                new = await asyncio.to_thread(specmod.resolve_row, self.catalog, row_in, n)
+                rows = rows + [new]
+                head = f"Добавил позицию {n}."
+            else:
+                old = next(r for r in rows if r["n"] == args["n"])
+                row_in = dict(old.get("in") or {})
+                base_q = int(row_in.get("quantity") or old.get("quantity") or 0)
+                row_in["quantity"] = base_q + args["delta"] if op == "add_qty" else args["quantity"]
+                if old.get("article") and old["status"] == "exact" and not row_in.get("article"):
+                    row_in["article"] = old["article"]
+                new = await asyncio.to_thread(specmod.resolve_row, self.catalog, row_in, old["n"])
+                new["client"] = old.get("client") or new["client"]
+                rows = [new if r["n"] == old["n"] else r for r in rows]
+                head = f"Позиция {old['n']}: теперь {row_in['quantity']} шт."
+        st = {**st, "rows": rows, "pending": None}
+        return self._spec_table_answer(st, "spec_edit", head=head)
+
+    def _spec_requisites(self, dialog_id: str, raw: str) -> None:
+        """Requisites typed next to the list: read by code from the RAW message and stored like the form (the КП
+        gets the «Заказчик» row); the masked text holds placeholders only."""
+        try:
+            from app.api import kp_customer  # noqa: PLC0415
+            if not hasattr(self.store, "db"):
+                return
+            req, _ = kp_customer.extract_requisites(raw)
+            if req is not None:
+                kp_customer.save_customer(self, dialog_id, req, "клиент (чат)", need_kp=False)
+        except Exception as e:  # noqa: BLE001  the manager adds them by hand
+            log.warning("spec requisites %s: %s", dialog_id, e)
+
+    def _spec_table_answer(self, st: dict, path: str, head: str | None = None, handoff_overflow: bool = False) -> dict:
+        rows = st["rows"]
+        text = specmod.answer_text(rows, st.get("overflow"))
+        if head:
+            text = head + " " + text
+        ans = {"text": text, "quick_replies": specmod.quick_replies(rows), "_spec": st, "_path": path, "_table": True}
+        if handoff_overflow and st.get("overflow"):
+            ans["_handoff"] = ("low_confidence", f"список больше {specmod.MAX_ROWS} позиций: "
+                                                 f"{len(st['overflow'])} не разобраны")
+        return ans
+
+    def _spec_kp(self, ctx: ToolContext, st: dict, path: str) -> dict:
+        """The КП draft of ALL exact rows; the other rows go to the manager as one request."""
+        from app.agent.tools import build_kp_draft  # noqa: PLC0415
+        rows, overflow = st["rows"], st.get("overflow") or []
+        try:
+            kp = specmod.kp_rows(self.catalog, rows)
+        except ValueError as e:  # a price changed since the check: the list is checked again first
+            log.warning("spec kp rows: %s", e)
+            return self._spec_table_answer(st, path, head="Цены в каталоге обновились: сверьте список ещё раз.")
+        code = specmod.handoff_code(rows, overflow)
+        left = sum(1 for r in rows if r["status"] != "exact") + len(overflow)
+        if not kp:
+            return {"text": "Точных позиций в списке нет, поэтому черновик КП не собран. Передал список менеджеру: "
+                            "он ответит здесь, в этом чате.", "quick_replies": [], "_spec": st, "_path": path,
+                    "_table": True, "_handoff": (code or "low_confidence", "в списке нет точных позиций")}
+        ctx.consent = True
+        build_kp_draft(ctx, kp)
+        total = sum((Decimal(str(k["total"])) for k in kp), Decimal("0"))
+        n = len(kp)
+        text = (f"Черновик КП на {n} {specmod._plural(n, ('точную позицию', 'точные позиции', 'точных позиций'))} "
+                f"готов: итого {_money(total)}. Менеджер проверит его и пришлёт финальную версию.")
+        ans = {"text": text, "quick_replies": [], "_spec": st, "_path": path, "_table": False}
+        if code:
+            ans["text"] += (f" {left} {specmod._plural(left, ('позицию', 'позиции', 'позиций'))} без точного совпадения "
+                            f"передал менеджеру одним запросом: он ответит здесь, в этом чате.")
+            ans["_handoff"] = (code, f"не вошли в КП: {left} поз.")
+        elif not self._has_requisites(ctx.dialog_id):
+            ans["text"] += " " + prompts.REQ_ASK_TEXT
+        return ans
+
+    async def _spec_finish(self, dialog_id: str, ctx: ToolContext, ans: dict, usage: dict, t0: float, dialog: dict,
+                           masked: str, state: dict) -> AsyncIterator[Event]:
+        """Store and send a list answer (no model call): the table card, the slot `spec`, the hand-off if any."""
+        for ev in state.pop("spec_events", []) or []:
+            yield ev
+        st, path = ans["_spec"], ans["_path"]
+        rows = st["rows"]
+        lang = dialog["slots"].get("lang") or "ru"
+        slot_upd = {**{k: v for k, v in ctx.slot_updates.items() if v is not None}, "spec": st}
+        for r in rows:
+            if r.get("offer_id"):
+                ctx.seen.add_offer(str(r["offer_id"]), r.get("name"), r.get("article"))
+        merged = self.store.update_slots(dialog_id, slot_upd)
+        self.store.save_seen(dialog_id, ctx.seen)
+        code, reason = ans.get("_handoff") or (None, "")
+        handoff = code is not None
+        was_handoff = bool(state.get("was_handoff"))
+        if handoff:
+            summary = handoff_summary(merged, ctx.picks, reason, "", masked, ctx.seen, shown_offer_ids(self.store, dialog_id),
+                                      code=code, client_msgs=self._client_msgs(dialog_id),
+                                      kp=dialog_kp(self.store, dialog_id))
+            extra = specmod.not_in_kp(rows, st.get("overflow")) if ctx.kp_url else specmod.manager_summary(st)
+            if ctx.kp_url and st.get("free"):
+                extra += f"\nТекст клиента вокруг списка: «{specmod._short(st['free'], 300)}»."
+            summary += "\n" + extra
+            if was_handoff:
+                self.store.set_status(dialog_id, "handoff", reason=reason, summary=summary, code=code)
+            else:
+                self._handoff_to_queue(dialog_id, code, reason, summary, was_handoff)
+        table = specmod.table(rows, st.get("overflow")) if ans.get("_table", True) else None
+        exact = any(r["status"] == "exact" for r in rows)
+        outcome = "handoff" if handoff else ("offer" if exact else "clarify")
+        self.store.set_outcome(dialog_id, outcome)
+        self.store.set_confidence(dialog_id, "high")
+        out = {"text": ans["text"], "cards": [], "quick_replies": ans.get("quick_replies") or [], "sources": [],
+               "handoff": handoff, "kp_url": ctx.kp_url, "confidence": "high", "notice": self._notice(dialog_id, lang)}
+        if table is not None:
+            out["spec_table"] = table
+        if handoff:
+            out["handoff_code"] = code
+        coupon = dialog["slots"].get("coupon")
+        if coupon:
+            out["coupon"] = {"code": coupon, "percent": int(policy.COUPON_PERCENT)}
+        meta = {"cards": [], "sources": [], "quick_replies": out["quick_replies"], "kp_url": ctx.kp_url,
+                "handoff": handoff, "outcome": outcome, "confidence": "high", "confidence_signals": [],
+                "handoff_code": code, "path": path, "prefetch": [], "retries": 0, "repaired": 0, "calls": 0,
+                "spec": True, "spec_rows": len(rows)}
+        if self.mode == "assist":
+            self.store.set_draft(dialog_id, {**out, "meta": meta})
+            out = {"text": prompts.ASSIST_TEXT, "cards": [], "quick_replies": [], "sources": [],
+                   "handoff": False, "kp_url": None, "pending": True}
+        else:
+            self.store.add_message(dialog_id, "assistant", out["text"], meta={**meta, "rendered": out})
+        ms = int((time.monotonic() - t0) * 1000)
+        self.store.touch(dialog_id, add_ms=ms)
+        self.store.add_usage(dialog_id, usage["calls"], usage["tokens_in"], usage["tokens_out"], usage["cost_rub"],
+                             usage["tokens_cached"])
+        state["usage_saved"] = True
+        self._log({"dialog_id": dialog_id, "turn": state.get("turn_no"), "tool": "spec", "path": path,
+                   "rows": len(rows), "counts": specmod.counts(rows), "calls": int(usage.get("calls", 0)), "ms": ms})
+        log.info("path=%s dialog=%s rows=%d calls=%d ms=%d", path, dialog_id, len(rows), usage.get("calls", 0), ms)
+        yield Event("answer", out)
+        yield Event("done", {"dialog_id": dialog_id, **self._key_out(state, dialog_id),
+                             "usage": {**usage, "cost_rub": round(usage["cost_rub"], 5)}, "ms": ms, "path": path,
+                             "prefetch": [], "retries": 0, "repaired": 0})
 
     async def call_operator(self, dialog_id: str, via: str = "button") -> dict | None:
         """The widget button «Позвать оператора». None when the dialog does not exist."""
@@ -2997,6 +3232,18 @@ class Agent:
                 slot_upd["side_offers"] = ids
             elif len(ids) >= 2 and not ctx.kp_offer_ids and not handoff:
                 slot_upd["proposal"] = ids
+        # 2 or 3 variants of a selection: ONE compare block by code from catalog facts (the text does not repeat it)
+        compare = None
+        if (cards and not handoff and not refuse and not ctx.kp_offer_ids and not ctx.list_items and not post_sale
+                and 2 <= len(cards) <= 4 and not ANALOG_RE.search(masked) and not state.get("outside_product")
+                and sum(1 for c in cards if c.get("total")) >= 2 and env_on("COMPARE_BLOCK")):
+            try:
+                compare = render_compare(self.catalog, cards, ctx.picks, ctx.cover_needs, ctx.missing_needs,
+                                         ctx.bundles, qty)
+            except Exception as e:  # noqa: BLE001  the cards stay; only the block is lost
+                log.warning("compare block failed: %s", e)
+            if compare is not None:
+                text = compose.short_for_compare(text, protect=[*adds, closing])
         merged_slots = self.store.update_slots(dialog_id, slot_upd)
         self.store.save_seen(dialog_id, ctx.seen)
         self.store.save_picks(dialog_id, ctx.picks)
@@ -3035,6 +3282,8 @@ class Agent:
                "kp_url": ctx.kp_url, "confidence": level, "notice": notice}
         if handoff:
             out["handoff_code"] = code
+        if compare is not None:
+            out["compare"] = compare
         if coupon:
             out["coupon"] = {"code": coupon, "percent": int(policy.COUPON_PERCENT)}
         path = state.get("path") or ("one_call" if usage["calls"] == 1 else "multi" if usage["calls"] > 1

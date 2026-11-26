@@ -257,6 +257,36 @@ def compose(base: str, add: Iterable[str | None] = (), *, closing: str | None = 
     return join(sents)
 
 
+COMPARE_DETAIL_RE = re.compile(r"срок|единиц|поставк|электронн|платформ|диапазон|за\s+единицу|за\s+пакет|итого|"
+                               r"в\s+реестр|российск\w*\s+вендор|тип\s+лиценз|₽|руб\.|\bпакет\w*\s+(?:ровно\s+)?на\s+\d|"
+                               r"\{\{(?:price|total):", re.IGNORECASE)
+
+
+def short_for_compare(text: str, keep: int = 2, protect: Iterable[str | None] = ()) -> str:
+    """The text next to a compare block: the table holds the facts, so the model's text keeps at most `keep`
+    sentences (the lead sentence always, then those that do not repeat a table row: term, unit, delivery, platform,
+    price, total) and its last question.
+    Sentences written by code (`protect`: fit lines, mismatch, bundle, hand-off lines) always stay."""
+    sents = split(text or "")
+    if not sents:
+        return text
+    guard = [x.text for p in protect if p for x in split(p)]
+    last_q = sents[-1] if sents[-1].text.rstrip().endswith("?") else None
+    out, n = [], 0
+    for i, x in enumerate(sents):
+        if i == 0 and x is not last_q:  # the lead sentence that names the variants always stays
+            out.append(x)
+            n += 1
+        elif x is last_q or any(near_dup(x.text, o) for o in guard):
+            out.append(x)
+        elif not COMPARE_DETAIL_RE.search(x.text) and n < keep:
+            out.append(x)
+            n += 1
+    if not out:
+        out = sents[:1]
+    return join(clean_sents(out)) or text
+
+
 # ---------------------------------------------------------------- checks used by the property tests and the loop
 
 GLUE_CHECK_RE = re.compile(r"[a-zа-яё0-9»)][.!?][А-ЯA-ZЁ]")
