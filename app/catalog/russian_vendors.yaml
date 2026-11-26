@@ -1,0 +1,100 @@
+# Russian software and hardware vendors, with the exact vendor strings of the feed (2026-11-25).
+# A vendor goes here only when it is a known Russian developer or manufacturer.
+# Check a product in the registry: https://reestr.digital.gov.ru/reestr/ (search by product name).
+registry_url: https://reestr.digital.gov.ru/reestr/
+vendors:
+  - {vendor: "«Лаборатория Касперского»", name: "Лаборатория Касперского"}
+  - {vendor: "Доктор Веб", name: "Доктор Веб"}
+  - {vendor: "Группа Астра", name: "Группа Астра (Astra Linux)"}
+  - {vendor: "РЕД СОФТ", name: "РЕД СОФТ (РЕД ОС)"}
+  - {vendor: "BaseALT", name: "Базальт СПО (Альт)"}
+  - {vendor: "МойОфис", name: "МойОфис (Новые облачные технологии)"}
+  - {vendor: "АО «Р7»", name: "Р7 (Р7-Офис)"}
+  - {vendor: "Код безопасности", name: "Код Безопасности"}
+  - {vendor: "КриптоПро", name: "КриптоПро"}
+  - {vendor: "Positive Technologies", name: "Positive Technologies"}
+  - {vendor: "Киберпротект", name: "Киберпротект"}
+  - {vendor: "1С-Битрикс", name: "1С-Битрикс"}
+  - {vendor: "«Первый БИТ»", name: "Первый БИТ (решения на 1С)"}
+  - {vendor: "СКБ Контур", name: "СКБ Контур"}
+  - {vendor: "Яндекс", name: "Яндекс"}
+  - {vendor: "VK Tech", name: "VK Tech"}
+  - {vendor: "Аладдин Р.Д.", name: "Аладдин Р.Д."}
+  - {vendor: "С-Терра СиЭсПи", name: "С-Терра"}
+  - {vendor: "UserGate", name: "UserGate"}
+  - {vendor: "Нанософт Разработка", name: "Нанософт"}
+  - {vendor: "АСКОН", name: "АСКОН"}
+  - {vendor: "РОСА", name: "РОСА"}
+  - {vendor: "Postgres Professional", name: "Postgres Professional"}
+  - {vendor: "АО «СОЛАР СЕКЬЮРИТИ»", name: "Солар"}
+  - {vendor: "DIRECTUM", name: "Directum"}
+  - {vendor: "Docsvision", name: "Docsvision"}
+  - {vendor: "НПО «Эшелон»", name: "НПО «Эшелон»"}
+  - {vendor: "CSoft Development", name: "CSoft Development"}
+  - {vendor: "НТЦ «АПМ»", name: "НТЦ «АПМ»"}
+  - {vendor: "НТП Трубопровод", name: "НТП Трубопровод"}
+  - {vendor: "Панорама КБ", name: "КБ Панорама"}
+  - {vendor: "Стахановец", name: "Стахановец"}
+  - {vendor: "СПРУТ-Технология", name: "СПРУТ-Технология"}
+  - {vendor: "А-реал Консалтинг", name: "А-реал Консалтинг (Traffic Inspector)"}
+  - {vendor: "Смарт-Cофт", name: "Смарт-Софт"}
+  - {vendor: "ЭРЕМЕКС", name: "Эремекс"}
+  - {vendor: "Content AI (ООО «Контент ИИ», ранее ABBYY Россия)", name: "Content AI"}
+  - {vendor: "Avanpost", name: "Avanpost"}
+  - {vendor: "MULTIFACTOR", name: "MULTIFACTOR"}
+  - {vendor: "TrueConf", name: "TrueConf"}
+  - {vendor: "Orion soft", name: "Orion soft"}
+  - {vendor: "СКАЛА-Р", name: "Скала-Р"}
+  - {vendor: "Криптоком", name: "Криптоком"}
+  - {vendor: "Актив", name: "Актив (Рутокен)"}
+  - {vendor: "Мегаплан", name: "Мегаплан"}
+  - {vendor: "ООО «ИЦ «Баррикады»", name: "ИЦ «Баррикады»"}
+  - {vendor: "ООО «РУТ АйТи»", name: "РУТ АйТи"}
+  - {vendor: "ТИОНИКС", name: "Тионикс"}
+  - {vendor: "Датареон", name: "Датареон"}
+  - {vendor: "Атом Безопасность", name: "Атом Безопасность (StaffCop)"}
+  - {vendor: "Инферит", name: "Инферит"}
+  - {vendor: "Loginom", name: "Loginom"}
+  - {vendor: "Ideco", name: "Ideco"}
+  - {vendor: "RAIDIX", name: "RAIDIX"}
+  - {vendor: "ELMA", name: "ELMA"}
+  - {vendor: "SimpleOne", name: "SimpleOne"}
+  - {vendor: "Mango Office", name: "Mango Office"}
+  - {vendor: "МТС Линк", name: "МТС Линк"}
+  - {vendor: "RuDesktop", name: "RuDesktop"}
+  - {vendor: "Just AI", name: "Just AI"}
+  - {vendor: "ИндорСофт", name: "ИндорСофт"}
+  - {vendor: "Renga", name: "Renga"}
+  - {vendor: "PROMT", name: "PROMT"}
+  - {vendor: "Etersoft", name: "Etersoft"}
+  - {vendor: "Рубеж НПО", name: "НПО Рубеж"}
+  - {vendor: "ИТРИУМ", name: "Итриум"}
+  - {vendor: "Штиль", name: "Штиль"}
+  - {vendor: "КАТЮША", name: "Катюша"}
+  - {vendor: "SberDevices", name: "SberDevices"}
+  - {vendor: "Атол", name: "Атол"}
+  - {vendor: "АО «СБК»", name: "СБК (CommuniGate Pro)"}
+  - {vendor: "Центр безопасности информации (ЦБИ)", name: "Центр безопасности информации"}
+  - {vendor: "Elecard", name: "Elecard"}
+  - {vendor: "ElcomSoft Co.Ltd", name: "ElcomSoft"}
+  - {vendor: "F6", name: "F6"}
+  - {vendor: "Kaiten", name: "Kaiten"}
+  - {vendor: "Хайстекс", name: "Хайстекс"}
+  - {vendor: "Business Studio", name: "Business Studio"}
+  - {vendor: "Аспро", name: "Аспро"}
+  - {vendor: "CraftTalk", name: "CraftTalk"}
+  - {vendor: "Мираполис", name: "Мираполис"}
+  - {vendor: "Базис-Центр", name: "Базис-Центр"}
+  - {vendor: "ГрадоСервис", name: "ГрадоСервис"}
+  - {vendor: "АСКОМ", name: "АСКОМ"}
+  - {vendor: "НПФ «Топоматик»", name: "Топоматик"}
+  - {vendor: "Devprom", name: "Devprom"}
+  - {vendor: "Haulmont", name: "Haulmont"}
+  - {vendor: "Спайдер Проджект", name: "Спайдер Проджект"}
+  - {vendor: "IQ300", name: "IQ300"}
+  - {vendor: "Юздеск", name: "Юздеск"}
+  - {vendor: "Итилиум", name: "Итилиум"}
+  - {vendor: "Гравитон", name: "Гравитон"}
+  - {vendor: "KVADRA", name: "KVADRA"}
+  - {vendor: "Булат", name: "Булат"}
+  - {vendor: "Гранд", name: "Гранд (ГРАНД-Смета)"}

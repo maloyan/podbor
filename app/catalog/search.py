@@ -1,0 +1,172 @@
+"""Text helpers for line search: tokens, transliteration, aliases, FTS5 queries, typo fix."""
+from __future__ import annotations
+
+import difflib
+import re
+
+_CYR2LAT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e", "ж": "zh", "з": "z",
+    "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
+    "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+}
+_LAT2CYR_MULTI = [("sch", "щ"), ("sh", "ш"), ("ch", "ч"), ("zh", "ж"), ("ts", "ц"), ("yu", "ю"),
+                  ("ya", "я"), ("ph", "ф"), ("th", "т"), ("oo", "у"), ("ee", "и"), ("x", "кс"), ("qu", "кв")]
+_LAT2CYR = {
+    "a": "а", "b": "б", "c": "к", "d": "д", "e": "е", "f": "ф", "g": "г", "h": "х", "i": "и",
+    "j": "дж", "k": "к", "l": "л", "m": "м", "n": "н", "o": "о", "p": "п", "q": "к", "r": "р",
+    "s": "с", "t": "т", "u": "у", "v": "в", "w": "в", "y": "й", "z": "з",
+}
+
+# Brand words that clients type in another script or spelling. Key -> forms in the feed.
+BRAND_ALIASES: dict[str, list[str]] = {
+    "касперский": ["kaspersky"], "касперского": ["kaspersky"], "каспер": ["kaspersky"],
+    "kaspersky": ["касперский"], "kasperskiy": ["kaspersky"],
+    "эндпоинт": ["endpoint"], "ендпоинт": ["endpoint"],
+    "мдемон": ["mdaemon"], "мдаемон": ["mdaemon"], "эмдемон": ["mdaemon"], "mdemon": ["mdaemon"],
+    "доктор": ["dr"], "др": ["dr"], "drweb": ["dr web"], "веб": ["web"], "доктервеб": ["dr web"],
+    "астра": ["astra"], "astra": ["астра"], "линукс": ["linux"], "linux": ["линукс"],
+    "мойофис": ["мойофис", "myoffice"], "myoffice": ["мойофис"],
+    "р7": ["р7"], "r7": ["р7"], "ред": ["ред", "red"], "red": ["ред"], "ос": ["ос", "os"], "os": ["ос"],
+    "альт": ["альт", "alt"], "alt": ["альт"], "базальт": ["basealt", "альт"],
+    "криптопро": ["криптопро", "cryptopro"], "cryptopro": ["криптопро"],
+    "майкрософт": ["microsoft"], "микрософт": ["microsoft"], "офис": ["офис", "office"],
+    "виндовс": ["windows"], "винда": ["windows"], "автокад": ["autocad"], "адоб": ["adobe"],
+    "коммунигейт": ["communigate"], "зум": ["zoom"], "тимвьюер": ["teamviewer"],
+    "энидеск": ["anydesk"], "вимейл": ["vmail"], "акронис": ["acronis", "киберпротект"],
+    "alse": ["astra linux special edition"], "алсе": ["astra linux special edition"],
+    "компас": ["компас"], "нанокад": ["nanocad", "нанокад"], "nanocad": ["нанокад"],
+}
+
+# Index-side words for brands whose feed spelling differs from client words.
+INDEX_ALIASES: dict[str, list[str]] = {
+    "доктор": ["dr", "drweb", "доктервеб"], "касперского": ["kaspersky", "касперский"],
+    "мойофис": ["myoffice"], "р7": ["r7"], "basealt": ["базальт", "альт"], "communigate": ["коммунигейт"],
+    "mdaemon": ["мдемон", "мдаемон"], "криптопро": ["cryptopro"],
+}
+# Words that do not count as extra words of a line title.
+GENERIC = {"для", "бизнеса", "business", "edition", "версия", "лицензия", "and", "for"}
+
+_TOKEN = re.compile(r"[0-9a-zа-я]+(?:[.+#][0-9a-zа-я]+)*", re.I)
+_CAMEL = re.compile(r"(?<=[а-яa-z])(?=[А-ЯA-Z])")
+STOP = {"для", "и", "на", "с", "по", "в", "the", "for", "of", "and", "or", "лицензия", "нужен", "нужна",
+        "нужно", "хочу", "купить", "есть", "ли", "a", "an"}
+
+
+def tokens(text: str) -> list[str]:
+    """Lowercase word tokens. Dots inside words split too (dr.web -> dr, web)."""
+    t = _CAMEL.sub(" ", text or "")
+    t = t.lower().replace("ё", "е")
+    out: list[str] = []
+    for m in _TOKEN.finditer(t):
+        out.extend(p for p in re.split(r"[.]", m.group(0)) if p)
+    return out
+
+
+def cyr2lat(w: str) -> str:
+    return "".join(_CYR2LAT.get(c, c) for c in w)
+
+
+def lat2cyr(w: str) -> str:
+    for a, b in _LAT2CYR_MULTI:
+        w = w.replace(a, b)
+    return "".join(_LAT2CYR.get(c, c) for c in w)
+
+
+def has_cyr(w: str) -> bool:
+    return bool(re.search("[а-я]", w))
+
+
+def has_lat(w: str) -> bool:
+    return bool(re.search("[a-z]", w))
+
+
+def alias_text(*parts: str) -> str:
+    """Extra index words: transliteration, joined camel words, joined neighbour pairs."""
+    raw = " ".join(p for p in parts if p)
+    toks = tokens(raw)
+    extra: list[str] = []
+    for w in toks:
+        if has_cyr(w) and not has_lat(w):
+            extra.append(cyr2lat(w))
+        elif has_lat(w) and not has_cyr(w) and len(w) > 2:
+            extra.append(lat2cyr(w))
+    # joined words: «МойОфис» -> мойофис, «Dr.Web» -> drweb
+    for a, b in zip(toks, toks[1:]):
+        if len(a) <= 8 and len(b) <= 8:
+            extra.append(a + b)
+    for w in re.findall(r"\S+", (raw or "").lower().replace("ё", "е")):
+        j = re.sub(r"[^0-9a-zа-я]", "", w)
+        if j and j not in toks:
+            extra.append(j)
+    for t in list(toks):
+        extra.extend(INDEX_ALIASES.get(t, []))
+    if "alse" in toks:
+        extra.extend(["astra", "linux", "special", "edition", "астра", "линукс"])
+    return " ".join(dict.fromkeys(extra))
+
+
+def variants(tok: str) -> list[str]:
+    """Search forms of one query token."""
+    out = [tok]
+    out.extend(BRAND_ALIASES.get(tok, []))
+    if has_cyr(tok) and not has_lat(tok):
+        out.append(cyr2lat(tok))
+    elif has_lat(tok) and not has_cyr(tok) and len(tok) > 2:
+        out.append(lat2cyr(tok))
+    res: list[str] = []
+    for v in out:
+        for p in v.split():
+            if p and p not in res:
+                res.append(p)
+    return res
+
+
+def _stem(w: str) -> str:
+    """Cut a Russian ending so that «станции» finds «станция»."""
+    if has_cyr(w) and len(w) > 5:
+        return re.sub(r"(ами|ями|ого|его|ому|ему|ыми|ими|ой|ей|ий|ый|ая|яя|ое|ее|ые|ие|ах|ях|ов|ев|ам|ям|ы|и|а|я|у|ю|е|о)$", "", w)
+    return w
+
+
+def fts_term(v: str) -> str:
+    v = _stem(v)
+    v = v.replace('"', "")
+    if len(v) >= 3:
+        return f'"{v}"*'
+    return f'"{v}"'
+
+
+def query_tokens(query: str) -> list[str]:
+    toks = [t for t in tokens(query) if t not in STOP]
+    return toks or tokens(query)
+
+
+def build_match(toks: list[str], mode: str = "and") -> str:
+    """FTS5 MATCH string. Each token is an OR group of its forms; groups join by AND or OR."""
+    groups = []
+    for t in toks:
+        forms = [fts_term(v) for v in variants(t)]
+        groups.append("(" + " OR ".join(dict.fromkeys(forms)) + ")")
+    return (" AND " if mode == "and" else " OR ").join(groups)
+
+
+class Speller:
+    """Typo fix for query tokens against the index vocabulary."""
+
+    def __init__(self, vocab: list[str]):
+        self.by_key: dict[tuple[str, int], list[str]] = {}
+        self.vocab = set(vocab)
+        for w in vocab:
+            if len(w) < 4:
+                continue
+            self.by_key.setdefault((w[0], len(w)), []).append(w)
+
+    def fix(self, tok: str) -> str | None:
+        if tok in self.vocab or len(tok) < 4:
+            return None
+        cands: list[str] = []
+        for d in (-2, -1, 0, 1, 2):
+            cands.extend(self.by_key.get((tok[0], len(tok) + d), []))
+        m = difflib.get_close_matches(tok, cands, n=1, cutoff=0.75)
+        return m[0] if m else None

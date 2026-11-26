@@ -1,0 +1,306 @@
+"""Load the YML feed into SQLite.
+
+Usage: python -m app.catalog.ingest data/feed.xml var/catalog.sqlite
+
+Streams the XML with iterparse (constant memory), writes to a temp file, then renames it.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import sqlite3
+import sys
+import time
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from decimal import Decimal, InvalidOperation
+
+from . import names as N
+from .russian import is_russian
+from .search import alias_text, tokens
+
+SCHEMA = """
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE categories(id INTEGER PRIMARY KEY, parent_id INTEGER, name TEXT, path TEXT, level INTEGER);
+CREATE TABLE offers(
+  id TEXT PRIMARY KEY, line_id TEXT, name TEXT, display_name TEXT, article TEXT,
+  vendor_code TEXT, vendor_code_lc TEXT, url_code TEXT, vendor TEXT, vendor_slug TEXT, category_id INTEGER,
+  url TEXT, price TEXT, price_num REAL, available INTEGER,
+  band_from INTEGER, band_to INTEGER, band_unit TEXT, qty_min INTEGER, qty_max INTEGER,
+  price_unit TEXT, pack_size INTEGER, edition TEXT, license_kind TEXT, term_months INTEGER,
+  org_type TEXT, delivery TEXT, product_type TEXT, sales_notes TEXT, description TEXT,
+  params_json TEXT, group_id TEXT, is_russian INTEGER, russian_source TEXT, russian_rank INTEGER
+);
+CREATE TABLE lines(
+  rid INTEGER PRIMARY KEY, line_id TEXT UNIQUE, title TEXT, vendor TEXT, vendor_slug TEXT,
+  category_id INTEGER, category_path TEXT, n_offers INTEGER, n_priced INTEGER, n_available INTEGER,
+  price_min TEXT, is_russian INTEGER, russian_source TEXT, product_type TEXT, boost REAL
+);
+CREATE TABLE line_categories(line_id TEXT, category_id INTEGER, n INTEGER, PRIMARY KEY(line_id, category_id));
+CREATE TABLE vocab(token TEXT PRIMARY KEY);
+"""
+INDEXES = """
+CREATE INDEX ix_off_line ON offers(line_id);
+CREATE INDEX ix_off_vc ON offers(vendor_code_lc);
+CREATE INDEX ix_off_urlcode ON offers(url_code);
+CREATE INDEX ix_off_url ON offers(url);
+CREATE INDEX ix_off_cat ON offers(category_id);
+CREATE INDEX ix_lines_vendor ON lines(vendor);
+CREATE INDEX ix_lines_vslug ON lines(vendor_slug);
+CREATE INDEX ix_lines_cat ON lines(category_id);
+CREATE INDEX ix_lc_cat ON line_categories(category_id);
+"""
+FTS = """
+CREATE VIRTUAL TABLE lines_fts USING fts5(title, vendor, aliases, category, tokenize='unicode61 remove_diacritics 2', prefix='2 3');
+"""
+
+_RUS_RANK = {"реестр": 1, "категория": 2, "производитель": 3}
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^0-9a-zа-я.+#]+", "-", N.norm_key(text)).strip("-")[:90] or "x"
+
+
+def _vendor_slug(vendor_url: str, url: str) -> str:
+    for u in (url, vendor_url):
+        m = re.match(r"https?://[^/]+/([^/]+)/", u or "")
+        if m:
+            return m.group(1).lower()
+    return ""
+
+
+def _url_code(url: str, offer_id: str) -> str | None:
+    """Article-like code in the shop URL: /vendor/<code>-<id>/."""
+    m = re.match(r"https?://[^/]+/[^/]+/(.*)-" + re.escape(offer_id) + r"/?$", url or "")
+    if m and m.group(1):
+        return m.group(1).lower()
+    return None
+
+
+def _price(text: str | None) -> Decimal | None:
+    try:
+        p = Decimal((text or "0").strip())
+    except InvalidOperation:
+        return None
+    return p if p > 0 else None
+
+
+def _category_paths(cats: dict[int, tuple[int | None, str]]) -> dict[int, tuple[str, int]]:
+    out: dict[int, tuple[str, int]] = {}
+    for cid in cats:
+        parts, cur, seen = [], cid, set()
+        while cur in cats and cur not in seen:
+            seen.add(cur)
+            parent, name = cats[cur]
+            parts.append(name)
+            cur = parent
+        out[cid] = (" / ".join(reversed(parts)), len(parts))
+    return out
+
+
+def parse_offer(el: ET.Element, cat_paths: dict[int, tuple[str, int]]) -> dict:
+    """One offer element -> a row dict with all derived fields."""
+    oid = el.get("id") or ""
+    params: dict[str, list[str]] = {}
+    for p in el.findall("param"):
+        params.setdefault(p.get("name") or "", []).append((p.text or "").strip())
+    name = (el.findtext("name") or "").strip()
+    vendor = (el.findtext("vendor") or "").strip()
+    url = (el.findtext("url") or "").strip()
+    vendor_code = (el.findtext("vendorCode") or "").strip() or None
+    sales_notes = (el.findtext("sales_notes") or "").strip() or None
+    desc = (el.findtext("description") or "").strip() or None
+    try:
+        cat = int(el.findtext("categoryId") or 0)
+    except ValueError:
+        cat = 0
+    cpath = cat_paths.get(cat, ("", 0))[0]
+    price = _price(el.findtext("price"))
+    ptype_raw = (params.get("Тип продукта") or [""])[0].lower()
+    product_type = "hardware" if ptype_raw.startswith("электрон") else "software"
+    deliv_raw = ((params.get("Тип поставки") or params.get("Способ доставки") or [""])[0]).lower()
+    delivery = "physical" if deliv_raw.startswith("физ") else "electronic"
+    stem = N.product_stem(name, vendor)
+    b = N.bands(name, params, sales_notes or "", desc or "")
+    term = N.term_months(name, params)
+    ed = N.edition(name, vendor, stem, params)
+    band_txt = N.band_label(b.band_from, b.band_to, b.band_unit, b.price_unit)
+    vslug = _vendor_slug(el.findtext("vendorUrl") or "", url)
+    rus, rsrc = is_russian(vendor, cpath, params)
+    return {
+        "id": oid,
+        "line_id": f"{vslug or _slug(vendor)}/{_slug(stem)}",
+        "stem": stem,
+        "name": name,
+        "display_name": N.display_name(name, term=term, band=band_txt, edition_=ed),
+        "article": vendor_code or f"ID Store {oid}",
+        "vendor_code": vendor_code,
+        "vendor_code_lc": vendor_code.lower() if vendor_code else None,
+        "url_code": _url_code(url, oid),
+        "vendor": vendor,
+        "vendor_slug": vslug,
+        "category_id": cat,
+        "url": url,
+        "price": str(price) if price is not None else None,
+        "price_num": float(price) if price is not None else None,
+        "available": 1 if el.get("available") == "true" else 0,
+        "band_from": b.band_from, "band_to": b.band_to, "band_unit": b.band_unit,
+        "qty_min": b.qty_min, "qty_max": b.qty_max, "price_unit": b.price_unit, "pack_size": b.pack_size,
+        "edition": ed,
+        "license_kind": N.license_kind(name, params),
+        "term_months": term,
+        "org_type": N.org_type(name, params),
+        "delivery": delivery,
+        "product_type": product_type,
+        "sales_notes": sales_notes,
+        "description": desc,
+        "params_json": json.dumps(params, ensure_ascii=False),
+        "group_id": el.get("group_id"),
+        "is_russian": 1 if rus else 0,
+        "russian_source": rsrc,
+        "russian_rank": _RUS_RANK.get((rsrc or "").split(" ")[0].split(",")[0], 9) if rus else 9,
+    }
+
+
+OFFER_COLS = [
+    "id", "line_id", "name", "display_name", "article", "vendor_code", "vendor_code_lc", "url_code", "vendor",
+    "vendor_slug", "category_id", "url", "price", "price_num", "available", "band_from", "band_to", "band_unit",
+    "qty_min", "qty_max", "price_unit", "pack_size", "edition", "license_kind", "term_months", "org_type",
+    "delivery", "product_type", "sales_notes", "description", "params_json", "group_id", "is_russian",
+    "russian_source", "russian_rank",
+]
+
+
+def ingest(feed_path: str, db_path: str, verbose: bool = True) -> dict:
+    t0 = time.time()
+    tmp = db_path + ".tmp"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+    con = sqlite3.connect(tmp)
+    con.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + SCHEMA)
+    cats: dict[int, tuple[int | None, str]] = {}
+    cat_paths: dict[int, tuple[str, int]] | None = None
+    stems: dict[str, Counter] = defaultdict(Counter)
+    batch: list[tuple] = []
+    n = 0
+    ins = f"INSERT OR REPLACE INTO offers({','.join(OFFER_COLS)}) VALUES({','.join('?' * len(OFFER_COLS))})"
+    for _, el in ET.iterparse(feed_path, events=("end",)):
+        tag = el.tag
+        if tag == "category":
+            pid = el.get("parentId")
+            cats[int(el.get("id"))] = (int(pid) if pid else None, (el.text or "").strip())
+            continue
+        if tag != "offer":
+            continue
+        if cat_paths is None:
+            cat_paths = _category_paths(cats)
+            con.executemany(
+                "INSERT INTO categories VALUES(?,?,?,?,?)",
+                [(cid, p, nm, cat_paths[cid][0], cat_paths[cid][1]) for cid, (p, nm) in cats.items()],
+            )
+        row = parse_offer(el, cat_paths)
+        stems[row["line_id"]][row["stem"]] += 1
+        batch.append(tuple(row[c] for c in OFFER_COLS))
+        n += 1
+        el.clear()
+        if len(batch) >= 5000:
+            con.executemany(ins, batch)
+            batch.clear()
+    if batch:
+        con.executemany(ins, batch)
+    con.executescript(INDEXES)
+    _build_lines(con, stems, cat_paths or {})
+    con.execute("INSERT INTO meta VALUES('feed', ?)", (os.path.basename(feed_path),))
+    con.execute("INSERT INTO meta VALUES('n_offers', ?)", (str(n),))
+    con.commit()
+    con.execute("VACUUM")
+    con.close()
+    os.replace(tmp, db_path)
+    stats = _stats(db_path)
+    stats["seconds"] = round(time.time() - t0, 1)
+    if verbose:
+        print(json.dumps(stats, ensure_ascii=False, indent=1))
+    return stats
+
+
+def _build_lines(con: sqlite3.Connection, stems: dict[str, Counter], cat_paths: dict[int, tuple[str, int]]) -> None:
+    rows = con.execute(
+        """SELECT line_id, vendor, vendor_slug, category_id, price_num, price, available, is_russian,
+                  russian_source, russian_rank, product_type FROM offers"""
+    ).fetchall()
+    agg: dict[str, dict] = {}
+    for lid, vendor, vslug, cat, pnum, price, avail, rus, rsrc, rrank, ptype in rows:
+        a = agg.get(lid)
+        if a is None:
+            a = agg[lid] = {"vendor": Counter(), "vslug": vslug, "cats": Counter(), "n": 0, "np": 0, "na": 0,
+                            "pmin": None, "pmin_s": None, "rus": (9, None), "ptype": Counter()}
+        a["vendor"][vendor] += 1
+        a["cats"][cat] += 1
+        a["ptype"][ptype] += 1
+        a["n"] += 1
+        if pnum is not None:
+            a["np"] += 1
+            if a["pmin"] is None or pnum < a["pmin"]:
+                a["pmin"], a["pmin_s"] = pnum, price
+        if avail:
+            a["na"] += 1
+        if rus and rrank < a["rus"][0]:
+            a["rus"] = (rrank, rsrc)
+    line_rows, lc_rows, fts_rows, vocab = [], [], [], set()
+    for rid, (lid, a) in enumerate(agg.items(), start=1):
+        vendor = a["vendor"].most_common(1)[0][0]
+        title = N.line_title(stems[lid].most_common(1)[0][0], vendor)
+        cat = a["cats"].most_common(1)[0][0]
+        cpath = cat_paths.get(cat, ("", 0))[0]
+        boost = 3.0 * (a["na"] > 0) + 2.0 * (a["np"] > 0) + 0.8 * math.log1p(a["n"])
+        line_rows.append((rid, lid, title, vendor, a["vslug"], cat, cpath, a["n"], a["np"], a["na"], a["pmin_s"],
+                          1 if a["rus"][1] else 0, a["rus"][1], a["ptype"].most_common(1)[0][0], boost))
+        for c, k in a["cats"].items():
+            lc_rows.append((lid, c, k))
+        all_paths = " ; ".join(cat_paths.get(c, ("", 0))[0] for c in a["cats"])
+        aliases = alias_text(title, vendor, a["vslug"])
+        fts_rows.append((rid, title, vendor + " " + a["vslug"], aliases, all_paths))
+        vocab.update(tokens(title + " " + vendor + " " + aliases))
+    con.executemany("INSERT INTO lines VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", line_rows)
+    con.executemany("INSERT INTO line_categories VALUES(?,?,?)", lc_rows)
+    con.executescript(FTS)
+    con.executemany("INSERT INTO lines_fts(rowid, title, vendor, aliases, category) VALUES(?,?,?,?,?)", fts_rows)
+    con.executemany("INSERT OR IGNORE INTO vocab VALUES(?)", [(v,) for v in vocab if len(v) >= 4])
+
+
+def _stats(db_path: str) -> dict:
+    con = sqlite3.connect(db_path)
+    q = lambda s: con.execute(s).fetchone()[0]  # noqa: E731
+    sizes = [r[0] for r in con.execute("SELECT n_offers FROM lines")]
+    hist = Counter()
+    for s in sizes:
+        hist["1" if s == 1 else "2-5" if s <= 5 else "6-20" if s <= 20 else "21-100" if s <= 100 else "101-500" if s <= 500 else ">500"] += 1
+    out = {
+        "offers": q("SELECT count(*) FROM offers"),
+        "priced": q("SELECT count(*) FROM offers WHERE price IS NOT NULL"),
+        "available": q("SELECT count(*) FROM offers WHERE available=1"),
+        "per_unit": q("SELECT count(*) FROM offers WHERE price_unit='per_unit'"),
+        "cut_names": q("SELECT count(*) FROM offers WHERE name LIKE '%,'"),
+        "russian_offers": q("SELECT count(*) FROM offers WHERE is_russian=1"),
+        "categories_with_offers": q("SELECT count(DISTINCT category_id) FROM offers"),
+        "lines": q("SELECT count(*) FROM lines"),
+        "lines_russian": q("SELECT count(*) FROM lines WHERE is_russian=1"),
+        "line_size_hist": dict(hist),
+        "db_mb": round(os.path.getsize(db_path) / 1e6, 1),
+    }
+    con.close()
+    return out
+
+
+def main(argv: list[str]) -> None:
+    if len(argv) != 3:
+        print(__doc__)
+        sys.exit(2)
+    ingest(argv[1], argv[2])
+
+
+if __name__ == "__main__":
+    main(sys.argv)
