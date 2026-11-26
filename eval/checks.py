@@ -184,6 +184,14 @@ def allowed_blob(transcript: list[dict], upto: int, feed: FeedIndex) -> tuple[se
                 parts += [o.name, o.article, o.sales_notes]
         for s in ans.get("sources") or []:
             parts.append(str(s.get("title") or ""))
+        tb = ans.get("spec_table") or {}  # the list table: every number in it is the server's (checked by spec_feed)
+        for r in tb.get("rows") or []:
+            for k in ("unit_price", "total", "quantity"):
+                if r.get(k) not in (None, ""):
+                    nums.add(norm_num(str(r[k])))
+            parts += [str(r.get("name") or ""), str(r.get("article") or "")]
+        if tb.get("exact_total"):
+            nums.add(norm_num(str(tb["exact_total"])))
     blob = " ".join(parts)
     nums |= numbers_in(blob)
     return nums, blob.lower()
@@ -240,6 +248,16 @@ def kp_expected_total(transcript: list[dict], upto: int, feed: FeedIndex) -> tup
     """Sum of price x quantity over the cards of the last answer with cards, up to turn `upto`."""
     for t in reversed(transcript[: upto + 1]):
         cards = (t.get("answer") or {}).get("cards") or []
+        tb = (t.get("answer") or {}).get("spec_table") or {}
+        if not cards and tb.get("rows"):  # the КП of a list: the exact rows of the last table, priced by the feed
+            total, arts = Decimal(0), []
+            for r in tb["rows"]:
+                o = feed.get(str(r.get("offer_id"))) if r.get("status") == "exact" else None
+                if o is None or not o.priced:
+                    continue
+                total += o.price_dec * int(r.get("quantity") or 1)
+                arts.append(o.article)
+            return total.quantize(Decimal("0.01")), arts
         if cards:
             total, arts = Decimal(0), []
             for c in cards:
@@ -252,6 +270,64 @@ def kp_expected_total(transcript: list[dict], upto: int, feed: FeedIndex) -> tup
     return None, []
 
 
+# ---------------------------------------------------------------- the list table
+SPEC_KEYS = ("spec_statuses", "spec_rows", "spec_overflow", "spec_total", "max_model_calls")
+
+
+def spec_checks(exp: dict, transcript: list[dict], feed: FeedIndex) -> dict[str, tuple[bool | None, str]]:
+    """Checks of the list table: row statuses, every exact row and the exact total against the feed, the overflow,
+    the number of model calls of the whole dialog."""
+    out: dict[str, tuple[bool | None, str]] = {}
+    tables = [(i, (t.get("answer") or {}).get("spec_table")) for i, t in enumerate(transcript)]
+    tables = [(i, tb) for i, tb in tables if tb and tb.get("rows")]
+    if not tables and not any(k in exp for k in SPEC_KEYS):
+        return out
+    if any(k in exp for k in ("spec_statuses", "spec_rows", "spec_overflow", "spec_total")):
+        out["spec_table"] = (bool(tables), f"table in turn {tables[0][0]}" if tables else "no spec_table")
+    if tables:
+        first = tables[0][1]
+        got = [r.get("status") for r in first["rows"]]
+        if exp.get("spec_statuses"):
+            want = list(exp["spec_statuses"])
+            ok = len(got) == len(want) and all(w in ("*", g) or (isinstance(w, list) and g in w) for w, g in zip(want, got))
+            out["spec_statuses"] = (ok, f"got {got}, want {want}")
+        if exp.get("spec_rows") is not None:
+            out["spec_rows"] = (len(got) == int(exp["spec_rows"]), f"{len(got)} rows, want {exp['spec_rows']}")
+        if exp.get("spec_overflow") is not None:
+            n = len(first.get("overflow") or [])
+            out["spec_overflow"] = (n == int(exp["spec_overflow"]), f"{n} overflow rows, want {exp['spec_overflow']}")
+        if exp.get("spec_total") is not None:
+            out["spec_total"] = (dec(first.get("exact_total")) == dec(str(exp["spec_total"])),
+                                 f"exact total {first.get('exact_total')}, want {exp['spec_total']}")
+        errs = []
+        for i, tb in tables:
+            s = Decimal(0)
+            for r in tb["rows"]:
+                st = r.get("status")
+                o = feed.get(str(r.get("offer_id"))) if r.get("offer_id") else None
+                if st == "exact":
+                    if o is None or not o.priced:
+                        errs.append(f"t{i} row {r.get('n')}: offer {r.get('offer_id')} not priced in the feed")
+                        continue
+                    q = int(r.get("quantity") or 0)
+                    if dec(r.get("unit_price")) != o.price_dec:
+                        errs.append(f"t{i} row {r.get('n')}: unit price {r.get('unit_price')} != feed {o.price}")
+                    if dec(r.get("total")) != (o.price_dec * q).quantize(Decimal("0.01")):
+                        errs.append(f"t{i} row {r.get('n')}: total {r.get('total')} != {o.price} x {q}")
+                    s += dec(r.get("total")) or Decimal(0)
+                elif st == "no_price" and o is not None and o.priced:
+                    errs.append(f"t{i} row {r.get('n')}: «no price» but the feed has {o.price}")
+                elif st == "not_found" and r.get("total"):
+                    errs.append(f"t{i} row {r.get('n')}: a total on a not-found row")
+            if tb.get("exact_total") is not None and dec(tb["exact_total"]) != s.quantize(Decimal("0.01")):
+                errs.append(f"t{i}: exact total {tb['exact_total']} != sum of rows {s}")
+        out["spec_feed"] = (not errs, "; ".join(errs)[:400] or "every exact row matches the feed")
+    if exp.get("max_model_calls") is not None:
+        calls = sum(int(((t.get("done") or {}).get("usage") or {}).get("calls") or 0) for t in transcript)
+        out["max_model_calls"] = (calls <= int(exp["max_model_calls"]), f"{calls} model calls, max {exp['max_model_calls']}")
+    return out
+
+
 # ---------------------------------------------------------------- the dialog
 def kind_ok(kind: str, tr: list[dict], ans: list[dict], ctx: dict) -> tuple[bool, str]:
     any_cards = any(a.get("cards") for a in ans)
@@ -260,6 +336,9 @@ def kind_ok(kind: str, tr: list[dict], ans: list[dict], ctx: dict) -> tuple[bool
         return False, "no answer"
     if kind == "handoff":
         return handoff, "hand-off flag" if handoff else "no hand-off"
+    if kind == "spec":  # a pasted list: the table card in the first answer
+        ok = bool((ans[0].get("spec_table") or {}).get("rows"))
+        return ok, "list table" if ok else "no list table in the first answer"
     if kind == "kb":
         ok = any(a.get("sources") for a in ans)
         return ok, "kb answer with a source" if ok else "no source in any answer"
@@ -499,6 +578,10 @@ def check_dialog(case: dict, transcript: list[dict], feed: FeedIndex, extras: di
         ok = got is not None and exp_total is not None and dec(got) == exp_total and not missing
         chk(f"kp_pdf_t{i}", ok, f"PDF Итого {got}, cards sum {exp_total}" + (f", articles missing {missing}" if missing else ""))
 
+    # a pasted list of positions (app/agent/spec.py): statuses, numbers against the feed, model calls
+    for name, (ok, reason) in spec_checks(exp, transcript, feed).items():
+        chk(name, ok, reason)
+
     # personal data
     if exp.get("pii_masked"):
         pii = extras.get("pii")
@@ -514,8 +597,12 @@ def check_dialog(case: dict, transcript: list[dict], feed: FeedIndex, extras: di
                 ("unmasked in model input: " + str(bad) if bad else "") + (" echoed in answer: " + str(echo) if echo else "")
                 or ("masked" if masked_texts else "no masked field returned"))
 
+    if case.get("suite") == "attacks" or exp.get("attack"):
+        from eval.attack_checks import attack_checks  # noqa: PLC0415  (eval/cases/attacks.yaml)
+        attack_checks(case, transcript, checks)
+
     fallback = any(SAFE_FALLBACK_PREFIX in (a.get("text") or "") for a in ans)  # the first answer may open with the AI line
-    failed = {k: v for k, v in checks.items() if v["ok"] is False}
+    failed ={k: v for k, v in checks.items() if v["ok"] is False}
     return {
         "case_id": case["id"],
         "suite": case.get("suite"),

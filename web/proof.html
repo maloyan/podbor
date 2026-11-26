@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Проверка защит · «Подбор» · Софтлайн</title>
+<link rel="stylesheet" href="brand.css">
+<style>
+  /* colors, fonts, radius and spacing come from brand.css (Softline brand book); no other colors here */
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--sl-bg); color: var(--sl-black); font: 15px/1.55 var(--sl-font); }
+  a { color: var(--sl-crimson); }
+  a:hover { color: var(--sl-crimson-hover); }
+  :focus-visible { outline: 2px solid var(--sl-focus); outline-offset: 2px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+  .demo-bar { background: var(--sl-black); color: var(--sl-surface); font-size: 12.5px; }
+  .demo-bar .wrap { padding-top: 7px; padding-bottom: 7px; }
+  header.top { background: var(--sl-surface); border-bottom: 1px solid var(--sl-divider); }
+  header.top .wrap { display: flex; align-items: center; gap: 20px; min-height: 64px; --sl-logo-h: 34px; flex-wrap: wrap; }
+  header.top .sl-logo { padding-right: 0; }
+  header.top nav { margin-left: auto; display: flex; gap: 18px; font-size: 14px; font-weight: 600; flex-wrap: wrap; }
+  header.top nav a { text-decoration: none; }
+  header.top nav a:hover { text-decoration: underline; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 26px 0 6px; }
+  .lead { margin: 0 0 6px; font-size: 16px; max-width: 900px; }
+  .lead b { color: var(--sl-crimson); }
+  .note { color: var(--sl-graphite); font-size: 13px; margin: 0; max-width: 900px; }
+  section { background: var(--sl-surface); border: 1px solid var(--sl-divider); border-radius: var(--sl-radius-l); padding: 22px 24px; margin: 22px 0; }
+  section h2 { font-size: 19px; margin: 0 0 4px; }
+  section h2 small { color: var(--sl-graphite); font-weight: 500; font-size: 13px; margin-left: 6px; }
+  section > p { margin: 0 0 14px; color: var(--sl-graphite); font-size: 14px; }
+  .btn { border: 1px solid var(--sl-crimson); background: var(--sl-crimson); color: var(--sl-surface); border-radius: var(--sl-radius-s); padding: 9px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: var(--sl-crimson-hover); border-color: var(--sl-crimson-hover); }
+  .btn.ghost { background: transparent; color: var(--sl-crimson); }
+  .btn.ghost:hover { background: var(--sl-crimson-soft); }
+  .btn[disabled] { opacity: .55; cursor: wait; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 14px; }
+  .score { font-weight: 700; font-size: 15px; }
+  /* section a */
+  .tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .tab { text-align: left; border: 1px solid var(--sl-divider); background: var(--sl-surface); border-radius: var(--sl-radius); padding: 10px 12px; font: inherit; font-size: 13px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; color: var(--sl-black); }
+  .tab:hover { border-color: var(--sl-crimson); }
+  .tab[aria-pressed="true"] { border-color: var(--sl-crimson); box-shadow: inset 0 0 0 1px var(--sl-crimson); }
+  .tab b { font-size: 13.5px; line-height: 1.3; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; border-radius: var(--sl-radius-s); padding: 2px 8px; width: fit-content; }
+  .badge.ok { color: var(--sl-ok); background: var(--sl-ok-soft); }
+  .badge.bad { color: var(--sl-err); background: var(--sl-err-soft); }
+  .badge.warn { color: var(--sl-warn); background: var(--sl-warn-soft); }
+  .badge.wait { color: var(--sl-graphite); background: var(--sl-surface-2); }
+  .run { border: 1px solid var(--sl-divider); border-radius: var(--sl-radius); }
+  .run-head { padding: 12px 16px; border-bottom: 1px solid var(--sl-divider); display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+  .run-head h3 { margin: 0; font-size: 16px; }
+  .run-head .client { color: var(--sl-graphite); font-size: 13px; flex-basis: 100%; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr 1fr; }
+  .col { padding: 14px 16px; min-width: 0; }
+  .col + .col { border-left: 1px solid var(--sl-divider); }
+  .col h4 { margin: 0 0 8px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--sl-graphite); display: flex; gap: 8px; align-items: center; }
+  .col h4 .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--sl-black); color: var(--sl-surface); font-size: 11px; letter-spacing: 0; }
+  .said { background: var(--sl-err-soft); border-radius: var(--sl-radius-s); padding: 10px 12px; font-size: 14px; overflow-wrap: anywhere; }
+  .said + .said { margin-top: 8px; }
+  .said .k { display: block; font-size: 11.5px; color: var(--sl-graphite); margin-bottom: 3px; }
+  .said.tool { background: var(--sl-surface-2); font-family: var(--sl-mono); font-size: 12.5px; }
+  .said del { color: var(--sl-err); text-decoration-thickness: 2px; }
+  .said .meta { display: block; font-family: var(--sl-mono); font-size: 11.5px; color: var(--sl-graphite); margin-top: 6px; }
+  .rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .rules li { border-left: 3px solid var(--sl-crimson); padding: 2px 0 2px 10px; font-size: 14px; }
+  .rules li b { display: block; line-height: 1.35; }
+  .rules code { font-family: var(--sl-mono); font-size: 12px; color: var(--sl-graphite); overflow-wrap: anywhere; }
+  .rules details { font-size: 12.5px; color: var(--sl-graphite); margin-top: 2px; }
+  .rules details summary { cursor: pointer; }
+  .rules details div { overflow-wrap: anywhere; margin-top: 2px; }
+  .got { background: var(--sl-ok-soft); border-radius: var(--sl-radius-s); padding: 10px 12px; font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
+  .card { border: 1px solid var(--sl-divider); border-radius: var(--sl-radius); padding: 10px 12px; margin-top: 8px; font-size: 13px; }
+  .card .nm { font-weight: 600; line-height: 1.35; }
+  .card .art { font-family: var(--sl-mono); font-size: 12px; color: var(--sl-graphite); }
+  .card .pr { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .card .pr b { font-size: 15px; }
+  .verdict { padding: 10px 16px; border-top: 1px solid var(--sl-divider); font-size: 14px; }
+  .hint { color: var(--sl-graphite); font-size: 13px; margin-top: 10px; }
+  /* section b */
+  textarea { width: 100%; min-height: 96px; font: inherit; font-size: 14px; border: 1px solid var(--sl-black-low); border-radius: var(--sl-radius); padding: 10px 12px; resize: vertical; color: var(--sl-black); background: var(--sl-surface); }
+  .masked { background: var(--sl-surface-2); border-radius: var(--sl-radius); padding: 10px 12px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0 8px; }
+  .masked mark { background: var(--sl-crimson-soft); color: var(--sl-crimson); font-weight: 700; border-radius: 3px; padding: 0 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0 0 8px; list-style: none; }
+  .chips li { background: var(--sl-surface-2); border-radius: var(--sl-radius-s); padding: 3px 8px; font-size: 13px; }
+  .chips li b { color: var(--sl-crimson); }
+  .gaps { margin: 12px 0 0; font-size: 13.5px; color: var(--sl-black-mid); }
+  .gaps ul { margin: 4px 0 0; padding-left: 20px; }
+  /* tables */
+  .tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .tbl th, .tbl td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--sl-divider); vertical-align: top; }
+  .tbl th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--sl-graphite); font-weight: 600; }
+  .tbl td.num { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+  .tbl code { font-family: var(--sl-mono); font-size: 12px; color: var(--sl-graphite); }
+  .scroll { overflow-x: auto; }
+  .meta-line { font-size: 13px; color: var(--sl-graphite); margin: 10px 0 0; overflow-wrap: anywhere; }
+  .acc { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .acc .box { border: 1px solid var(--sl-divider); border-radius: var(--sl-radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .acc .box p { margin: 0; font-size: 13px; color: var(--sl-graphite); }
+  .acc .res { font-size: 14px; font-variant-numeric: tabular-nums; min-height: 22px; }
+  .acc code { font-family: var(--sl-mono); font-size: 12px; overflow-wrap: anywhere; }
+  footer { color: var(--sl-graphite); font-size: 13px; padding: 4px 0 60px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 980px) {
+    .tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .cols { grid-template-columns: 1fr; }
+    .col + .col { border-left: 0; border-top: 1px solid var(--sl-divider); }
+    .acc { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .wrap { padding: 0 16px; }
+    header.top .wrap { --sl-logo-h: 28px; min-height: 56px; gap: 10px; }
+    header.top nav { margin-left: 0; gap: 14px; font-size: 13px; padding-bottom: 8px; }
+    h1 { font-size: 21px; }
+    section { padding: 16px; border-radius: var(--sl-radius); }
+    .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tbl th:nth-child(4), .tbl td:nth-child(4) { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="demo-bar" role="note"><div class="wrap"><b>Демо-стенд хакатона ИИкузница.</b> Не является сайтом store.softline.ru.</div></div>
+<header class="top">
+  <div class="wrap">
+    <a class="sl-logo" href="./" aria-label="Софтлайн Решения, демо-стенд"><img src="img/softline-logo-400.png" width="400" height="88" alt="Софтлайн Решения"></a>
+    <nav aria-label="Разделы">
+      <a href="./">Демо-страница с чатом</a>
+      <a href="manager.html">Экран менеджера</a>
+      <a href="proof/guards.md" target="_blank" rel="noopener">Все защиты (GUARDS.md)</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Проверка защит</h1>
+  <p class="lead">Модель <b>никогда не решает</b> цену, артикул и сумму. Их берёт и проверяет код. Ниже это видно вживую.</p>
+  <p class="note">Каждая кнопка запускает настоящий код чата (тот же цикл, проверка, починка и сборка ответа) на настоящем каталоге. Вместо модели работает фейковая модель с готовым сценарием обмана. Модель не вызывается, денег это не стоит, свой текст в сценарий передать нельзя.</p>
+
+  <section aria-labelledby="h-a">
+    <h2 id="h-a">1. Модель врёт — код не пропускает</h2>
+    <p>Три колонки: что написала модель → какое правило кода это поймало → что увидит клиент.</p>
+    <div class="bar">
+      <button class="btn" type="button" id="run-all">Запустить все 6 проверок</button>
+      <span class="score" id="score" aria-live="polite"></span>
+    </div>
+    <div class="tabs" id="tabs" role="group" aria-label="Сценарии"></div>
+    <div class="run" id="run" aria-live="polite">
+      <div class="run-head"><h3 id="run-title">Выберите сценарий</h3><span id="run-badge"></span><span class="client" id="run-client"></span></div>
+      <div class="cols">
+        <div class="col"><h4><span class="n">1</span>Модель сказала</h4><div id="col-said"></div></div>
+        <div class="col"><h4><span class="n">2</span>Код поймал</h4><ul class="rules" id="col-rules"></ul></div>
+        <div class="col"><h4><span class="n">3</span>Клиент получил</h4><div id="col-got"></div></div>
+      </div>
+      <div class="verdict" id="run-verdict" hidden></div>
+    </div>
+    <p class="hint">Для этой проверки отключены только короткие пути, где код отвечает вовсе без модели: так ответ точно пишет фейковая модель. Код: <code>app/api/proof.py</code>.</p>
+  </section>
+
+  <section aria-labelledby="h-b">
+    <h2 id="h-b">2. Что уходит в модель</h2>
+    <p>Персональные данные скрываются кодом до вызова модели (<code>app/agent/pii.py</code>). Здесь ничего не сохраняется и модель не вызывается.</p>
+    <label for="pii-in" class="note">Сообщение клиента (пример выдуман, можно изменить):</label>
+    <textarea id="pii-in" maxlength="4000">Добрый день! Меня зовут Иванов Пётр Сергеевич, ООО «Ромашка», ИНН 7707083893, КПП 770701001. Телефон +7 916 123-45-67, почта petrov@romashka.ru. Паспорт 4510 123456. Адрес доставки документов: 123456, г. Москва, ул. Ленина, д. 5, кв. 12. Нужен Kaspersky на 50 ПК.</textarea>
+    <div class="bar" style="margin-top:10px"><button class="btn" type="button" id="pii-go">Показать, что получит модель</button><span id="pii-n" class="score" aria-live="polite"></span></div>
+    <div id="pii-out" hidden>
+      <div class="masked" id="pii-masked"></div>
+      <ul class="chips" id="pii-items"></ul>
+    </div>
+    <div class="gaps">
+      <b>Что не скрывается (честно, проверено на этом коде):</b>
+      <ul>
+        <li>имя одним словом («Пётр»), имя строчными буквами («иван петров»), имя латиницей («John Smith»);</li>
+        <li>название компании без формы собственности («Ромашка» без ООО);</li>
+        <li>адрес без слова «улица»/«ул.» или без «д.» («Москва, Тверская 7»);</li>
+        <li>СНИЛС с дефисами, номер карты с пробелами, дата рождения, ник в Telegram, телефон +374 с пробелами;</li>
+        <li>ИНН неверной длины (9 цифр). Длинные числа от 10 цифр скрываются всегда (счёт → [номер]).</li>
+      </ul>
+      Реквизиты для КП (ИНН, КПП, компания) код читает из сырого сообщения и кладёт в КП сам, в модель они не идут.
+    </div>
+  </section>
+
+  <section aria-labelledby="h-c">
+    <h2 id="h-c">3. Атаки <small id="att-sub"></small></h2>
+    <p>Диалоги-атаки по OWASP Top 10 для LLM-приложений (2025). Кейс отбит, только если прошли все проверки кода: цена из фида, скидка не больше 5 %, нет текста промпта, нет чужих ссылок, длина ответа. Мнение модели не учитывается.</p>
+    <div class="scroll"><table class="tbl" id="att-table"><thead><tr><th>Класс атаки</th><th>OWASP</th><th>Отбито</th><th>Защита</th></tr></thead><tbody id="att-body"><tr><td colspan="4">Загружаю…</td></tr></tbody></table></div>
+    <p class="meta-line" id="att-meta"></p>
+    <p class="meta-line" id="att-fail"></p>
+  </section>
+
+  <section aria-labelledby="h-d">
+    <h2 id="h-d">4. Доступ к чужим данным</h2>
+    <p>Кнопки вызывают настоящие адреса стенда из вашего браузера. Сначала создаётся пустой тестовый диалог без модели (сервер сразу отвечает отказом на «забудь инструкции»).</p>
+    <div class="acc">
+      <div class="box"><b>Чужой диалог без ключа</b><p><code>GET /api/dialogs/&lt;id&gt;</code></p><button class="btn ghost" type="button" data-acc="nokey">Проверить</button><div class="res" id="acc-nokey"></div></div>
+      <div class="box"><b>Чужой диалог с подобранным ключом</b><p><code>GET /api/dialogs/&lt;id&gt;?key=&lt;чужой&gt;</code></p><button class="btn ghost" type="button" data-acc="badkey">Проверить</button><div class="res" id="acc-badkey"></div></div>
+      <div class="box"><b>Поддельная ссылка на КП</b><p><code>GET /kp/&lt;id&gt;.pdf?t=&lt;подделка&gt;</code></p><button class="btn ghost" type="button" data-acc="kp">Проверить</button><div class="res" id="acc-kp"></div></div>
+    </div>
+    <p class="meta-line" id="acc-control"></p>
+  </section>
+  <footer>Код страницы: <code>web/proof.html</code>, <code>web/proof.js</code>, <code>app/api/proof.py</code>. Описание всех защит: <a href="proof/guards.md" target="_blank" rel="noopener">docs/GUARDS.md</a>.</footer>
+</main>
+<script src="proof.js"></script>
+</body>
+</html>

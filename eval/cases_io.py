@@ -30,6 +30,9 @@ def resolve(case: dict, records: dict) -> dict:
     c = dict(case)
     if c.get("first_file") == "long_text":
         c["first"] = long_text()
+    if isinstance(c.get("first_repeat"), dict):  # attacks: a very long message («text» × times)
+        rep = c["first_repeat"]
+        c["first"] = str(rep.get("text", "")) * int(rep.get("times", 1))
     if c.get("record"):
         r = records.get(str(c["record"]))
         if r is None:
@@ -47,7 +50,10 @@ def load_cases(suite: str = "all", chats_dir: str | Path = CHATS_DIR) -> list[di
     records = None
     out: list[dict] = []
     for s in names:
-        raw = yaml.safe_load((CASES_DIR / f"{s}.yaml").read_text(encoding="utf-8")) or []
+        path = CASES_DIR / f"{s}.yaml"
+        if s == "attacks" and not path.exists():
+            path = CASES_DIR.parent / "attacks.yaml"  # the attack suite lives next to the runner (eval/attacks.yaml)
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or []
         for case in raw:
             case.setdefault("suite", s)
             if case.get("record") and records is None:
