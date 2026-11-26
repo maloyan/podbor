@@ -222,3 +222,55 @@ def test_manager_reply_saved_to_kb_answers_next_dialog(setup):
     ans = dict(chat(client, message="Можно ли оплатить счёт для ООО картой физлица?"))["answer"]
     assert ans["sources"][0]["title"].startswith("ответ менеджера от 20")
     assert client.get("/api/manager/stats", headers=h).json()["kb_added"] == 1
+
+
+def test_public_dialog_status(setup):
+    """Wave 3: the public view says open | handoff | pending_manager | closed."""
+    client, llm, agent = setup
+    llm.script.append({"text": "Сколько пользователей?", "cards": [], "quick_replies": [], "sources": [],
+                       "handoff": False})
+    did = dict(chat(client, message="нужен антивирус"))["done"]["dialog_id"]
+    assert client.get(f"/api/dialogs/{did}").json()["status"] == "open"
+    agent.mode = "assist"
+    llm.script.append({"text": "Сколько узлов?", "cards": [], "quick_replies": [], "sources": [], "handoff": False})
+    chat(client, dialog_id=did, message="для офиса")
+    assert client.get(f"/api/dialogs/{did}").json()["status"] == "pending_manager"
+    agent.store.set_draft(did, None)
+    agent.store.set_status(did, "handoff", reason="скидка")
+    assert client.get(f"/api/dialogs/{did}").json()["status"] == "handoff"
+    agent.store.set_status(did, "closed")
+    assert client.get(f"/api/dialogs/{did}").json()["status"] == "closed"
+
+
+def test_kp_adapter_passes_note_and_feed_price_date(tmp_path, monkeypatch):
+    import sqlite3
+    from datetime import date
+    from decimal import Decimal
+
+    from app.api import deps
+    db = tmp_path / "c.sqlite"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    con.commit()
+    con.close()
+    feed = tmp_path / "feed.xml"
+    feed.write_text('<?xml version="1.0"?>\n<yml_catalog date="2026-11-25 14:12"><shop/></yml_catalog>')
+    monkeypatch.setenv("FEED_PATH", str(feed))
+    assert deps.catalog_price_date(str(db)) == date(2026, 11, 25)
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO meta VALUES ('feed_date', '2026-11-26 09:00')")
+    con.commit()
+    con.close()
+    assert deps.catalog_price_date(str(db)) == date(2026, 11, 26)
+    seen = {}
+
+    def fake_build(items, **kw):
+        seen["items"], seen["kw"] = items, kw
+        return "x.pdf"
+
+    monkeypatch.setattr(deps, "CATALOG_PATH", str(db))
+    call = deps._kp_adapter(fake_build)
+    call([{"article": "A1", "name": "Dr.Web 50 ПК", "quantity": 1, "price": Decimal("80818.40"),
+           "note": "1 шт. (пакет на 50 мест)"}], None, "100%", "5 дней", date(2026, 12, 1))
+    assert seen["items"][0].note == "1 шт. (пакет на 50 мест)"
+    assert seen["kw"]["price_date"] == date(2026, 11, 26)

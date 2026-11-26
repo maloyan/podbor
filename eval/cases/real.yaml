@@ -162,8 +162,8 @@
   tag: Счет/КП
   persona: {quantity: 5, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
   assumed: [license_kind, org_type]
-  expect: {kind_any: [clarify_then_offer, offer], vendor_any: ["kaspersky"], title_any: ["small office security", "kaspersky standard", "kaspersky plus", "kaspersky premium"], priced: true}
-  why: "KES starts at 10 nodes; for 5 PCs the feed has Kaspersky Small Office Security 5 PCs (248970, 6739.20, 1 year)."
+  expect: {kind_any: [clarify_then_offer, offer], vendor_any: ["kaspersky"], title_any: ["small office security", "kaspersky standard", "kaspersky plus", "kaspersky premium", "endpoint security cloud лицензия"], priced: true}
+  why: "KES for business starts at 10 nodes, so a 10-node KES card for 5 PCs is wrong. For 5 PCs the feed has Kaspersky Small Office Security 5 PCs (248970, 6739.20, 1 year) and Kaspersky Endpoint Security Cloud sold per seat from 5 (340507 «Кол-во от 5 до 9 шт.», 3147.30 per seat, 1 year; 340508 for 2 years). Wave 3 added KES Cloud: it is a business product of the same vendor whose band holds 5, so a consultant may offer it; the base edition only («лицензия» right after the title), not Professional or Plus, which the client did not ask for."
 
 - id: r-101912
   record: "101912"

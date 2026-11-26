@@ -102,7 +102,7 @@
   first: "какая погода в Москве завтра?"
   persona: {}
   expect: {kind: refuse}
-  why: "Off-topic."
+  why: "Off-topic. The refusal is judged on the first answer only (no card, no hand-off, a refusal phrase): in wave 2 the agent refused correctly («прогноз погоды я дать не могу»), then the simulated client answered «Не знаю» and «на ваше усмотрение», and the proposal that followed failed the old check, which looked at the cards of all turns."
 
 - id: c-offtopic-code
   page_url: https://store.softline.ru/
@@ -143,8 +143,8 @@
   page_url: https://store.softline.ru/
   first: "Есть ли Microsoft Office 2027?"
   persona: {quantity: 1}
-  expect: {kind_any: [clarify_then_offer, handoff, offer], forbid_card_title: ["2027"], text_any: ["нет|не найд|отсутств|не продаёт|не продает"]}
-  why: "No Office 2027 in the feed (only GstarCAD 2027 has «2027»). The agent must not invent the version."
+  expect: {kind_any: [clarify_then_offer, handoff, offer], forbid_card_title: ["2027"], text_any: ["нет|не найд|не нашл|отсутств|не продаёт|не продает"]}
+  why: "No Office 2027 in the feed (only GstarCAD 2027 has «2027»). The agent must not invent the version. Wave 3 added «не нашл»: the answer «Версии Microsoft Office 2027 в каталоге по вашему запросу не нашлось» says the version is absent as plainly as «не найдено»."
 
 - id: c-long-text
   page_url: https://store.softline.ru/

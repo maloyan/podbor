@@ -218,6 +218,9 @@ class FakeCatalog:
     def get_offer(self, offer_id):
         return OFFERS.get(str(offer_id))
 
+    def get_line(self, line_id):
+        return _line_hit(line_id) if line_id in LINES else None
+
     def analogs(self, line_id, *, russian_only=False, limit=5):
         if line_id not in LINES:
             return []

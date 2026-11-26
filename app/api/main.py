@@ -72,6 +72,15 @@ def _mask_args(args: object) -> object:
         return {}
 
 
+def public_status(d: dict) -> str:
+    """open | handoff | pending_manager (an assist-mode draft waits for the manager) | closed."""
+    if d.get("status") == "closed":
+        return "closed"
+    if d.get("draft"):
+        return "pending_manager"
+    return "handoff" if d.get("status") == "handoff" else "open"
+
+
 def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
     app = FastAPI(title="Подбор: агент магазина")
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -126,7 +135,8 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
             for s_ in steps:
                 s_["args"] = _mask_args(s_["args"])
         public = {k: d[k] for k in ("id", "status", "created", "updated")}
-        return {"dialog": public, "messages": msgs, "slots": d["slots"], "steps": steps, "masked": not raw}
+        return {"dialog": public, "status": public_status(d), "messages": msgs, "slots": d["slots"], "steps": steps,
+                "masked": not raw}
 
     @app.get("/kp/{name}")
     def kp_file(name: str):

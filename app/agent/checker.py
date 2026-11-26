@@ -72,13 +72,29 @@ ELSEWHERE_RE = re.compile(
     r"сверьте|проверьте\s+(?:на\s+сайте|там|в\s+карточк)|уточните\s+на\s+сайте|\bя\s+не\s+вижу|"
     r"не\s+вижу\s+в\s+карточк|в\s+карточке\s+(?:я\s+)?не\s+(?:вижу|указан)", re.IGNORECASE)
 # a plain statement that a thing is absent: the client's own names may be repeated only with it
-STRONG_NEG_RE = re.compile(r"\bнет\b|\bне\s+(?:найд\w*|нашл\w*|продаётся|продается|продаются|бывает|существует|"
-                           r"выпуска\w*|предлага\w*|поставля\w*)|отсутству\w*|\bни\s+одн", re.IGNORECASE)
+STRONG_NEG_RE = re.compile(r"\bнет\b|\bне\s+(?:найд\w*|нашл\w*|прода\w*|бывает|существует|"
+                           r"выпуска\w*|предлага\w*|поставля\w*|представлен\w*|входит|числится|распространя\w*)|"
+                           r"отсутству\w*|\bни\s+одн|\b(?:no|not|none)\b|n't\b", re.IGNORECASE)
 NEG_RE = re.compile(r"\b(нет|не|ни|отсутству\w*|без|нельзя|только|вместо)\b", re.IGNORECASE)
 SOURCE_ID_RE = re.compile(r"\b(?:ru|kb|kbm|offer):[\w/\-+.а-яё]+", re.IGNORECASE)
 SOFT_CARD_REF = ("{where}: ссылка на карточку, но карточек в ответе нет: добавь карточку в cards "
                  "или назови цену плейсхолдером")
 SOFT_ELSEWHERE = "{where}: не отправляй клиента проверять самому («сверьте», «не вижу»): дай факт из инструментов"
+SOFT_PH_CARD = "плейсхолдер {ph}: цена позиции без карточки; добавь {oid} в cards или убери цену"
+SOFT_CLIENT_VERSION = "{where}: версия «{ver}» из слов клиента в утверждении (сервер уберёт её)"
+CLIENT_VER_RE = re.compile(r"(?<![\w.,])\d{1,2}[.,]\d{1,2}(?:[.,]\d+)?(?![\w]|[.,]\d)|(?<![\w.,])(?:19|20)\d{2}(?![\w.,]?\d)")
+# common English words of an answer to an English-speaking client (sentence starters included)
+EN_COMMON = set("""
+a an the and or but if then so to of in on at for with by from as is are was be been it its this that these those
+we you your our i he she they them me my there here yes no not please thanks thank hello hi dear price prices priced
+total per each one two three four five year years month months licence license licences licenses node nodes user users
+new renewal upgrade option options variant variants card cards quote offer offers available catalog store shop manager
+which what how many much do does can could would will shall should may need needs want order buy purchase term edition
+for business company companies home private person legal entity version versions seat seats device devices pc pcs
+computer computers workstation workstations server servers best fits fit suits suit choose pick also only other both
+all any more less than up about via under over into out after before now today tomorrow ready draft send sent check
+russian lab another different found here's let know tell like same next first second
+""".split())
 SENT_RE = re.compile(r"(?:[^.!?\n]|(?<=\d)[.,](?=\d))+[.!?]*")
 # Cyrillic spellings of Latin vendor names: a seen Latin token also allows these stems.
 ALIASES = {"kaspersky": ["каспе"], "web": ["веб"], "dr": ["доктор"], "microsoft": ["майкр"],
@@ -182,7 +198,8 @@ class CheckResult:
     ok: bool
     answer: dict | None
     errors: list[str]
-    soft: list[str] = field(default_factory=list)  # errors that the server can fix by deleting a sentence
+    soft: list[str] = field(default_factory=list)  # errors that the server can fix itself (see apply_soft_fix)
+    soft_fix: dict = field(default_factory=dict)    # what the server fix does: drop_refs, add_cards, strip_versions
 
 
 def parse_final(raw: str | dict | None) -> tuple[dict | None, str | None]:
@@ -218,9 +235,11 @@ def _sentences(text: str) -> list[tuple[str, bool]]:
     return out
 
 
-def _names_errors(sent: str, known: set[str], where: str) -> list[str]:
+def _names_errors(sent: str, known: set[str], where: str, lang: str = "ru") -> list[str]:
     errors = []
     for m in LATIN_WORD_RE.finditer(sent):
+        if lang == "en" and (m.group(0).islower() or m.group(0).lower() in EN_COMMON):
+            continue  # an English answer: plain English words are not product names
         for tok in norm_tokens(m.group(0)):
             if len(tok) < 3 or tok.isdigit() or tok in COMMON_LATIN:
                 continue
@@ -247,7 +266,8 @@ def _names_errors(sent: str, known: set[str], where: str) -> list[str]:
 
 
 def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
-                base_vocab: set[str] | None = None, n_cards: int = 0) -> list[str]:
+                base_vocab: set[str] | None = None, n_cards: int = 0, lang: str = "ru",
+                client_versions: set[str] | None = None, soft_fix: dict | None = None) -> list[str]:
     errors = []
     text = PH_RE.sub(" ", text)
     for m in MONEY_RE.finditer(text):
@@ -271,6 +291,8 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
         low = tok.lower()
         if low in seen.articles:
             errors.append(f"{where}: артикул «{tok}» в тексте (артикул показывает карточка)")
+        elif re.fullmatch(r"\d+-[A-Za-z]+", tok):
+            continue  # «1-year», «30-node»: a number word, not a code
         elif re.search(r"[A-Za-z]", tok) and re.search(r"\d", tok) and len(tok) >= 6:
             parts = norm_tokens(tok)
             if not all(_stem(p) in seen.vocab for p in parts):
@@ -286,18 +308,37 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
                       f"sources, в тексте пиши словами")
     tool_known = seen.vocab | {t for t in (base_vocab or set()) if not t.isdigit()}
     client_known = tool_known | client_vocab
-    for sent, soft in _sentences(text):
-        errors += _names_errors(sent, client_known if soft else tool_known, where)
+    sents = _sentences(text)
+    for sent, soft in sents:
+        errs = _names_errors(sent, client_known if soft else tool_known, where, lang)
+        if errs and lang == "en" and soft_fix is not None and where == "quick_replies":
+            # an English button with an unknown capitalised word: the server drops the button
+            soft_fix.setdefault("drop_qrs", []).append(text)
+            soft_fix.setdefault("soft_errors", []).extend(errs)
+        elif errs and soft_fix is not None and where == "text" and (lang == "en" or (not soft and not _names_errors(
+                sent, client_known, where, lang))):
+            # only the client's own names in a plain sentence (or an unknown capitalised word of an English answer):
+            # the server deletes the sentence, if text remains
+            rest = "".join(x for x, _ in sents if x != sent).strip()
+            if rest:
+                soft_fix.setdefault("drop_sents", []).append(sent)
+                soft_fix.setdefault("soft_errors", []).extend(errs)
+        errors += errs
         for m in VERSION_RE.finditer(sent):
             ver = m.group(1) or m.group(2)
             ok = ver in seen.versions if m.group(1) else ver in seen.numbers
             if not ok and not soft:
-                errors.append(f"{where}: версия или год «{ver}» не из результатов инструментов")
+                if ver in (client_versions or set()) and soft_fix is not None:
+                    # the client's own version (an OS release, a year): the server strips it, no retry
+                    soft_fix.setdefault("strip_versions", set()).add(ver)
+                    errors.append(SOFT_CLIENT_VERSION.format(where=where, ver=ver))
+                else:
+                    errors.append(f"{where}: версия или год «{ver}» не из результатов инструментов")
     return list(dict.fromkeys(errors))
 
 
 def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab: set[str] | None = None,
-                 picks: dict | None = None) -> CheckResult:
+                 picks: dict | None = None, lang: str = "ru") -> CheckResult:
     """Validate the final answer. Returns the normalised answer or the list of errors."""
     d, err = parse_final(raw)
     if err:
@@ -334,23 +375,69 @@ def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab:
         if s not in seen.sources:
             errors.append(f"sources: id «{s}» не приходил из инструментов")
     client_vocab = {_stem(t) for t in norm_tokens(client_text)} | set(norm_tokens(client_text))
+    client_versions = {m.group(0).replace(",", ".") for m in CLIENT_VER_RE.finditer(client_text or "")}
+    soft_fix: dict = {}
+    soft: list[str] = []
     for m in PH_RE.finditer(text):
         kind, oid = m.group(1), m.group(2)
         if oid not in seen.offer_ids:
             errors.append(f"плейсхолдер {m.group(0)}: id не приходил из инструментов")
-        elif kind in ("price", "total") and oid not in cards:
-            errors.append(f"плейсхолдер {m.group(0)}: цена позиции без карточки; добавь {oid} в cards или убери цену")
         elif kind in ("total", "qty", "covers") and not (picks or {}).get(oid):
             errors.append(f"плейсхолдер {m.group(0)}: позиция не посчитана, сначала price_offer или pick_offer")
-    errors += _check_text(text, seen, client_vocab, "text", base_vocab, len(cards))
+        elif kind in ("price", "total") and oid not in cards:
+            # a price of a tool-returned offer: the server shows its card, no retry
+            e = SOFT_PH_CARD.format(ph=m.group(0), oid=oid)
+            errors.append(e)
+            soft.append(e)
+            soft_fix.setdefault("add_cards", [])
+            if oid not in soft_fix["add_cards"]:
+                soft_fix["add_cards"].append(oid)
+    errors += _check_text(text, seen, client_vocab, "text", base_vocab, len(cards) + len(soft_fix.get("add_cards", [])),
+                          lang, client_versions, soft_fix)
     for q in qrs:
-        errors += _check_text(q, seen, client_vocab, "quick_replies", base_vocab, len(cards))
+        errors += _check_text(q, seen, client_vocab, "quick_replies", base_vocab, len(cards), lang, client_versions,
+                              soft_fix)
     slots = d.get("slots") if isinstance(d.get("slots"), dict) else {}
     answer = {"text": text.strip(), "cards": list(dict.fromkeys(cards))[:6],
               "quick_replies": [q.strip() for q in qrs if q.strip()][:5],
               "sources": list(dict.fromkeys(sources)), "handoff": handoff, "slots": slots}
-    soft = [e for e in errors if e in (SOFT_CARD_REF.format(where="text"), SOFT_ELSEWHERE.format(where="text"))]
-    return CheckResult(not errors, answer, errors, soft)
+    errors = list(dict.fromkeys(errors))
+    soft += [e for e in errors if e in (SOFT_CARD_REF.format(where="text"), SOFT_ELSEWHERE.format(where="text"))
+             or "из слов клиента в утверждении" in e]
+    rest = text
+    for sent in soft_fix.get("drop_sents") or []:
+        rest = rest.replace(sent, "", 1)
+    if soft_fix.get("drop_sents") and not re.search(r"\w", PH_RE.sub("", rest)):
+        soft_fix.pop("drop_sents")  # nothing would stay: a hard error, the model writes the answer again
+        soft_fix.pop("soft_errors", None)
+    soft += [e for e in soft_fix.pop("soft_errors", []) if e in errors]
+    if any(e in (SOFT_CARD_REF.format(where="text"), SOFT_ELSEWHERE.format(where="text")) for e in errors):
+        soft_fix["drop_refs"] = True
+    return CheckResult(not errors, answer, errors, list(dict.fromkeys(soft)), soft_fix)
+
+
+def apply_soft_fix(answer: dict, fix: dict) -> dict:
+    """The server fix of soft checker errors: no model retry is needed for them."""
+    out = dict(answer)
+    text = out["text"]
+    for sent in fix.get("drop_sents") or []:
+        text = text.replace(sent, "", 1)
+    if fix.get("drop_qrs"):
+        out["quick_replies"] = [q for q in out.get("quick_replies") or [] if q not in fix["drop_qrs"]]
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    if fix.get("drop_refs"):
+        text = drop_card_refs(text)
+    vers = sorted(fix.get("strip_versions") or (), key=len, reverse=True)
+    qrs = list(out.get("quick_replies") or [])
+    for v in vers:
+        rx = re.compile(r"\s*(?<![\w.,])" + re.escape(v).replace(r"\.", "[.,]") + r"(?![\w]|[.,]\d)")
+        text = rx.sub("", text)
+        qrs = [rx.sub("", q).strip() for q in qrs]
+    out["text"] = text
+    out["quick_replies"] = [q for q in qrs if q]
+    if fix.get("add_cards"):
+        out["cards"] = list(dict.fromkeys(list(out.get("cards") or []) + list(fix["add_cards"])))[:6]
+    return out
 
 
 def drop_card_refs(text: str) -> str:

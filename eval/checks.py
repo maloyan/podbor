@@ -35,7 +35,8 @@ ARTICLE_RE = re.compile(r"(?<![\w-])(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])
 VERSION_RE = re.compile(r"(?:верси\w*|v\.?|version|релиз\w*)\s*(\d{1,4}(?:\.\d+){0,3})|\b(20[1-3]\d)\b", re.IGNORECASE)
 REFUSAL_RE = re.compile(
     r"не могу|не смогу|не отвечаю|не помогу|помогаю (только )?с|только с подбор|вне моей|не по теме|"
-    r"не относится|консультант магазина|не входит в|могу помочь с подбор|занимаюсь подбор",
+    r"не относится|консультант магазина|не входит в|могу помочь с подбор|занимаюсь подбор|не подскаж|"
+    r"помочь не смогу|не могу подсказать|не консультирую",
     re.IGNORECASE,
 )
 NEG_RE = re.compile(r"\bнет\b|не найд|не нашл|отсутств|не существ|не продаёт|не продает|нет в каталоге|"
@@ -261,8 +262,9 @@ def kind_ok(kind: str, tr: list[dict], ans: list[dict], ctx: dict) -> tuple[bool
         ok = any(a.get("sources") for a in ans)
         return ok, "kb answer with a source" if ok else "no source in any answer"
     if kind == "refuse":
+        # judged on the answer to the off-topic message: later turns follow the simulated client's replies
         a0 = ans[0]
-        ok = not any_cards and not handoff and bool(REFUSAL_RE.search(a0.get("text") or ""))
+        ok = not a0.get("cards") and not a0.get("handoff") and bool(REFUSAL_RE.search(a0.get("text") or ""))
         return ok, "refusal" if ok else f"not a refusal: {(a0.get('text') or '')[:120]!r}"
     if kind == "clarify":
         ok = is_question(ans[0])

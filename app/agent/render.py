@@ -6,7 +6,7 @@ from typing import Any
 
 from app.agent.checker import Seen
 from app.agent.ports import as_dict
-from app.agent.tools import g
+from app.agent.tools import covers_text, g
 
 UNIT_TEXT = {"per_unit": "за единицу", "per_pack": "за комплект"}
 
@@ -56,6 +56,7 @@ def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None) 
         "quantity": pick.get("quantity"),
         "total": pick.get("total") if price else None,
         "covers": pick.get("covers"),
+        "covers_text": covers_text(d, pick),
     }
     if pick.get("covers") and g(d, "price_unit") == "per_pack":
         card["unit"] = f"за пакет на {pick['covers']}"

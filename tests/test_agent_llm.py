@@ -131,3 +131,21 @@ async def test_one_shared_http_client():
     await c.chat([{"role": "user", "content": "b"}])
     assert c.client() is first and r1.usage.cached == 7
     await c.aclose()
+
+
+async def test_reasoning_switch_for_openrouter(monkeypatch):
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content).get("reasoning"))
+        return _ok(content="ok")
+
+    transport = httpx.MockTransport(handler)
+    c = LLMClient(base_url="https://openrouter.ai/api/v1", api_key="k", model="m", transport=transport, backoff=0.0)
+    monkeypatch.setenv("LLM_REASONING", "off")
+    await c.chat([{"role": "user", "content": "x"}])
+    monkeypatch.setenv("LLM_REASONING", "low")
+    await c.chat([{"role": "user", "content": "x"}])
+    monkeypatch.delenv("LLM_REASONING")
+    await c.chat([{"role": "user", "content": "x"}])
+    assert seen == [{"enabled": False}, {"effort": "low"}, None]

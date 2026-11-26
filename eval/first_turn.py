@@ -77,6 +77,14 @@ def report(rows: list[dict], health: dict | None) -> tuple[dict, str]:
     return s, "\n".join(L) + "\n"
 
 
+def spread(items: list, n: int) -> list:
+    """n items evenly spaced over the list (the files are in order, so the sample covers every file)."""
+    if n >= len(items):
+        return list(items)
+    step = len(items) / n
+    return [items[int(i * step)] for i in range(n)]
+
+
 async def main_async(a: argparse.Namespace) -> int:
     load_dotenv()
     recs = load_records()
@@ -93,7 +101,7 @@ async def main_async(a: argparse.Namespace) -> int:
                 continue
     todo = [r for r in recs if r.id not in done]
     if a.limit is not None:
-        todo = todo[: a.limit]
+        todo = spread(todo, a.limit) if a.spread else todo[: a.limit]
     feed = build_index(a.feed)
     api = ApiClient(a.base_url, manager_token=os.getenv("MANAGER_TOKEN"))
     health = await api.healthz()
@@ -138,6 +146,8 @@ def main() -> None:
     ap.add_argument("--base-url", default="http://localhost:8080")
     ap.add_argument("--concurrency", type=int, default=2)
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--spread", action="store_true",
+                    help="with --limit: take the records evenly over all chat files, not the first N")
     ap.add_argument("--state", default="eval/runs/first_turn.jsonl")
     ap.add_argument("--out", default="eval/first_turn.md")
     ap.add_argument("--feed", default=str(DEFAULT_FEED))

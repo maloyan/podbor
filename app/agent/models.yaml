@@ -69,16 +69,40 @@ presets:
     currency: RUB
     open_weights: false
     tested: false
+  # GigaChat (Sber, cloud in Russia): native adapter app/agent/llm_gigachat.py, switch with LLM_PROVIDER=gigachat.
+  # Prices: list price for legal entities, sync mode, VAT included, one price for input and output tokens,
+  # https://developers.sber.ru/docs/ru/gigachat/tariffs/legal-tariffs read 2026-11-26 (per 1000 tokens: Lite 0.065,
+  # Pro 0.5, Max 0.65 RUB). Cached (precached_prompt_tokens) tokens are not billed. The same page says the
+  # developers.sber.ru contract for legal entities stops on 2026-11-30 and points to cloud.ru for new clients.
+  # The personal scope GIGACHAT_API_PERS spends a free token packet (no money), 1 request at a time.
+  # Context window 128,000 tokens for GigaChat 2 Lite and Max (model pages); our system prompt is about 15,000.
+  gigachat-2-max:
+    provider: gigachat
+    base_url: https://gigachat.devices.sberbank.ru/api/v1
+    model: GigaChat-2-Max
+    price_in: 650.0     # RUB per 1M tokens
+    price_out: 650.0
+    currency: RUB
+    open_weights: false
+    tested: true
+  gigachat-2-pro:
+    provider: gigachat
+    base_url: https://gigachat.devices.sberbank.ru/api/v1
+    model: GigaChat-2-Pro
+    price_in: 500.0
+    price_out: 500.0
+    currency: RUB
+    open_weights: false
+    tested: true
   gigachat-lite:
     provider: gigachat
-    # needs an OpenAI-compatible proxy (gpt2giga) in front of the GigaChat API
-    base_url: http://localhost:8090/v1
+    base_url: https://gigachat.devices.sberbank.ru/api/v1
     model: GigaChat-2
-    price_in: 65.0      # RUB per 1M tokens, estimate, not verified
+    price_in: 65.0
     price_out: 65.0
     currency: RUB
     open_weights: false
-    tested: false
+    tested: true
   vllm-qwen:
     provider: vllm
     base_url: http://localhost:8000/v1

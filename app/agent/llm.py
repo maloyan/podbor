@@ -130,6 +130,13 @@ class LLMClient:
                 body["tool_choice"] = tool_choice
         if "openrouter.ai" in self.base_url:
             body["usage"] = {"include": True}
+            # LLM_REASONING=off|low|medium|high: the model's hidden reasoning (OpenRouter `reasoning`). Unset = the
+            # model default. «off» saves about 60-80 output tokens (~0.4 s) per call on claude-haiku-5.5.
+            mode = os.getenv("LLM_REASONING", "").strip().lower()
+            if mode in ("off", "none", "0", "false"):
+                body["reasoning"] = {"enabled": False}
+            elif mode in ("low", "medium", "high"):
+                body["reasoning"] = {"effort": mode}
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
                    "X-Title": "podbor"}
         last: Exception | None = None

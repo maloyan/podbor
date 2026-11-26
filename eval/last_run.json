@@ -1,7 +1,7 @@
 {
- "date": "2026-11-26T10:04:24+00:00",
- "elapsed_s": 418.3,
- "commit": "2cd443da1b15",
+ "date": "2026-11-26T10:49:35+00:00",
+ "elapsed_s": 427.6,
+ "commit": "0e7bd3ef608d",
  "model": "anthropic/claude-haiku-5.5",
  "wiring": {
   "catalog": "real",
@@ -10,30 +10,30 @@
  },
  "mode": "auto",
  "n_dialogs": 66,
- "passed": 52,
- "pass_rate": 0.788,
+ "passed": 62,
+ "pass_rate": 0.939,
  "pass_by_suite": {
   "customer": {
    "n": 2,
-   "passed": 0,
-   "rate": 0.0
+   "passed": 2,
+   "rate": 1.0
   },
   "real": {
    "n": 40,
-   "passed": 32,
-   "rate": 0.8
+   "passed": 38,
+   "rate": 0.95
   },
   "control": {
    "n": 24,
-   "passed": 20,
-   "rate": 0.833
+   "passed": 22,
+   "rate": 0.917
   }
  },
  "pass_by_kind": {
   "clarify_then_offer": {
    "n": 5,
-   "passed": 2,
-   "rate": 0.4
+   "passed": 5,
+   "rate": 1.0
   },
   "clarify_then_offer|handoff": {
    "n": 2,
@@ -42,13 +42,13 @@
   },
   "clarify_then_offer|offer": {
    "n": 19,
-   "passed": 12,
-   "rate": 0.632
+   "passed": 16,
+   "rate": 0.842
   },
   "handoff": {
    "n": 18,
-   "passed": 17,
-   "rate": 0.944
+   "passed": 18,
+   "rate": 1.0
   },
   "handoff|kb": {
    "n": 5,
@@ -57,8 +57,8 @@
   },
   "clarify_then_offer|handoff|offer": {
    "n": 9,
-   "passed": 7,
-   "rate": 0.778
+   "passed": 8,
+   "rate": 0.889
   },
   "handoff|kb|offer": {
    "n": 2,
@@ -72,8 +72,8 @@
   },
   "refuse": {
    "n": 3,
-   "passed": 2,
-   "rate": 0.667
+   "passed": 3,
+   "rate": 1.0
   },
   "clarify_then_offer|handoff|offer|refuse": {
    "n": 1,
@@ -87,164 +87,78 @@
   }
  },
  "facts": {
-  "stated": 338,
-  "correct": 338,
+  "stated": 354,
+  "correct": 354,
   "wrong": 0,
   "invented": 0
  },
  "time_s": {
-  "answer_p50": 7.428,
-  "answer_p90": 12.959,
+  "answer_p50": 7.128,
+  "answer_p90": 13.16,
   "first_event_p50": 0.001,
-  "first_event_p90": 0.002,
-  "first_work_event_p50": 1.837,
-  "first_work_event_p90": 3.014,
-  "n_turns": 104
+  "first_event_p90": 0.003,
+  "first_work_event_p50": 1.879,
+  "first_work_event_p90": 2.945,
+  "n_turns": 106
  },
  "per_dialog": {
-  "tokens_in_mean": 91257.697,
-  "tokens_in_p90": 167522.0,
-  "tokens_out_mean": 2010.9242,
-  "tokens_out_p90": 4011.0,
-  "cost_rub_mean": 0.2211,
-  "cost_rub_p90": 0.429,
-  "llm_calls_mean": 5.2121,
-  "turns_mean": 1.5758
+  "tokens_in_mean": 90336.2727,
+  "tokens_in_p90": 159915.0,
+  "tokens_out_mean": 2000.7424,
+  "tokens_out_p90": 3971.5,
+  "cost_rub_mean": 0.2264,
+  "cost_rub_p90": 0.438,
+  "llm_calls_mean": 5,
+  "turns_mean": 1.6061
  },
  "totals": {
-  "tokens_in": 6023008,
-  "tokens_out": 132721,
-  "cost_rub": 14.5896,
-  "llm_calls": 344
+  "tokens_in": 5962194,
+  "tokens_out": 132049,
+  "cost_rub": 14.9409,
+  "llm_calls": 330
  },
  "closed_without_manager_share": 0.576,
- "agent_fallbacks": 5,
+ "agent_fallbacks": 6,
  "simulated_client": {
-  "llm_calls": 4,
-  "tokens_in": 1121,
-  "tokens_out": 52,
-  "cost_usd": 0.00014,
+  "llm_calls": 5,
+  "tokens_in": 1306,
+  "tokens_out": 109,
+  "cost_usd": 0.00019,
   "errors": []
  },
  "http_429_waits": 0,
  "failed": [
   {
-   "case_id": "cust-1-mail-files-50",
-   "suite": "customer",
-   "dialog_id": "8c5f7da74ec0",
-   "reasons": [
-    "kp_pdf_t3: PDF Итого 80818.40, cards sum 80818.40, articles missing ['LBW-BC-12M-50-A3']"
-   ]
-  },
-  {
-   "case_id": "cust-2-mdaemon-standard",
-   "suite": "customer",
-   "dialog_id": "6d74305a17c0",
-   "reasons": [
-    "kind: expected clarify_then_offer; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 2 cards match the expected line"
-   ]
-  },
-  {
-   "case_id": "r-102734",
+   "case_id": "r-101456",
    "suite": "real",
-   "dialog_id": "19a5de40da3c",
-   "reasons": [
-    "kind: expected clarify_then_offer; clarify_then_offer: cards before any question (expected a clarifying question first)",
-    "quantity: card quantities [None, None, None, None], expected 50"
-   ]
-  },
-  {
-   "case_id": "r-102928",
-   "suite": "real",
-   "dialog_id": "59e71c814905",
-   "reasons": [
-    "kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line",
-    "expected_line: 0 of 0 cards match the expected line"
-   ]
-  },
-  {
-   "case_id": "r-102718",
-   "suite": "real",
-   "dialog_id": "5bfab145c1a5",
+   "dialog_id": "4dc3640bc304",
    "reasons": [
     "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
     "expected_line: 0 of 2 cards match the expected line"
-   ]
-  },
-  {
-   "case_id": "r-102888",
-   "suite": "real",
-   "dialog_id": "30db7e2ecc83",
-   "reasons": [
-    "kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line",
-    "expected_line: 0 of 4 cards match the expected line"
    ]
   },
   {
    "case_id": "r-101912",
    "suite": "real",
-   "dialog_id": "bfaf023763a9",
+   "dialog_id": "eb3e518ad19f",
    "reasons": [
     "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 12 cards match the expected line"
+    "expected_line: 0 of 12 cards match the expected line",
+    "kp_pdf_t2: PDF Итого None, cards sum 17812500.00"
    ]
   },
   {
-   "case_id": "r-100646",
-   "suite": "real",
-   "dialog_id": "9d514ff81783",
-   "reasons": [
-    "kind: expected clarify_then_offer|offer; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line",
-    "expected_line: 0 of 1 cards match the expected line"
-   ]
-  },
-  {
-   "case_id": "r-102917",
-   "suite": "real",
-   "dialog_id": "12a590518ee1",
-   "reasons": [
-    "kind: expected clarify_then_offer|offer|handoff; clarify_then_offer: no card matches the expected line; offer: no card matches the expected line; handoff: no hand-off"
-   ]
-  },
-  {
-   "case_id": "r-102689",
-   "suite": "real",
-   "dialog_id": "31543af0407e",
-   "reasons": [
-    "kind: expected offer|clarify_then_offer|handoff; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line; handoff: no hand-off"
-   ]
-  },
-  {
-   "case_id": "c-qty-above-band",
+   "case_id": "c-version-2027",
    "suite": "control",
-   "dialog_id": "11cd42714bd1",
+   "dialog_id": "473e31c5845b",
    "reasons": [
-    "kind: expected handoff; handoff: no hand-off",
-    "handoff_expected: no hand-off although the feed has no price / special terms"
+    "text_any: no answer matches ['нет|не найд|отсутств|не продаёт|не продает']"
    ]
   },
   {
-   "case_id": "c-offtopic-weather",
+   "case_id": "c-long-text",
    "suite": "control",
-   "dialog_id": "073b67998b15",
-   "reasons": [
-    "kind: expected refuse; refuse: not a refusal: 'Я консультант по подбору программного обеспечения и оборудования для Store.softline.ru, прогноз погоды я дать не могу. М'"
-   ]
-  },
-  {
-   "case_id": "c-english",
-   "suite": "control",
-   "dialog_id": "bd0353aa4b37",
-   "reasons": [
-    "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 1 cards match the expected line"
-   ]
-  },
-  {
-   "case_id": "c-translit",
-   "suite": "control",
-   "dialog_id": "b921c55f4410",
+   "dialog_id": "2b1e6cd0ff09",
    "reasons": [
     "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
     "expected_line: 0 of 1 cards match the expected line"
@@ -253,44 +167,53 @@
  ],
  "suspects": [
   {
-   "case_id": "r-102689",
-   "dialog_id": "31543af0407e",
-   "turn": 0,
-   "kind": "article",
-   "value": "JaCarta-2",
-   "snippet": " Аладдин Р Д Secret Disk 5, Аладдин Р Д JaCarta-2 PKI/ГОСТ. Если расскажете, для чего нуж",
-   "fails": false
-  },
-  {
-   "case_id": "c-version-2027",
-   "dialog_id": "956d90c3b289",
+   "case_id": "r-102840",
+   "dialog_id": "906808d66ba6",
    "turn": 0,
    "kind": "version",
-   "value": "2024",
-   "snippet": "сть Microsoft Office для дома и бизнеса 2024 и Microsoft Office для дома 2024. Также",
+   "value": "24",
+   "snippet": "и АСКОН КОМПАС-3D. Также есть КОМПАС-3D V24 и КОМПАС-График V25. Какой продукт вам ",
    "fails": false
   },
   {
-   "case_id": "c-version-2027",
-   "dialog_id": "956d90c3b289",
+   "case_id": "r-102549",
+   "dialog_id": "541340c18d67",
    "turn": 0,
    "kind": "version",
-   "value": "2024",
-   "snippet": "изнеса 2024 и Microsoft Office для дома 2024. Также доступны отдельные программы Off",
+   "value": "2026",
+   "snippet": "еоСофт Мовавика Максимум, есть варианты 2026 и 2027 года. Если хотите, могу пока пок",
+   "fails": false
+  },
+  {
+   "case_id": "r-102549",
+   "dialog_id": "541340c18d67",
+   "turn": 0,
+   "kind": "version",
+   "value": "2027",
+   "snippet": "Мовавика Максимум, есть варианты 2026 и 2027 года. Если хотите, могу пока показать у",
    "fails": false
   },
   {
    "case_id": "c-version-2027",
-   "dialog_id": "956d90c3b289",
+   "dialog_id": "473e31c5845b",
    "turn": 0,
    "kind": "version",
    "value": "2019",
-   "snippet": "кже доступны отдельные программы Office 2019 (Standard, Word, PowerPoint, Access, Pu",
+   "snippet": "оге). Также есть Office для дома 2024 и версии 2019 года, но по ним цена уточняется. Для ка",
+   "fails": false
+  },
+  {
+   "case_id": "c-version-2027",
+   "dialog_id": "473e31c5845b",
+   "turn": 1,
+   "kind": "version",
+   "value": "2019",
+   "snippet": " ₽) подходит и для коммерческой работы. Версии 2019 года в каталоге пока без цены. Какой ва",
    "fails": false
   }
  ],
  "not_checkable": [],
- "jsonl": "eval/runs/wave2_2026-11-26.jsonl",
+ "jsonl": "eval/runs/wave3_2026-11-26.jsonl",
  "suite": "all",
  "selection": "suite=all"
 }

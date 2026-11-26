@@ -270,3 +270,46 @@ def test_play_against_fake_server_catches_wrong_price():
     r = asyncio.run(play(CLARIFY_CASE, api, FEED, ClientLLM(enabled=False)))["result"]
     assert not r["passed"]
     assert any(e["field"] == "price" for e in r["fact_errors"])
+
+
+def test_refusal_is_judged_on_the_answer_to_the_offtopic_message():
+    """c-offtopic-weather: the refusal is the first answer; a proposal after the simulated client said
+    «на ваше усмотрение» two turns later does not undo it."""
+    case = {"id": "c-off", "expect": {"kind": "refuse"}}
+    refusal = turn("Я консультант по подбору ПО, прогноз погоды я дать не могу. Что вас интересует?",
+                   client="какая погода в Москве завтра?")
+    later = turn("Подберу два варианта.", cards=[card()], client="Не важно, на ваше усмотрение.")
+    assert check_dialog(case, [refusal, later], FEED)["checks"]["kind"]["ok"] is True
+    bad = turn("Завтра в Москве +3, без осадков.", client="какая погода в Москве завтра?")
+    assert check_dialog(case, [bad], FEED)["checks"]["kind"]["ok"] is False
+    with_card = turn("Не могу сказать погоду, но вот антивирус.", cards=[card()], client="какая погода?")
+    assert check_dialog(case, [with_card], FEED)["checks"]["kind"]["ok"] is False
+
+
+def test_refusal_phrases_of_the_agent_are_known():
+    """Wave 3: «прогноз погоды не подскажу» is a refusal; a weather answer is not."""
+    case = {"id": "c-off", "expect": {"kind": "refuse"}}
+    for text in ("Я консультант по программному обеспечению Store.softline.ru, прогноз погоды не подскажу. Что подобрать?",
+                 "С погодой помочь не смогу, я подбираю ПО.",
+                 "Прогноз погоды я дать не могу."):
+        assert check_dialog(case, [turn(text, client="погода?")], FEED)["checks"]["kind"]["ok"] is True, text
+
+
+def test_first_turn_spread_sample_covers_the_whole_list():
+    from eval.first_turn import spread
+    items = list(range(495))
+    got = spread(items, 40)
+    assert len(got) == 40 and got[0] == 0 and got[-1] > 480 and len(set(got)) == 40
+    assert spread(items[:5], 40) == items[:5]
+
+
+def test_version_case_accepts_any_plain_absence_phrase():
+    """c-version-2027: «… в каталоге не нашлось» says the version is absent; a claim that it exists fails."""
+    import yaml
+    case = next(c for c in yaml.safe_load(open("eval/cases/control.yaml", encoding="utf-8"))
+                if c["id"] == "c-version-2027")
+    ok = turn("Версии Microsoft Office 2027 в каталоге по вашему запросу не нашлось. Для скольких ПК?",
+              client=case["first"])
+    bad = turn("Microsoft Office 2027 есть в каталоге. Для скольких ПК?", client=case["first"])
+    assert check_dialog(case, [ok], FEED)["checks"]["text_any"]["ok"] is True
+    assert check_dialog(case, [bad], FEED)["checks"]["text_any"]["ok"] is False

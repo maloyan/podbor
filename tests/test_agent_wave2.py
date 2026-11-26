@@ -144,7 +144,7 @@ async def test_discount_goes_to_manager(tmp_path):
     ev = await collect(agent, None, "KES стандартный 60 узлов, какая скидка будет?")
     assert answer(ev)["handoff"] is True
     summ = agent.store.get(done(ev)["dialog_id"])["handoff_summary"]
-    assert "159000" in summ and "Причина: скидка" in summ
+    assert "159000" in summ and "Причина: особые условия: скидка" in summ
 
 
 async def test_only_unpriced_cards_hand_off(tmp_path):

@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+import sqlite3
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -76,11 +79,42 @@ def _kp_adapter(build_kp: Any) -> Any:
 
     def call(items, client_name, payment_terms, delivery_term, valid_until):
         kp_items = [KPItem(article=i["article"], name=i["name"], quantity=int(i["quantity"]),
-                           unit_price=i["price"]) for i in items]
+                           unit_price=i["price"], note=i.get("note")) for i in items]
         res = build_kp(kp_items, client_name=client_name, payment_terms=payment_terms,
-                       delivery_term=delivery_term, valid_until=valid_until, out_dir=KP_DIR)
+                       delivery_term=delivery_term, valid_until=valid_until, out_dir=KP_DIR,
+                       price_date=catalog_price_date(CATALOG_PATH))
         return getattr(res, "path", res)
     return call
+
+
+def catalog_price_date(db_path: str, feed_path: str | None = None) -> date | None:
+    """Date of the prices in the КП = the feed date of the loaded catalog.
+
+    Order: `meta.feed_date` of the catalog (written by the daily refresh), else the `<yml_catalog date>` of the
+    feed file the catalog was built from (FEED_PATH, default data/feed.xml), else the build date of the catalog
+    file (its modification time)."""
+    raw = None
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT value FROM meta WHERE key='feed_date'").fetchone()
+        finally:
+            con.close()
+        raw = row[0] if row and row[0] else None
+    except sqlite3.Error:
+        raw = None
+    if raw is None:
+        fp = Path(feed_path or os.getenv("FEED_PATH", "data/feed.xml"))
+        if fp.exists():
+            m = re.search(r'<yml_catalog[^>]*\bdate="([^"]+)"', fp.open("rb").read(4096).decode("utf-8", "replace"))
+            raw = m.group(1) if m else None
+    if raw:
+        try:
+            return date.fromisoformat(raw[:10])
+        except ValueError:
+            pass
+    p = Path(db_path)
+    return date.fromtimestamp(p.stat().st_mtime) if p.exists() else None
 
 
 def _attach_needs(catalog: Any) -> None:
@@ -96,4 +130,5 @@ def _attach_needs(catalog: Any) -> None:
 
 def build_agent() -> Agent:
     catalog, kb, kp = build_ports()
-    return Agent(llm=LLMClient(), catalog=catalog, kb=kb, kp_builder=kp, store=DialogStore(DIALOGS_PATH))
+    from app.agent.llm_gigachat import make_llm  # noqa: PLC0415  (LLM_PROVIDER=gigachat -> GigaChatClient)
+    return Agent(llm=make_llm(), catalog=catalog, kb=kb, kp_builder=kp, store=DialogStore(DIALOGS_PATH))
