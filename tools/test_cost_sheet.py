@@ -41,6 +41,7 @@ def _run(tmp: Path) -> dict:
     ]
     (tmp / "run.jsonl").write_text("\n".join(json.dumps(x) for x in lines))
     run = {"date": "2026-11-26T09:00:00+00:00", "commit": "abc123", "model": "vendor/main", "n_dialogs": 2,
+           "usd_rub": 80.0, "passed": 1,
            "pass_rate": 0.5, "closed_without_manager_share": 0.5, "jsonl": str(tmp / "run.jsonl"),
            "per_dialog": {"cost_rub_mean": 0.08, "cost_rub_p90": 0.12, "turns_mean": 1.5},
            "totals": {"tokens_in": 40000, "tokens_out": 800, "cost_rub": 0.16, "llm_calls": 4},
@@ -128,7 +129,8 @@ def test_model_table_marks_and_skips(tmp_path):
     names = [t["name"] for t in c["models"]]
     assert not any(n.startswith("free") for n in names)
     alt = next(t for t in c["models"] if t["name"] == "alt")
-    assert "не замер" in alt["status"] and "не тестировалась" in alt["status"]
+    assert "на eval не прогонялась" in alt["status"] and "короткий" not in alt["status"]
+    assert not any(t["name"] == "main" for t in c["models"])   # the measured preset is in the measured table
     ru = next(t for t in c["models"] if t["name"] == "ru")
     assert ru["rub"] == pytest.approx((20000 * 200 + 400 * 200) / 1e6)  # RUB price, no rate
     assert alt["month"][15000] == pytest.approx(alt["rub"] * 15000)
@@ -153,19 +155,19 @@ def test_cli_and_markdown(tmp_path, capsys):
     _run(tmp_path)
     rc = cs.main(["--usd-rub", "80", "--run", str(tmp_path / "last_run.json"), "--dialogs-db",
                   str(_db(tmp_path)), "--template", str(_template(tmp_path)), "--out", str(tmp_path / "o.xlsx"),
-                  "--models", str(_models(tmp_path)), "--markdown"])
+                  "--models", str(_models(tmp_path)), "--markdown", "--allow-small", "--no-alts", "--recalc", "none"])
     assert rc == 0
     out = capsys.readouterr().out
-    assert "| Модель |" in out and "15 000" in out
+    assert "| Модель |" in out and "C (15 000)" in out
 
 
 def test_economics_runs(tmp_path, capsys):
     _run(tmp_path)
     rc = cs.main(["--usd-rub", "80", "--run", str(tmp_path / "last_run.json"), "--no-xlsx",
-                  "--models", str(_models(tmp_path)), "--economics"])
+                  "--models", str(_models(tmp_path)), "--economics", "--allow-small", "--no-alts"])
     assert rc == 0
     out = capsys.readouterr().out
-    for head in ("### A.", "### B.", "### C.", "### D.", "### E.", "### F."):
+    for head in ("### A.", "### B.", "### C.", "### D.", "### E.", "### F.", "### G.", "### H."):
         assert head in out
 
 
@@ -223,7 +225,7 @@ def test_loads_table_and_form(tmp_path):
     run["time_s"].update({"first_work_event_p50": 1.8})
     c = cs.compute(run, MODELS, 80.0)
     md = cs.loads_md(c, _args())
-    assert md.count("\n|") >= 10 and "токены" in md.lower() and "₽ в год" in md
+    assert md.count("\n|") >= 10 and "токены" in md.lower() and "в год" in md and "Полная стоимость" in md
     assert "первый шаг агента виден клиенту через 1,8 с" in md
     f = cs.form_section4(c, _args())
     assert 700 < len(f) < 1400

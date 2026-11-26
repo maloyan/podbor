@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -162,7 +163,9 @@ def test_fixture_end_to_end(tmp_path):
     assert rc == 0
     res = json.loads(js.read_text(encoding="utf-8"))
     f = res["findings"]
-    assert res["summary"]["offers"] == 1759
+    import re  # noqa: PLC0415
+    n_offers = len(re.findall(r"<offer[\s>]", Path(FIXTURE).read_text(encoding="utf-8")))  # the shared fixture grows
+    assert res["summary"]["offers"] == n_offers > 0
     assert f["cut_names"]["count"] > 0 and f["empty_article"]["count"] > 0
     assert f["placeholder_params"]["params_under_10pct"]  # «Компоненты пакетов» and others are empty in the fixture too
     assert all(v["severity"] in ("высокая", "средняя", "низкая") for v in f.values())

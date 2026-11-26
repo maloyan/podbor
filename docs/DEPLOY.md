@@ -164,6 +164,8 @@ The app talks to any OpenAI-compatible endpoint. Three variables in `.env` selec
 - `LLM_MODEL`: the model name at this endpoint.
 - `LLM_TIMEOUT`: seconds per model call.
 
+`LLM_PROVIDER` picks the client: empty = the OpenAI-compatible client above; `gigachat` = GigaChat (cloud in Russia, key `GIGACHAT_AUTH_KEY`); `llamacpp` = an own llama.cpp server in the customer's contour. The exact variables for each are in `docs/MODEL_CHOICE.md`, section «Как переключить»; the measured quality of each is in its top table.
+
 `app/agent/models.yaml` holds the presets: endpoint, model name, prices per 1M tokens, and whether the preset passed the scripted check. The cost numbers in the answers use the prices of the preset. Add a preset there when you add a model. `docs/MODEL_CHOICE.md` explains the default.
 
 Steps:
