@@ -27,7 +27,7 @@ COST_ARGS ?= --skip-preset yandexgpt-lite --skip-preset gigachat-lite \
 	--extra-price "YandexGPT Pro 5.1=655.74:655.74:RUB" \
 	--extra-price "Alice AI LLM Flash=81.97:163.93:RUB" \
 	--extra-price "GigaChat Lite=53.28:53.28:RUB"
-.PHONY: docs cost-sheet check-docs summaries
+.PHONY: docs cost-sheet check-docs summaries replay-doc
 cost-sheet:
 	uv run python tools/cost_sheet.py --usd-rub $(USD_RUB) $(RUN_ARGS) $(COST_ARGS)
 check-docs:
@@ -66,3 +66,7 @@ summaries:
 		--provider gigachat --eval-usd-rub $(USD_RUB) --out eval/summaries/gigachat_2026-11-26_v2.json
 	uv run python tools/summarize_run.py eval/runs/selfhosted_2026-11-26.jsonl --keep-split --report eval/report_selfhosted.md \
 		--provider llamacpp --commit 79b612b --eval-usd-rub $(USD_RUB) --out eval/summaries/selfhosted_2026-11-26.json
+# Replay of the 495 real requests (eval/replay.py, docs/REPLAY.md): number blocks of docs/REPLAY.md from
+# eval/replay_summary.json. The summary comes from: uv run python -m eval.replay --summarize <run.jsonl>
+replay-doc:
+	uv run python tools/replay_doc.py

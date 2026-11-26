@@ -1,0 +1,260 @@
+{
+ "sample": true,
+ "n": 40,
+ "total_records": 495,
+ "run": {
+  "date": "2026-11-27",
+  "model": "anthropic/claude-haiku-5.5",
+  "commit": "4e6a5c7",
+  "mode": "auto",
+  "turns": "first client message only, plus one rule-based turn"
+ },
+ "outcomes": {
+  "offer": 12,
+  "question": 8,
+  "kb": 11,
+  "handoff": 7,
+  "refusal": 1,
+  "unpriced_card": 0,
+  "degraded": 0,
+  "error": 0,
+  "other": 1
+ },
+ "share": {
+  "offer": 0.3,
+  "question": 0.2,
+  "kb": 0.275,
+  "handoff": 0.175,
+  "refusal": 0.025,
+  "unpriced_card": 0.0,
+  "degraded": 0.0,
+  "error": 0.0,
+  "other": 0.025
+ },
+ "answered_without_manager": 33,
+ "answered_without_manager_share": 0.825,
+ "closed_first_turn": 24,
+ "closed_first_turn_share": 0.6,
+ "by_category": {
+  "Счет / КП как документ (с реквизитами)": {
+   "n": 11,
+   "offer": 5,
+   "question": 2,
+   "kb": 3,
+   "handoff": 1
+  },
+  "Конфигурация / спецификация": {
+   "n": 8,
+   "offer": 5,
+   "kb": 2,
+   "refusal": 1
+  },
+  "Прочее (покупка)": {
+   "n": 8,
+   "offer": 1,
+   "question": 1,
+   "kb": 4,
+   "handoff": 2
+  },
+  "Просто цена конкретного товара": {
+   "n": 7,
+   "question": 2,
+   "kb": 1,
+   "handoff": 3,
+   "other": 1
+  },
+  "Физлицо / самозанятый / срок": {
+   "n": 4,
+   "offer": 1,
+   "question": 2,
+   "handoff": 1
+  },
+  "Госзакупки / процедуры": {
+   "n": 1,
+   "question": 1
+  },
+  "Доступность вендора (можно ли купить)": {
+   "n": 1,
+   "kb": 1
+  }
+ },
+ "handoff_reasons": {
+  "not_in_catalog": 5,
+  "no_price": 1,
+  "documents": 1
+ },
+ "time_s": {
+  "first_step_p50": 0.39,
+  "first_step_p90": 0.94,
+  "answer_p50": 8.99,
+  "answer_p90": 14.38
+ },
+ "paths": {
+  "one_call": 7,
+  "multi": 31,
+  "no_model": 2
+ },
+ "no_model_share": 0.05,
+ "kp_drafts": 2,
+ "cost_rub": {
+  "total": 5.17,
+  "per_request": 0.1294,
+  "calls_per_request": 2.45,
+  "tokens_in_per_request": 48767,
+  "tokens_out_per_request": 1269
+ },
+ "facts": {
+  "checked": true,
+  "stated": 138,
+  "correct": 137,
+  "wrong": 1,
+  "invented": 0,
+  "by_field": {
+   "total_unit": 1
+  },
+  "items": [
+   {
+    "record": "101838",
+    "turn": 1,
+    "offer_id": "502636",
+    "field": "total_unit",
+    "kind": "wrong"
+   }
+  ]
+ },
+ "flags": {},
+ "demand": {
+  "no_price": [
+   {
+    "line_id": null,
+    "name": null,
+    "vendor": "StudioСoast Pty Ltd",
+    "url": null,
+    "offers": null,
+    "count": 1
+   }
+  ],
+  "no_price_requests": 1,
+  "outside": [
+   {
+    "product": "Siemens NX",
+    "vendor": "Siemens",
+    "class_id": "cad",
+    "class_title": "САПР и проектирование",
+    "count": 1,
+    "kind": "outside"
+   }
+  ],
+  "outside_requests": 1,
+  "not_in_catalog_unnamed": 4,
+  "feed_gaps": [
+   {
+    "url": "https://store.softline.ru/iru/1994783-473514/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/vicon/vicon-boujou-5/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/portable/tablets/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/usedesk/-498105/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/r-tools-technology-inc/r-studio/",
+    "count": 1
+   },
+   {
+    "url": "https://store.softline.ru/siemensplms/nx-cad/",
+    "count": 1
+   }
+  ],
+  "feed_gap_requests": 6,
+  "kb_topics": [
+   {
+    "id": "kb:get_invoice",
+    "title": "Как получить счет на оплату?",
+    "count": 2
+   },
+   {
+    "id": "kb:foreign_buyer",
+    "title": "Можно купить из Казахстана?",
+    "count": 2
+   },
+   {
+    "id": "kb:key_not_received",
+    "title": "Оплатили счет, ключ не пришел",
+    "count": 2
+   },
+   {
+    "id": "kb:order_as_company",
+    "title": "Какие данные нужны для заказа на юридическое лицо?",
+    "count": 1
+   },
+   {
+    "id": "kb:order_status",
+    "title": "Можно ли отследить заказ в личном кабинете?",
+    "count": 1
+   },
+   {
+    "id": "kb:private_person_buy",
+    "title": "Может ли физлицо купить лицензию?",
+    "count": 1
+   },
+   {
+    "id": "kb:subscription_payment",
+    "title": "Оплатили подписку, когда она восстановится?",
+    "count": 1
+   },
+   {
+    "id": "kb:renewal",
+    "title": "Как продлить лицензию?",
+    "count": 1
+   },
+   {
+    "id": "kb:tech_support_install",
+    "title": "Поможете установить программу?",
+    "count": 1
+   },
+   {
+    "id": "kb:price_vat",
+    "title": "Цены указаны с НДС?",
+    "count": 1
+   }
+  ],
+  "kb_no_answer": 3,
+  "kb_no_answer_by_category": {
+   "Счет / КП как документ (с реквизитами)": 3
+  }
+ },
+ "followup": {
+  "n": 8,
+  "client_text": "rule-based: quantity 10, new licence, 1 year, legal entity",
+  "outcomes": {
+   "offer": 5,
+   "question": 1,
+   "handoff": 2
+  },
+  "closed": 5,
+  "kp": 0,
+  "closed_in_two_turns": 29,
+  "closed_in_two_turns_share": 0.725
+ },
+ "manager_time": {
+  "inputs": {
+   "minutes_per_request": 30,
+   "first_answer_wait_min": 2,
+   "source": "task owner, kick-off 2026-11-26"
+  },
+  "closed_without_manager": 29,
+  "manager_minutes_saved": 870,
+  "formula_minutes": "closed_without_manager × minutes_per_request",
+  "answered_at_once": 33,
+  "wait_minutes_removed": 66,
+  "formula_wait": "answered_at_once × first_answer_wait_min"
+ }
+}
