@@ -1,4 +1,4 @@
-from app.catalog.russian import is_russian, vendor_table
+from app.catalog.russian import is_russian, russian_info, vendor_table
 from tests.fixtures.catalog_fixtures import feed_vendors  # noqa: F401
 
 RUS = [
@@ -13,7 +13,7 @@ def test_known_russian_vendors_confirmed_with_source():
     for v in RUS:
         ok, src = is_russian(v, "Антивирусы и безопасность", {})
         assert ok, v
-        assert src and "russian_vendors.yaml" in src
+        assert src and "российский разработчик" in src and ".yaml" not in src
 
 
 def test_foreign_and_unknown_not_confirmed():
@@ -22,8 +22,16 @@ def test_foreign_and_unknown_not_confirmed():
 
 
 def test_registry_param_wins():
-    ok, src = is_russian("Nobody", None, {"Номер записи в реестре отечественного ПО": ["369"]})
-    assert ok and "№369" in src and "reestr.digital.gov.ru" in src
+    ok, src, url = russian_info("Nobody", None, {"Номер записи в реестре отечественного ПО": ["369"]})
+    assert ok and src == "Запись № 369 в реестре российского ПО"
+    assert url == "https://reestr.digital.gov.ru/reestr/?PROD_REESTR_NUM=369"
+
+
+def test_vendor_source_is_a_sentence_with_a_registry_search_url():
+    ok, src, url = russian_info("«Лаборатория Касперского»", "Антивирусы и безопасность / Антивирусы для организаций", {})
+    assert ok
+    assert src == "Лаборатория Касперского — российский разработчик (перечень поставщика; проверка в реестре российского ПО)"
+    assert url == "https://reestr.digital.gov.ru/reestr/?PROD_NAME=Kaspersky"
 
 
 def test_registry_none_value_ignored():

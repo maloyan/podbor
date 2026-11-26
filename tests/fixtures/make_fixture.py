@@ -25,7 +25,29 @@ BUCKETS = [
     ("astra", r"^Группа Астра .*Astra Linux", 30),
     ("communigate", r"CommuniGate", 15),
     ("ms_office", r"Microsoft Office", 10),
+    # fix wave 2 (price unit, family, editions, search, analogs)
+    ("ms_visio", r"Microsoft Visio", 12),
+    ("astra_18", r"^Группа Астра Astra Linux Special Edition»? 1\.8, [xх]86-64, .*(Орел|Воронеж)", 140),
+    ("ksos", r"Kaspersky Small Office Security", 60),
+    ("kes_ext_q", r"KL4867RAQ", None),
+    ("kompas_v25", r"КОМПАС-График V25", 40),
+    ("rutoken", r"^Актив .*Рутокен", 30),
+    ("worksdpad", r"WorksPad", 8),
+    ("r7_office", r"Р7-Офис", 20),
+    ("myoffice_std", r"МойОфис Стандартный", 20),
+    ("bitrix24", r"Битрикс24", 10),
+    ("cryptopro_csp", r"КриптоПро CSP", 15),
+    ("autocad", r"Autodesk AutoCAD(?! LT)", 10),
+    ("win11", r"Windows 11", 15),
+    ("red_os_ws", r"РЕД ОС.*(Рабоч|рабоч)", 30),
+    ("alt_ws_11", r"Альт Рабочая станция 11", 30),
 ]
+# Single offers named by the jurors and the price unit study (docs/PRICE_UNIT.md).
+IDS = {
+    "473586", "473568", "228244", "38645", "356893", "5317", "48475", "512513", "345753", "488805",
+    "489916", "489917", "489918", "489919", "489920", "489921", "534943", "534944", "19577", "477652",
+    "503609", "503614", "248970", "4857", "434393", "434394", "286232", "224311", "413847", "477550", "229556",
+}
 EXTRA = {"hardware": 20, "price0": 20, "cut": 20}
 
 
@@ -37,7 +59,7 @@ def main(src: str, dst: str) -> None:
             if "<offers>" in line:
                 break
     pats = [(b, re.compile(rx, re.I), cap) for b, rx, cap in BUCKETS]
-    counts = {b: 0 for b, _, _ in BUCKETS} | {k: 0 for k in EXTRA}
+    counts = {b: 0 for b, _, _ in BUCKETS} | {k: 0 for k in EXTRA} | {"ids": 0}
     out = []
     for _, el in ET.iterparse(src, events=("end",)):
         if el.tag != "offer":
@@ -45,8 +67,8 @@ def main(src: str, dst: str) -> None:
         name = el.findtext("name") or ""
         vendor = el.findtext("vendor") or ""
         text = vendor + " " + name
-        take = None
-        for b, rx, cap in pats:
+        take = "ids" if el.get("id") in IDS else None
+        for b, rx, cap in ([] if take else pats):
             if rx.search(text) and (cap is None or counts[b] < cap):
                 take = b
                 break

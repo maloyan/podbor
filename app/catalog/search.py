@@ -21,7 +21,6 @@ _LAT2CYR = {
 # Brand words that clients type in another script or spelling. Key -> forms in the feed.
 BRAND_ALIASES: dict[str, list[str]] = {
     "касперский": ["kaspersky"], "касперского": ["kaspersky"], "каспер": ["kaspersky"],
-    "kaspersky": ["касперский"], "kasperskiy": ["kaspersky"],
     "эндпоинт": ["endpoint"], "ендпоинт": ["endpoint"],
     "мдемон": ["mdaemon"], "мдаемон": ["mdaemon"], "эмдемон": ["mdaemon"], "mdemon": ["mdaemon"],
     "доктор": ["dr"], "др": ["dr"], "drweb": ["dr web"], "веб": ["web"], "доктервеб": ["dr web"],
@@ -36,7 +35,14 @@ BRAND_ALIASES: dict[str, list[str]] = {
     "энидеск": ["anydesk"], "вимейл": ["vmail"], "акронис": ["acronis", "киберпротект"],
     "alse": ["astra linux special edition"], "алсе": ["astra linux special edition"],
     "компас": ["компас"], "нанокад": ["nanocad", "нанокад"], "nanocad": ["нанокад"],
+    # edition and product-type words in English -> the Russian words of the feed titles
+    "workstation": ["рабочая станция"], "desktop": ["рабочая станция"], "server": ["сервер"],
+    "standard": ["стандарт"], "стандарт": ["standard"], "professional": ["профессиональн"],
+    "enterprise": ["корпоративн"], "home": ["домашн", "для дома"], "office": ["офис"],
+    "endpoint": ["endpoint"], "kasperskiy": ["kaspersky"], "kaspersky": ["касперский"],
 }
+# Words a client adds that feed titles often lack («alt linux workstation» -> «Альт Рабочая станция»).
+SOFT = {"linux", "линукс", "os", "ос", "software", "по", "программа", "лицензия", "license", "edition", "версия"}
 
 # Index-side words for brands whose feed spelling differs from client words.
 INDEX_ALIASES: dict[str, list[str]] = {
@@ -53,9 +59,36 @@ STOP = {"для", "и", "на", "с", "по", "в", "the", "for", "of", "and", "
         "нужно", "хочу", "купить", "есть", "ли", "a", "an"}
 
 
+_LAT_LOOK = "aceopxyktmhb"
+_CYR_LOOK = "асеорхуктмнв"
+_TO_CYR = str.maketrans(_LAT_LOOK, _CYR_LOOK)
+_TO_LAT = str.maketrans(_CYR_LOOK, _LAT_LOOK)
+_MIXED = re.compile(r"[0-9a-zа-яё]*(?:[a-z][0-9]*[а-яё]|[а-яё][0-9]*[a-z])[0-9a-zа-яё]*", re.I)
+
+
+def fix_lookalikes(text: str) -> str:
+    """Words that mix Cyrillic and Latin look-alike letters get one script.
+
+    «Компaс» (Latin a) -> «Компас»; «KL4863RАQFS» (Cyrillic А) -> «KL4863RAQFS».
+    The script with more letters in the word wins. Only look-alike letters change.
+    """
+    def one(m: re.Match) -> str:
+        w = m.group(0)
+        low = w.lower()
+        n_cyr = len(re.findall("[а-яё]", low))
+        n_lat = len(re.findall("[a-z]", low))
+        table = _TO_CYR if n_cyr >= n_lat else _TO_LAT
+        out = []
+        for ch in w:
+            c = ch.lower().translate(table)
+            out.append(c.upper() if ch.isupper() else c)
+        return "".join(out)
+    return _MIXED.sub(one, text or "")
+
+
 def tokens(text: str) -> list[str]:
     """Lowercase word tokens. Dots inside words split too (dr.web -> dr, web)."""
-    t = _CAMEL.sub(" ", text or "")
+    t = _CAMEL.sub(" ", fix_lookalikes(text or ""))
     t = t.lower().replace("ё", "е")
     out: list[str] = []
     for m in _TOKEN.finditer(t):

@@ -13,7 +13,7 @@ NONE_VALUES = {"другое или отсутствует", "не опреде�
 # Phrases that start the licence part of a name. The product stem ends before them.
 _KIND_START = re.compile(
     r"(?:^|\s)(?:"
-    r"базов\w* лиценз\w*|лиценз\w*|продлени\w*|cross-?grade|перекрестн\w*|"
+    r"базов\w* лиценз\w*|нов\w* лиценз\w*|лиценз\w*|продлени\w*|cross-?grade|перекрестн\w*|"
     r"подписк\w*|обновлени\w*|техподдержк\w*|техническ\w* поддержк\w*|"
     r"сертификат\w*|бессрочн\w*|subscription|license|renewal|upgrade|"
     r"на \d+ (?:год|года|лет|мес)|\d+ (?:пк|пользовател\w*|узл\w*)|"
@@ -85,10 +85,32 @@ def vendor_brand(vendor: str) -> str:
     return re.sub(r"[\s,.]+", " ", v).strip()
 
 
+_LEGAL_HEAD = re.compile(r"^(?:ООО|АО|ЗАО|ПАО|ОАО|ИП|НПО|ФГУП)\s*(?:«[^»]{1,60}»|\"[^\"]{1,60}\")\s*", re.I)
+_CO_WORDS = {"systems", "software", "technologies", "technology", "inc", "ltd", "llc", "gmbh", "corporation", "corp", "group"}
+
+
+def clean_stem(stem: str) -> str:
+    """Drop a legal-form head («ООО «Мультифактор» Multifactor» -> «Multifactor») and a doubled
+    company name («CommuniGate Systems CommuniGate Pro» -> «CommuniGate Pro»)."""
+    s = _LEGAL_HEAD.sub("", stem).strip() or stem
+    words = s.split()
+    if len(words) >= 3 and words[1].lower().strip(".,") in _CO_WORDS and words[2].lower() == words[0].lower():
+        s = " ".join(words[2:])
+    return s
+
+
 def line_title(stem: str, vendor: str) -> str:
-    """Stem with the vendor brand in front when the stem does not name the vendor."""
+    """Stem with the vendor brand in front when the stem does not name the vendor.
+
+    No brand in front when the stem had a legal-form head or a doubled company name
+    («CommuniGate Systems CommuniGate Pro» of the vendor «АО «СБК»» -> «CommuniGate Pro»).
+    """
     from .search import cyr2lat, lat2cyr, tokens
 
+    cleaned = clean_stem(stem)
+    words = cleaned.split()
+    if cleaned != stem or (len(words) >= 2 and words[1].lower().strip(".,") in _CO_WORDS):
+        return cleaned  # the stem already names its maker
     brand = vendor_brand(vendor)
     forms = lambda text: {f(t)[:3] for t in tokens(text) if len(t) >= 3 for f in (cyr2lat, lat2cyr)}  # noqa: E731
     vt, st = forms(brand), forms(stem)
@@ -213,8 +235,8 @@ _EDITION_RX = re.compile(
     r"essentials|datacenter|corporate|starter|gold|platinum|expert|workstation|"
     r"стандартн\w*|стандарт|профессиональн\w*|расширенн\w*|корпоративн\w* редакци\w*|"
     r"сертифицированн\w* редакци\w*|стандартн\w* редакци\w*|"
-    r"рабочая станция|сервер\w*|максимальн\w*|оптимальн\w*|премиум|мини|"
-    r"special edition|common edition|орел|орёл|воронеж|смоленск"
+    r"рабочая станция|серверн\w*|server|максимальн\w*|оптимальн\w*|премиум|мини|"
+    r"special edition|common edition|орел|орёл|воронеж|смоленск|усиленн\w*|домашн\w* редакци\w*"
     r")\b",
     re.I,
 )
@@ -238,7 +260,24 @@ def edition(name: str, vendor: str, stem: str, params: dict[str, list[str]]) -> 
     for v in vers:
         if v.lower() not in {f.lower() for f in found}:
             found.append(v)
-    return ", ".join(found) if found else None
+    # One name per edition: Astra «Усиленный» = «Воронеж», «Максимальный» = «Смоленск», «Базовый» = «Орел».
+    canon: list[str] = []
+    stem_l = stem.lower().replace("»", "").replace("«", "")
+    for f in found:
+        c = EDITION_SYNONYMS.get(f.lower().replace("ё", "е"), f)
+        cl = c.lower()
+        # «Стандартный уровень» is a support level, «Рабочая станция» / «Серверная» a purpose: own slots.
+        if cl in stem_l or cl.endswith(" уровень") or cl == "рабочая станция" or cl.startswith("сервер") or cl == "server":
+            continue
+        if c.lower() not in {x.lower() for x in canon}:
+            canon.append(c)
+    return ", ".join(canon) if canon else None
+
+
+EDITION_SYNONYMS = {
+    "усиленный": "Воронеж", "усиленная": "Воронеж", "максимальный": "Смоленск", "максимальная": "Смоленск",
+    "базовый": "Орел", "орёл": "Орел", "орел": "Орел", "воронеж": "Воронеж", "смоленск": "Смоленск",
+}
 
 
 # ---------- bands and quantity ----------
@@ -247,19 +286,22 @@ _RX_FROM = re.compile(r"от (\d+)", re.I)
 _RX_MINBUY = re.compile(r"Минимальная покупка:\s*от (\d+)(?: до (\d+))?", re.I)
 _RX_NODES_DESC = re.compile(r"К-во узлов от (\d+) до (\d+)", re.I)
 _RX_PACK_NAME = re.compile(
-    r"(?:на |, )(\d+)\s*(?:пк|пользовател\w*|узл\w*|рабоч\w* мест\w*|устройств\w*|почтов\w* ящик\w*|users?|mailbox\w*)\b|,\s*(\d+)\s*$",
+    r"(?:на |для |, )(\d+)\s*(?:пк|пользовател\w*|узл\w*|рабоч\w* мест\w*|рабоч\w* станц\w*|компьютер\w*|"
+    r"устройств\w*|почтов\w* ящик\w*|users?|mailbox\w*|workstations?)\b",
     re.I,
 )
+# Upper limit of the quantity input on a shop page when the feed gives no maximum.
+SHOP_MAX_QTY = 9999
 
 
 @dataclass
 class Bands:
     band_from: int | None = None
     band_to: int | None = None
-    band_unit: str | None = None  # nodes | users
+    band_unit: str | None = None  # nodes | users | units
     qty_min: int | None = None
     qty_max: int | None = None
-    price_unit: str = "per_pack"
+    price_unit: str = "per_unit"
     pack_size: int | None = None
     notes: list[str] = field(default_factory=list)
 
@@ -273,22 +315,31 @@ def _ints(vals: list[str]) -> list[int]:
     return out
 
 
+def name_pack(name: str) -> int | None:
+    """Seats in the name: «на 10 ПК», «, 50 пользователей», «для 10 пользователей»."""
+    m = _RX_PACK_NAME.search(clean_name(name))
+    return int(m.group(1)) if m else None
+
+
 def bands(name: str, params: dict[str, list[str]], sales_notes: str, description: str) -> Bands:
     """Band of nodes or users, allowed quantity, and the price unit.
 
-    Rule for price_unit (checked on the feed of 2026-11-25):
-    - The allowed purchase quantity comes from sales_notes («Кол-во от 15 до 19 шт.»)
-      or from the description («Минимальная покупка: от N до M шт.»).
-    - per_unit: the offer has a band of nodes (repeated «К-во узлов», or «К-во узлов
-      от X до Y» in the description), or the allowed quantity is a range wider than 1
-      (for example Adobe «от 10 до 49 шт.», Kaspersky mail «от 15 до 19») and the offer
-      is not a pack of more than 1 seat. The price is for one unit; the band = that range;
-      the sum = price x quantity, quantity inside the band (765 offers with nodes,
-      about 20,600 with a quantity range only).
-    - per_pack: everything else. The price is for the whole offer. A pack size comes
-      from «К-во пользователей до» or from the name («на 10 ПК», «, 50 пользователей»).
-      The sum = price x number of packs (1 by default). Example: MDaemon «до 50
-      пользователей», Dr.Web «на 10 ПК» with «от 1 до 1 шт.».
+    Rule (feed of 2026-11-25, checked on 40 shop pages, table in docs/PRICE_UNIT.md):
+    - The feed price is ALWAYS the price of one cart unit («шт.»). On all 39 pages with a
+      price the page shows the same price «₽/шт» (live drift <= 0.3 %) and the quantity
+      input has the bounds of the feed: «Кол-во от A до B шт.» / «Минимальная покупка:
+      от A до B шт.» -> min A, max B; «от A шт.» or nothing -> min A (or 1), max 9999.
+      JSON-LD eligibleQuantity, when present, equals the same range.
+    - The only question is what ONE шт. covers:
+      per_unit = one шт. is one seat (node, user, device, piece). This holds when the
+        allowed quantity is a range wider than 1 (15..19, 50..99): the range is the band
+        and «К-во пользователей до» is only its upper end, not a pack. It also holds when
+        the quantity is open (no maximum) and the name gives no pack of more than 1 seat
+        («на 1 ПК», hardware, most named licences). total = price x quantity.
+      per_pack = one шт. covers N seats: the quantity is fixed at 1 (or open) and the name
+        or «К-во пользователей до» or a single «К-во узлов» value holds N > 1 (Dr.Web «на 10
+        ПК», от 1 до 1 шт.; MDaemon «30 пользователей»). The pack covers N; the client's
+        «на 50 сотрудников» means the smallest pack that covers 50, quantity 1.
     """
     b = Bands()
     sn = sales_notes or ""
@@ -302,6 +353,8 @@ def bands(name: str, params: dict[str, list[str]], sales_notes: str, description
             b.qty_max = int(m.group(2)) if m.group(2) else None
         elif _RX_FROM.search(sn):
             b.qty_min = int(_RX_FROM.search(sn).group(1))
+    if b.qty_min is None:
+        b.qty_min = 1
     nodes = _ints(params.get("К-во узлов", []))
     if nodes:
         b.band_from, b.band_to, b.band_unit = min(nodes), max(nodes), "nodes"
@@ -309,31 +362,118 @@ def bands(name: str, params: dict[str, list[str]], sales_notes: str, description
         m = _RX_NODES_DESC.search(description or "")
         if m:
             b.band_from, b.band_to, b.band_unit = int(m.group(1)), int(m.group(2)), "nodes"
-    wide_qty = b.qty_min is not None and (b.qty_max is None or b.qty_max > b.qty_min)
+    wide_qty = b.qty_max is not None and b.qty_max > b.qty_min
+    users = _ints(params.get("К-во пользователей до", []))
     if b.band_unit == "nodes" and (wide_qty or b.band_from != b.band_to):
         b.price_unit = "per_unit"
-        if b.qty_min is None or (b.qty_max is not None and b.qty_max <= 1):
+        if not wide_qty:
             b.qty_min, b.qty_max = b.band_from, b.band_to
         return b
-    users = _ints(params.get("К-во пользователей до", []))
-    pack = users[0] if users else None
-    if pack is None:
-        m = _RX_PACK_NAME.search(clean_name(name))
-        if m:
-            pack = int(m.group(1) or m.group(2))
-    if b.band_unit is None and b.qty_min is not None and b.qty_max is not None and b.qty_max > b.qty_min \
-            and (pack is None or pack <= 1):
+    if wide_qty:
         b.price_unit = "per_unit"
-        b.band_from, b.band_to, b.band_unit = b.qty_min, b.qty_max, "units"
+        b.band_from, b.band_to = b.qty_min, b.qty_max
+        b.band_unit = b.band_unit or ("users" if users else "units")
         return b
-    b.price_unit = "per_pack"
-    if pack:
+    pack = users[0] if users else name_pack(name)
+    if pack is None and b.band_unit == "nodes":
+        pack = b.band_to
+    if pack and pack > 1:
+        b.price_unit = "per_pack"
         b.pack_size = pack
         b.band_from, b.band_to = None, pack
         b.band_unit = b.band_unit or "users"
-    elif b.band_unit == "nodes":
-        b.pack_size = b.band_to
+        return b
+    b.price_unit = "per_unit"
+    b.band_from = b.band_to = None
+    b.band_unit = "units"
     return b
+
+
+# ---------- buyer (legal entity or private person) ----------
+_RX_CLIENT = re.compile(r"Тип клиента:\s*([^•\n]+)", re.I)
+
+
+def buyer(params: dict[str, list[str]], description: str | None) -> str | None:
+    """legal | private | any | None from «Тип клиента» (description) and «Пользователь» (param).
+
+    On the feed of 2026-11-25 both sources agree on every offer. НКО counts as legal.
+    None = the feed does not say (about 84 % of offers): not a filter, ask the manager.
+    """
+    vals: set[str] = set()
+    m = _RX_CLIENT.search(description or "")
+    if m:
+        vals.update(v.strip().lower() for v in m.group(1).split(","))
+    vals.update(v.strip().lower() for v in params.get("Пользователь", []))
+    vals -= NONE_VALUES
+    legal = bool(vals & {"юрлицо", "нко"})
+    private = "физлицо" in vals
+    if legal and private:
+        return "any"
+    if legal:
+        return "legal"
+    if private:
+        return "private"
+    return None
+
+
+BUYER_NOTES = {
+    "legal": "Позиция для юридических лиц: физическому лицу её не продают, нужен вариант для физлиц или менеджер.",
+    "private": "Позиция для физических лиц (домашнее использование): для организации нужен корпоративный вариант.",
+    "any": "Позицию можно купить и юридическому, и физическому лицу.",
+}
+
+
+# ---------- support level, support term, purpose, architecture ----------
+_RX_SUPPORT_LEVEL = re.compile(r"(стандартн|привилегированн|базов|расширенн)\w*\s+(?:уровн\w*\s+)?(?:тех\w*\s*)?поддержк", re.I)
+
+
+_RX_LEVEL = re.compile(r"(стандартн|привилегированн|базов|расширенн)\w*\s+уровень", re.I)
+_RX_PURPOSE = [("Рабочая станция", re.compile(r"рабоч\w* станци|workstation|desktop", re.I)),
+               ("Сервер", re.compile(r"\bсерверн\w*|для сервер\w*|\bserver\b", re.I))]
+_RX_ARCH = [("x86-64", re.compile(r"[xх]86[-_ ]?64|amd64", re.I)), ("ARMv8", re.compile(r"aarch64|armv8|\barm\b", re.I)),
+            ("Эльбрус", re.compile(r"эльбрус|e2k", re.I))]
+
+
+def support_level(name: str, params: dict[str, list[str]]) -> str | None:
+    """«Стандартная» | «Привилегированная» | «Базовая» | «Расширенная» from «Тип техподдержки» or the name."""
+    for v in params.get("Тип техподдержки", []):
+        if v.strip().lower() not in NONE_VALUES:
+            return v.strip()
+    m = _RX_SUPPORT_LEVEL.search(name) or _RX_LEVEL.search(name)
+    if m:
+        return {"стандартн": "Стандартная", "привилегированн": "Привилегированная",
+                "базов": "Базовая", "расширенн": "Расширенная"}[m.group(1).lower()]
+    return None
+
+
+def support_months(params: dict[str, list[str]]) -> int | None:
+    for v in params.get("Срок техподдержки", []):
+        m = re.match(r"(\d+)\s*мес", v.strip().lower())
+        if m:
+            return int(m.group(1))
+        m = re.match(r"(\d+)\s*(?:год|года|лет)", v.strip().lower())
+        if m:
+            return int(m.group(1)) * 12
+    return None
+
+
+def purpose(name: str, params: dict[str, list[str]]) -> str | None:
+    """Most specific «Назначение» value (Рабочая станция, Сервер с 2 сокетами + ВМ, ...)."""
+    vals = [v.strip() for v in params.get("Назначение", []) if v.strip().lower() not in NONE_VALUES]
+    if vals:
+        return max(vals, key=len)
+    for label, rx in _RX_PURPOSE:
+        if rx.search(name):
+            return label
+    return None
+
+
+def arch(params: dict[str, list[str]], name: str = "") -> str | None:
+    vals = [v.strip() for v in params.get("Совместимая архитектура/платформа", []) if v.strip().lower() not in NONE_VALUES]
+    if vals:
+        return ", ".join(vals)
+    found = [label for label, rx in _RX_ARCH if rx.search(name)]
+    return ", ".join(found) if found else None
 
 
 def band_label(band_from: int | None, band_to: int | None, unit: str | None, price_unit: str) -> str | None:
@@ -343,6 +483,8 @@ def band_label(band_from: int | None, band_to: int | None, unit: str | None, pri
     word = {"nodes": "узлов", "units": "шт."}.get(unit or "", "пользователей")
     if price_unit == "per_unit" and band_from is not None and band_from != band_to:
         return f"{band_from}–{band_to} {word}"
+    if price_unit == "per_pack":
+        return f"пакет на {band_to} {word}"
     return f"до {band_to} {word}"
 
 

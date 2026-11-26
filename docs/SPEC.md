@@ -18,7 +18,7 @@ Given limits: no API of the shop, the cabinet, CRM, 1С. Input data = the feed f
 - 12,044 names are cut and end with a comma. Display name = name without the trailing comma + the key params.
 - Params repeat: one offer can hold several `<param name="К-во узлов">` (for example 15, 16, 17, 18, 19). A dict loses them. Store params as lists.
 - The band of users or nodes comes from `К-во узлов` (min..max of the list), `К-во пользователей до`, and `sales_notes` («Кол-во от 15 до 19 шт.»). `sales_notes` and «Минимальная покупка: от N до M шт.» in the description give the allowed purchase quantity.
-- Price unit: when the allowed quantity range is wider than 1 (for example 15..19), the price is per unit and the sum = price × quantity. When the quantity is fixed at 1 and the name or `К-во пользователей до` holds a pack size, the price is per pack.
+- Price unit (40 shop pages checked, `docs/PRICE_UNIT.md`): the feed price is ALWAYS the price of one cart unit (шт.). A quantity range wider than 1 is a per-seat band (`per_unit`). A pack size N > 1 with quantity fixed at 1 (or open) means one шт. covers N seats (`per_pack`). Open quantity with no pack: `per_unit`, any quantity (Visio «на 1 ПК», hardware).
 - «Версия» has a real value in 1.6 % of offers. Edition, licence kind (новая, продление, обновление, Cross-grade / «Перекрестное обновление», техподдержка, академическая) and term are in the name, mostly in the bracket text, and partly in the params `Тип лицензии`, `Срок действия`, `Тип организации`.
 - Several offers can have IDENTICAL names and differ only by band and `vendorCode` (Kaspersky Endpoint Security: 391 offers).
 - `group_id` is one vendor line inside one category, not a product family. 8,125 hardware offers have no `group_id`.
@@ -46,7 +46,7 @@ Commands (Makefile): `make setup`, `make ingest`, `make test`, `make run`, `make
 
 ## 4. Module A: catalog (pure Python, no model)
 `ingest.py`: `python -m app.catalog.ingest data/feed.xml var/catalog.sqlite`. Streams the XML (`iterparse`, constant memory), writes tables, builds indexes, finishes in minutes, prints counts. Idempotent: it writes to a temp file and renames it.
-Derived fields per offer: `display_name`, `article`, `price` (Decimal or None), `available`, `band_from`, `band_to`, `qty_min`, `qty_max`, `price_unit` (`per_unit` | `per_pack`), `edition`, `license_kind` (`new` | `renewal` | `upgrade` | `crossgrade` | `support` | `subscription` | `other`), `term_months` (int, 0 = бессрочная, None = unknown), `org_type` (`commercial` | `academic` | `government` | `nonprofit` | `home` | None), `delivery` (`electronic` | `physical`), `product_type` (`software` | `hardware`), `line_id`.
+Derived fields per offer: `display_name`, `article`, `price` (Decimal or None), `available`, `band_from`, `band_to`, `qty_min`, `qty_max`, `price_unit` (`per_unit` | `per_pack`), `edition`, `license_kind` (`new` | `renewal` | `upgrade` | `crossgrade` | `support` | `subscription` | `other`), `term_months` (int, 0 = бессрочная, None = unknown), `org_type` (`commercial` | `academic` | `government` | `nonprofit` | `home` | None), `delivery` (`electronic` | `physical`), `product_type` (`software` | `hardware`), `line_id`, `family_id`, `support_level`, `support_months`, `purpose`, `arch`, `buyer` (`legal` | `private` | `any` | None) + `buyer_note`, `russian_url`.
 Product line (`line_id`): the unit that a client means by a product name, for example «Kaspersky Endpoint Security для бизнеса Стандартный», «MDaemon Messaging Server», «РЕД ОС Рабочая станция», «Альт Рабочая станция 11». Derived from vendor + the name stem before the first bracket, normalised. A line belongs to one category. Table `lines`: `line_id, title, vendor, category_id, n_offers, n_priced, price_min, is_russian, russian_source`.
 
 ```python
@@ -59,40 +59,49 @@ class Catalog:
                      product_type: str | None = None, priced_only: bool = False,
                      limit: int = 8) -> list[LineHit]
     def lookup(self, codes: list[str]) -> list[LookupHit]   # each code: article (exact, prefix, `*` wildcard), offer id, shop URL or URL slug, or a product name
-    def line_variants(self, line_id: str, **slots) -> VariantMatrix
-    def pick_offer(self, line_id: str, *, quantity: int | None = None, **slots) -> PickResult
+    def line_variants(self, line_id: str, family: bool = True, **slots) -> VariantMatrix   # status ok|no_match, nearest, lines_used
+    def family_variants(self, family_or_line_id: str, **slots) -> VariantMatrix             # all lines of one product family
+    def pick_offer(self, line_id: str, *, quantity: int | None = None, family: bool = True, **slots) -> PickResult
+    def price_offer(self, offer_id: str, quantity: int | None = None) -> PickResult           # one exact offer, no widening
+    def auto_pick(self, line_id: str, quantity: int | None, **slots) -> PickResult            # defaults new/12/commercial, cheapest rest
+    def need_variants(self, category_ids: list[int], quantity: int | None = None, n: int = 2, text: str | None = None, **slots) -> list[PickResult]
+    def family_lines(self, line_id: str) -> list[LineHit]
     def get_offer(self, offer_id: str) -> Offer | None
     def analogs(self, line_id: str, *, russian_only: bool = False, limit: int = 5) -> list[LineHit]
     def need_categories(self, text: str) -> list[NeedHit]   # needs.py: need → category ids, with the matched need title
 ```
 - `search_lines`: FTS5 over line title, vendor, category path, level-3 product names, with Russian and Latin forms, prefix match, transliteration (касперский ↔ kaspersky, др веб ↔ dr.web, мойофис ↔ myoffice) and typo tolerance (trigram fallback). Ranking prefers lines with priced and available offers.
 - `VariantMatrix`: `line`, `dimensions` (for each of edition, license_kind, term_months, org_type, band: the list of values that exist after the given slots are applied), `open_slots` (the dimensions that still split the result, in the order in which to ask), `offers` (up to 12 when the result is small), `n_offers`, `n_priced`.
-- `PickResult`: `status` (`exact` | `ambiguous` | `no_match` | `no_price`), `offer`, `quantity`, `unit_price`, `total` (Decimal, computed here), `explain` (which band and which slots matched), `open_slots`, `nearest` (when a slot value does not exist, the values that do, for example edition «Standard» → the real editions).
-- `russian.py`: `is_russian(vendor, category_path, params) -> (bool, source)`. Sources in this order: the registry number param (source = «реестр отечественного ПО, запись №…» with the reestr.digital.gov.ru URL), the «(Импортозамещение)» categories of the feed, a table `russian_vendors.yaml` (about 40 vendors: name forms, registry search URL). No guess: a vendor that is not in a source is «not confirmed».
+- `PickResult`: `status` (`exact` | `ambiguous` | `no_match` | `no_price` | `quantity_out_of_band`), `offer`, `line_id` (the line that holds the offer, can be a family sibling), `quantity` (шт. to buy), `covers` (seats covered, None for goods), `unit_price`, `total` (Decimal, computed here), `price_unit`, `explain` (one Russian sentence for the client), `open_slots`, `nearest` (when a slot value does not exist, the values that do), and for `ambiguous`: `split_slot` (the one dimension to ask), `split_values` (≤ 6, client words), `candidates` (≤ 4 priced PickResults). Dimensions: edition, license_kind, band, term_months, support_level, support_months, purpose, arch, org_type, delivery.
+- `LookupHit`: + `fuzzy` (one-typo match), `matched_code`, `line`, `price_status`; kind `offer_name` when only offer names hold the words. Look-alike Cyrillic/Latin letters are fixed on both sides.
+- `russian.py`: `russian_info(vendor, category_path, params, product) -> (bool, source sentence, url)`; `is_russian` returns the first two. Sources in this order: the registry number param (source = «Запись № N в реестре российского ПО», URL `?PROD_REESTR_NUM=N`), vendor table source = «<Vendor> — российский разработчик (перечень поставщика; проверка в реестре российского ПО)», URL `?PROD_NAME=<query>`, the «(Импортозамещение)» categories of the feed, a table `russian_vendors.yaml` (about 40 vendors: name forms, registry search URL). No guess: a vendor that is not in a source is «not confirmed».
 - `needs.py` + `needs.yaml`: about 40 needs in client words (защита почты, антивирус для компании, офисный пакет, ОС, резервное копирование, ВКС, САПР, СЭД, VPN, DLP, почтовый сервер, удалённый доступ, виртуализация, СУБД, …) → category ids of the feed + the clarifying questions that matter for the need. Every category id must exist in the feed (a test checks it).
 Tests first (pytest, on a fixture feed built from real offers of the named lines): the band from repeated params; price unit and total; «MDaemon Standard» → `no_match` with `nearest`; identical names split by band; cut names; article fallback; Kaspersky is Russian with a source; lookup by `kl4500ra*fs`; ingest of the full feed gives 136,040 offers.
 
 ## 5. Module B: agent and API
 `llm.py`: one OpenAI-compatible chat client (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), tools, streaming, retries, timeout, token usage per call. Presets in `models.yaml`: OpenRouter, YandexGPT (OpenAI-compatible endpoint), GigaChat, self-hosted vLLM or Ollama. The README says which presets ran on the eval.
 `loop.py`: a tool-calling loop. Max 8 steps per client turn. The model decides the next step from the tool results. No fixed order of calls.
-Tools (8):
+Tools (10):
 1. `catalog_search(query, category_ids?, vendor?, russian_only?, priced_only?)` → lines.
-2. `lookup_list(items[])` → one status per item (found line or offer, not found). For articles, URLs and lists of positions.
-3. `line_variants(line_id, slots)` → matrix, open slots, nearest values.
-4. `pick_offer(line_id, quantity, slots)` → the exact offer, unit price and total, computed by code.
-5. `find_analogs(line_id, russian_only)` → lines of the same category with the Russian flag and its source.
-6. `kb_search(query)` → knowledge base entries with URLs.
-7. `kp_draft(items[{offer_id, quantity}], client?)` → PDF link. Allowed only after the client agrees.
-8. `handoff(reason, summary)` → manager queue.
+2. `lookup_list(items[] = str | {code, quantity?, slots?})` → one status per item: `priced` (code priced the exact offer), `no_price`, `candidates` (wildcard, typo: up to 4 offers, ask one question), `ambiguous` | `no_match` (a name with slots), `not_found`.
+3. `line_variants(line_id, slots)` → matrix, open slots, nearest values. Skipped when the line already has an `exact` pick in the turn.
+4. `pick_offer(line_id, quantity, slots)` → the exact offer, unit price, total and covers, computed by code. A repeated ambiguous call is refused; after 2 ambiguous or no_match results in a turn the tool says stop.
+5. `price_offer(offer_id, quantity)` → `Catalog.price_offer`: price of one exact offer.
+6. `need_variants(category_ids, quantity, slots)` → `Catalog.need_variants`: 2 priced variants of different vendors or tiers.
+7. `find_analogs(line_id, russian_only)` → lines of the same class with the Russian flag and its source.
+8. `kb_search(query)` → knowledge base entries with URLs + manager answers saved through the learning loop (source id `kbm:<id>`, title «ответ менеджера от <дата>»).
+9. `kp_draft(items[offer_id], client?)` → PDF link. Rows come ONLY from the priced picks the server stored for the dialog; the PDF is not built when its total differs from the sum of the stored totals.
+10. `handoff(reason, summary)` → manager queue; a negative reason («не требуется») is refused. The server writes the summary: need, slots, offered positions with totals, open question.
 The need → category map and the category list go into the system prompt (cached part). Slots live in `memory.py`: need, product in view (from `page_url`), quantity, term, license_kind, org_type, platform, budget, legal form, chosen offers. The model updates them through its tool calls; the server keeps them per dialog and gives them back on each turn with a rolling summary of old turns.
-Final answer of a turn (JSON from the model, schema checked): `{ "text": str, "cards": [offer_id], "quick_replies": [str], "sources": [source_id], "handoff": bool }`.
+Final answer of a turn (JSON from the model, schema checked): `{ "text": str, "cards": [offer_id], "quick_replies": [str], "sources": [source_id], "handoff": bool }`. Prices in the text only as placeholders `{{price:<id>}}`, `{{total:<id>}}`, `{{name:<id>}}`, `{{qty:<id>}}`, `{{covers:<id>}}`; the server fills them from the stored picks and the catalog.
+Guards in code after the checker (one or two retries with the reason, then the server fix): at most 3 questions before the first proposal; the first proposal for a need has 2 cards of a different vendor or price; the analog question has a source; an absent value is said with «нет»; no claim of absence without a tool result; a manager promise or special terms (скидка, отсрочка, госзакупка) set `handoff`; a private person gets no legal-only card. Server fixes: list items become cards plus a status line per missing item; cards with a known quantity are priced by `price_offer`; only unpriced cards → hand-off; ambiguous question → quick replies = `split_values`. Limits: 6 model steps per turn, 25 s per turn (`TURN_DEADLINE_S`; then a partial answer with the cards found so far and a hand-off offer), 20 s per model call.
 `checker.py` (code): every `cards` id came from a tool result of this dialog; the text holds no number that looks like a price, no article and no product name that is absent from the tool results; every source id exists. One retry with the error text, then a safe answer + hand-off. The server renders the cards from the catalog (name, article, price or «цена по запросу», availability, unit, total, shop URL). The model never writes a price.
 Rules in code: price 0 → «цена по запросу» and a hand-off offer; `available=false` → «под заказ, срок уточнит менеджер»; phone and e-mail patterns are masked before the model call; off-topic and injection → short refusal.
 Mode flag `AGENT_MODE=auto|assist`: in `assist` the answer goes to the manager screen as a draft and the manager sends it.
 API (`main.py`):
-- `POST /api/chat` `{dialog_id?, message, page_url?}` → SSE: `step {n, tool, args, result_summary, ms}`, `answer {text, cards[], quick_replies[], sources[], kp_url?, handoff}`, `done {dialog_id, usage {calls, tokens_in, tokens_out, cost_rub}, ms}`.
-- `GET /api/dialogs/{id}` → messages, slots, steps.
-- Manager (header `X-Manager-Token`): `GET /api/manager/queue`, `GET /api/manager/dialogs`, `POST /api/manager/dialogs/{id}/reply`, `POST /api/manager/kp/{id}/approve`, `GET /api/manager/unanswered`, `GET /api/manager/stats`.
+- `POST /api/chat` `{dialog_id?, message, page_url?}` → SSE: `step {n, tool, args, result_summary, ms}` (the first step, n=0, also holds `dialog_id`), `answer {text, cards[], quick_replies[], sources[], kp_url?, handoff}`, `done {dialog_id, usage {calls, tokens_in, tokens_out, tokens_cached, cost_rub}, ms}`. Card fields: `offer_id, name, article, price, price_text, unit, availability, url, quantity, total, covers, buyer_note?, note?`. The rate limit uses `CF-Connecting-IP`, then the first `X-Forwarded-For` entry, only with `TRUST_PROXY=1`.
+- `GET /api/dialogs/{id}` → messages, slots, steps, `masked`. Public view: client text and step args masked; raw text only with the header `X-Manager-Token`.
+- Manager (header `X-Manager-Token`): `GET /api/manager/queue`, `GET /api/manager/dialogs`, `POST /api/manager/dialogs/{id}/reply` `{text?, send_draft?, close?, save_to_kb?, question?, author?}` (→ `{ok, kb_id?}`), `GET /api/manager/kb` (entries added by managers: `id, question, answer, author, date, source="manager", dialog_id`), `POST /api/manager/kp/{id}/approve`, `GET /api/manager/unanswered`, `GET /api/manager/stats` (adds `outcomes {offer, kb, clarify, handoff, refuse}`, `closed_without_manager` = dialogs that ended with an offer, a kb answer or a refusal and no hand-off, `closed_without_manager_share`, `tokens_cached`, `kb_added`).
 - `GET /healthz`, static `web/`.
 Logs: one JSON line per step in `var/logs/` and in `dialogs.sqlite` (tool, args, result size, ms, tokens, cost).
 

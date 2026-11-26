@@ -46,6 +46,14 @@ class Offer(BaseModel):
     params: dict[str, list[str]] = Field(default_factory=dict)
     is_russian: bool = False
     russian_source: str | None = None
+    russian_url: str | None = None
+    buyer: Literal["legal", "private", "any"] | None = None
+    buyer_note: str | None = None
+    support_level: str | None = None
+    support_months: int | None = None
+    purpose: str | None = None
+    arch: str | None = None
+    family_id: str | None = None
 
 
 class LineHit(BaseModel):
@@ -60,6 +68,8 @@ class LineHit(BaseModel):
     price_min: Decimal | None
     is_russian: bool
     russian_source: str | None
+    russian_url: str | None = None
+    family_id: str | None = None
     score: float = 0.0
 
 
@@ -67,9 +77,13 @@ class LookupHit(BaseModel):
     code: str
     status: Literal["found", "not_found"]
     kind: str | None = None  # article | prefix | wildcard | offer_id | url | slug | name
+    fuzzy: bool = False  # True when the code matched only after a typo fix (one wrong, missing or extra character)
+    matched_code: str | None = None  # the feed article that a fuzzy hit matched
     offers: list[Offer] = Field(default_factory=list)
     lines: list[LineHit] = Field(default_factory=list)
     n_matched: int = 0
+    line: LineHit | None = None  # line of the first offer
+    price_status: Literal["priced", "no_price", "mixed"] | None = None  # over the returned offers
 
 
 class VariantMatrix(BaseModel):
@@ -79,17 +93,28 @@ class VariantMatrix(BaseModel):
     offers: list[Offer] = Field(default_factory=list)
     n_offers: int
     n_priced: int
+    status: Literal["ok", "no_match"] = "ok"  # no_match: a slot value does not exist; nearest holds the real values
+    nearest: dict[str, list] = Field(default_factory=dict)
+    lines_used: list[str] = Field(default_factory=list)  # line ids whose offers are in this matrix (family siblings)
+    explain: str = ""
 
 
 class PickResult(BaseModel):
-    status: Literal["exact", "ambiguous", "no_match", "no_price"]
+    """One priced choice. quantity = number of cart units (шт.) to buy; covers = seats that buy covers."""
+    status: Literal["exact", "ambiguous", "no_match", "no_price", "quantity_out_of_band"]
     offer: Offer | None = None
+    line_id: str | None = None  # line that holds the offer (can be a sibling line of the family)
     quantity: int | None = None
+    covers: int | None = None
     unit_price: Decimal | None = None
     total: Decimal | None = None
+    price_unit: Literal["per_unit", "per_pack"] | None = None
     explain: str = ""
     open_slots: list[str] = Field(default_factory=list)
     nearest: dict[str, list] = Field(default_factory=dict)
+    split_slot: str | None = None  # ambiguous: the ONE dimension to ask next
+    split_values: list = Field(default_factory=list)  # its values in client words (<= 6)
+    candidates: list["PickResult"] = Field(default_factory=list)  # ambiguous: up to 4 priced options
 
 
 class NeedHit(BaseModel):

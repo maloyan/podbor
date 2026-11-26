@@ -3,18 +3,18 @@
 # Check a product in the registry: https://reestr.digital.gov.ru/reestr/ (search by product name).
 registry_url: https://reestr.digital.gov.ru/reestr/
 vendors:
-  - {vendor: "«Лаборатория Касперского»", name: "Лаборатория Касперского"}
-  - {vendor: "Доктор Веб", name: "Доктор Веб"}
-  - {vendor: "Группа Астра", name: "Группа Астра (Astra Linux)"}
-  - {vendor: "РЕД СОФТ", name: "РЕД СОФТ (РЕД ОС)"}
-  - {vendor: "BaseALT", name: "Базальт СПО (Альт)"}
-  - {vendor: "МойОфис", name: "МойОфис (Новые облачные технологии)"}
-  - {vendor: "АО «Р7»", name: "Р7 (Р7-Офис)"}
-  - {vendor: "Код безопасности", name: "Код Безопасности"}
-  - {vendor: "КриптоПро", name: "КриптоПро"}
+  - {vendor: "«Лаборатория Касперского»", name: "Лаборатория Касперского", registry_query: "Kaspersky"}
+  - {vendor: "Доктор Веб", name: "Доктор Веб", registry_query: "Dr.Web"}
+  - {vendor: "Группа Астра", name: "Группа Астра (Astra Linux)", registry_query: "Astra Linux"}
+  - {vendor: "РЕД СОФТ", name: "РЕД СОФТ (РЕД ОС)", registry_query: "РЕД ОС"}
+  - {vendor: "BaseALT", name: "Базальт СПО (Альт)", registry_query: "Альт"}
+  - {vendor: "МойОфис", name: "МойОфис (Новые облачные технологии)", registry_query: "МойОфис"}
+  - {vendor: "АО «Р7»", name: "Р7 (Р7-Офис)", registry_query: "Р7"}
+  - {vendor: "Код безопасности", name: "Код Безопасности", registry_query: "Secret Net"}
+  - {vendor: "КриптоПро", name: "КриптоПро", registry_query: "КриптоПро"}
   - {vendor: "Positive Technologies", name: "Positive Technologies"}
-  - {vendor: "Киберпротект", name: "Киберпротект"}
-  - {vendor: "1С-Битрикс", name: "1С-Битрикс"}
+  - {vendor: "Киберпротект", name: "Киберпротект", registry_query: "Кибер Бэкап"}
+  - {vendor: "1С-Битрикс", name: "1С-Битрикс", registry_query: "Битрикс24"}
   - {vendor: "«Первый БИТ»", name: "Первый БИТ (решения на 1С)"}
   - {vendor: "СКБ Контур", name: "СКБ Контур"}
   - {vendor: "Яндекс", name: "Яндекс"}
