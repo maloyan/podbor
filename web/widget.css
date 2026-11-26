@@ -11,6 +11,7 @@
   --pw-accent-text: #ffffff;
   --pw-accent-soft: #e8f0fb;
   --pw-ok: #1d7a46;
+  --pw-ok-soft: #e6f4ec;
   --pw-warn: #9a5b00;
   --pw-warn-soft: #fff4e0;
   --pw-err: #b42318;
@@ -37,6 +38,7 @@
     --pw-accent-text: #0b1220;
     --pw-accent-soft: #1c2b40;
     --pw-ok: #5cc98a;
+    --pw-ok-soft: #16301f;
     --pw-warn: #f0b660;
     --pw-warn-soft: #332714;
     --pw-err: #f28b82;
@@ -261,3 +263,52 @@
 .pw-send svg { width: 18px; height: 18px; }
 .pw-foot { margin-top: 6px; font-size: 11px; color: var(--pw-muted); text-align: center; }
 .pw-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Answer meta: steps toggle + answer time */
+.pw-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pw-meta > div { display: contents; }
+.pw-meta .pw-steps-list { flex-basis: 100%; }
+.pw-time {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--pw-ok);
+  background: var(--pw-ok-soft); border-radius: 999px; padding: 3px 9px; font-variant-numeric: tabular-nums;
+}
+.pw-time svg { width: 12px; height: 12px; flex: none; }
+
+/* Coupon (5 %) */
+.pw-coupon {
+  background: var(--pw-ok-soft); border-radius: 8px; padding: 6px 9px;
+  display: flex; flex-direction: column; gap: 2px; font-size: 12px;
+}
+.pw-coupon-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--pw-ok); font-weight: 600; }
+.pw-coupon-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em;
+  border: 1px dashed var(--pw-ok); border-radius: 5px; padding: 0 5px; color: var(--pw-text);
+}
+.pw-coupon-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
+.pw-coupon-before { color: var(--pw-muted); }
+.pw-coupon-arrow { color: var(--pw-muted); }
+.pw-coupon-after { font-size: 15px; color: var(--pw-text); }
+.pw-coupon-solo { align-self: flex-start; }
+.pw-file-coupon { font-size: 12px; color: var(--pw-ok); font-weight: 600; margin-top: 2px; }
+.pw-card-link.pw-buy {
+  color: var(--pw-accent-text); background: var(--pw-accent); border-radius: 8px; padding: 5px 12px;
+}
+.pw-card-link.pw-buy:hover { background: var(--pw-accent-hover); text-decoration: none; }
+.pw-chip-card svg { color: var(--pw-accent); }
+
+/* Operator */
+.pw-qr button.pw-qr-op { background: var(--pw-accent); color: var(--pw-accent-text); border-color: var(--pw-accent); }
+.pw-qr button.pw-qr-op:hover:not(:disabled) { background: var(--pw-accent-hover); }
+.pw-opbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-height: 30px; }
+.pw-op {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  border: 1px solid var(--pw-border); background: var(--pw-surface); color: var(--pw-text);
+  border-radius: 999px; padding: 4px 12px 4px 9px; font-size: 13px; font-weight: 600;
+}
+.pw-op svg { width: 16px; height: 16px; flex: none; color: var(--pw-accent); }
+.pw-op:hover:not(:disabled) { border-color: var(--pw-accent); background: var(--pw-accent-soft); }
+.pw-op:disabled { cursor: default; }
+.pw-op-state { font-size: 12px; color: var(--pw-muted); min-width: 0; }
+.pw-root.pw-handoff .pw-op { background: var(--pw-ok-soft); border-color: transparent; color: var(--pw-ok); opacity: 1; }
+.pw-root.pw-handoff .pw-op svg { color: var(--pw-ok); }
+.pw-root:not(.pw-handoff) .pw-op:disabled { opacity: 0.55; }

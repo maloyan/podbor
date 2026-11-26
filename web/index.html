@@ -58,7 +58,7 @@
   .prompt { text-align: left; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 10px; padding: 10px 14px; font: inherit; font-size: 14px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; align-items: center; }
   .prompt:hover { border-color: var(--accent); }
   .prompt span:first-child { min-width: 0; overflow-wrap: anywhere; }
-  .prompt span:last-child { color: var(--accent); flex: none; font-weight: 600; }
+  .prompt span:last-child { color: var(--accent); flex: none; font-weight: 600; font-size: 12px; background: var(--accent-soft); border-radius: 8px; padding: 2px 8px; white-space: nowrap; }
   footer { color: var(--muted); font-size: 13px; padding: 0 0 100px; }
   footer p { margin: 0 0 6px; }
   footer .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
@@ -103,7 +103,7 @@
       <div class="art">Артикул KL4867RAQFS · ID Store 4857</div>
       <div class="buy">
         <div class="price">3&nbsp;940,20&nbsp;₽ <small>за узел, от 50 до 99 узлов</small></div>
-        <div class="stock">Доступно к заказу</div>
+        <div class="stock">В наличии</div>
         <button class="btn" type="button" id="ask-btn">Подобрать с помощником</button>
         <a class="btn ghost" href="https://store.softline.ru/kaspersky/kl4867laqfs-4857/" target="_blank" rel="noopener noreferrer">Карточка на Store</a>
       </div>
@@ -120,12 +120,13 @@
 
   <section class="ask" aria-labelledby="ask-h">
     <h2 id="ask-h">Спросите помощника</h2>
-    <p>Агент уточнит задачу, сверит редакции с каталогом и посчитает сумму. Нажмите пример:</p>
+    <p>Агент отвечает за секунды, сверяет редакции с каталогом и считает сумму. Человек всегда рядом: кнопка «Позвать оператора» в чате. Нажмите пример:</p>
     <div class="prompts">
-      <button class="prompt" type="button"><span>не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников</span><span>Спросить</span></button>
-      <button class="prompt" type="button"><span>нужен MDaemon Standard на 25 пользователей на год</span><span>Спросить</span></button>
-      <button class="prompt" type="button"><span>есть ли российский аналог Microsoft Office?</span><span>Спросить</span></button>
-      <button class="prompt" type="button"><span>посчитайте: KL4863RAQFS 50 шт., KL4313RAQFS 50 шт., LBW-BC-12M-50-A3 1 шт.</span><span>Спросить</span></button>
+      <button class="prompt" type="button"><span>не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников</span><span>Подбор</span></button>
+      <button class="prompt" type="button"><span>нужен MDaemon Standard на 25 пользователей на год</span><span>Точная версия</span></button>
+      <button class="prompt" type="button"><span>оплатили счёт вчера, когда придёт ключ?</span><span>После покупки</span></button>
+      <button class="prompt" type="button"><span>можно скидку и отсрочку платежа?</span><span>Купон 5 %</span></button>
+      <button class="prompt" type="button"><span>посчитайте: KL4863RAQFS 50 шт., KL4313RAQFS 50 шт., LBW-BC-12M-50-A3 1 шт.</span><span>Список</span></button>
     </div>
   </section>
   <footer>

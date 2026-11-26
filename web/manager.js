@@ -10,7 +10,17 @@
   var POLL_MS = 5000;
   var AUTHOR_KEY = "podbor.manager_name";
 
-  var state = { tab: "queue", queue: [], dialogs: [], unanswered: [], kb: [], current: null, currentJson: "", kpFor: {} };
+  // hand-off reason codes (app/agent/policy.py HANDOFF_CODES) as short labels for the manager
+  var REASONS = [
+    ["no_price", "нет цены"], ["not_in_catalog", "нет в каталоге"], ["special_terms", "особые условия"],
+    ["tender", "тендер"], ["documents", "документы"], ["client_request", "клиент позвал оператора"],
+    ["low_confidence", "низкая уверенность"], ["checker_fallback", "сбой проверки ответа"]
+  ];
+  var REASON_RU = {};
+  REASONS.forEach(function (r) { REASON_RU[r[0]] = r[1]; });
+  var CONF_RU = { high: "высокая", medium: "средняя", low: "низкая" };
+
+  var state = { tab: "queue", reason: "", queue: [], dialogs: [], unanswered: [], kb: [], current: null, currentJson: "", kpFor: {} };
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -89,7 +99,7 @@
     if (typeof t === "number") return new Date(t < 1e12 ? t * 1000 : t).toISOString();
     return t;
   }
-  function kpUrl(id) { return API + "/kp/" + encodeURIComponent(id) + ".pdf"; }
+  function kpUrl(id) { return MOCK ? encodeURIComponent(id) + ".pdf" : API + "/kp/" + encodeURIComponent(id) + ".pdf"; }
   function normRow(r) {
     if (!r) return r;
     return Object.assign({}, r, {
@@ -105,7 +115,7 @@
     return { dialog_id: k.dialog_id, kp_id: k.id, kp_url: kpUrl(k.id), kind: "kp", status: "kp_draft",
              created_at: iso(k.ts), updated_at: iso(k.ts), summary: "Черновик КП " + k.id + " ждёт проверки" };
   }
-  function kpIdFromUrl(u) { var m = /\/kp\/([^/?#]+?)(?:\.pdf)?(?:[?#].*)?$/.exec(u || ""); return m ? m[1] : null; }
+  function kpIdFromUrl(u) { var m = /(?:^|\/)([^/?#]+?)(?:\.pdf)?(?:[?#].*)?$/.exec(u || ""); return m ? m[1] : null; }
 
   // ---------- stats ----------
   function share(v) { return v == null || !isFinite(+v) ? "-" : (100 * +v).toFixed(0) + " %"; }
@@ -126,6 +136,30 @@
     var c = s.cost_per_dialog_rub != null ? s.cost_per_dialog_rub : s.avg_cost_rub_per_dialog;
     $("s-cost").textContent = c == null || !n ? "-" : money(c);
     $("s-time").title = "в среднем на один ответ агента";
+    // hand-offs by reason code (stats.handoff_codes)
+    var box = $("reasons");
+    box.textContent = "";
+    box.appendChild(el("span", null, "Передачи по причинам:"));
+    var hc = s.handoff_codes || {};
+    var any = false;
+    REASONS.forEach(function (r) {
+      var v = hc[r[0]];
+      if (!v) return;
+      any = true;
+      var c = el("span", "oc rs-" + r[0]);
+      c.appendChild(el("b", null, String(v)));
+      c.appendChild(document.createTextNode(r[1]));
+      box.appendChild(c);
+    });
+    if (!any) box.appendChild(el("span", "oc", "пока нет"));
+    var cf = s.confidence || {};
+    if (cf.low != null) {
+      var lo = el("span", "oc conf-low");
+      lo.appendChild(el("b", null, String(cf.low)));
+      lo.appendChild(document.createTextNode("ответов с низкой уверенностью"));
+      lo.title = "высокая " + (cf.high || 0) + " · средняя " + (cf.medium || 0) + " · низкая " + cf.low;
+      box.appendChild(lo);
+    }
   }
 
   // ---------- list ----------
@@ -134,17 +168,27 @@
   function badgeFor(it) {
     if (isKp(it)) return el("span", "badge kp", "Черновик КП");
     if (it.kind === "draft" || it.has_draft) return el("span", "badge kp", "Черновик ответа");
-    if (isHandoff(it)) return el("span", "badge handoff", reasonText(it.reason || it.handoff_reason) || "Ждёт менеджера");
+    if (isHandoff(it)) {
+      var b = el("span", "badge handoff", REASON_RU[it.handoff_code] || "ждёт менеджера");
+      if (it.handoff_reason) b.title = it.handoff_reason;
+      return b;
+    }
     if (it.status === "kp_approved") return el("span", "badge ok", "КП утверждено");
     if (it.status === "manager") return el("span", "badge ok", "Ответил менеджер");
     return el("span", "badge", "Закрыт агентом");
   }
-  function reasonText(r) {
-    return ({ no_price: "Нет цены", special_terms: "Особые условия", no_match: "Нет в каталоге", client_asked: "Просит менеджера", checker_failed: "Проверка ответа" })[r] || "";
+  function confChip(level) {
+    if (!CONF_RU[level]) return null;
+    var c = el("span", "conf conf-" + level, "уверенность: " + CONF_RU[level]);
+    c.title = "уверенность агента в последнем ответе";
+    return c;
   }
 
-  function tabItems() {
-    if (state.tab === "queue") return state.queue.filter(function (x) { return !isKp(x); });
+  function byReason(arr) {
+    return state.reason ? arr.filter(function (x) { return x.handoff_code === state.reason; }) : arr;
+  }
+  function tabItems(noFilter) {
+    if (state.tab === "queue") { var q = state.queue.filter(function (x) { return !isKp(x); }); return noFilter ? q : byReason(q); }
     if (state.tab === "kp") {
       var seen = {};
       return (state.kps || []).concat(state.queue, state.dialogs).filter(function (x) {
@@ -152,24 +196,49 @@
         seen[x.dialog_id] = true; return true;
       });
     }
-    if (state.tab === "all") return state.dialogs;
+    if (state.tab === "all") return noFilter ? state.dialogs : byReason(state.dialogs);
     if (state.tab === "kb") return state.kb;
     return state.unanswered;
   }
 
   function renderCounts() {
     var save = state.tab;
-    ["queue", "kp", "all", "unanswered", "kb"].forEach(function (t) { state.tab = t; $("n-" + t).textContent = tabItems().length; });
+    ["queue", "kp", "all", "unanswered", "kb"].forEach(function (t) { state.tab = t; $("n-" + t).textContent = tabItems(true).length; });
     state.tab = save;
+  }
+
+  // filter by hand-off reason: options with counts of the current tab
+  function renderFilter() {
+    var sel = $("reason-filter");
+    var wrap = $("filter");
+    var on = state.tab === "queue" || state.tab === "all";
+    wrap.hidden = !on;
+    if (!on) return;
+    var arr = tabItems(true);
+    var counts = {};
+    arr.forEach(function (x) { if (x.handoff_code) counts[x.handoff_code] = (counts[x.handoff_code] || 0) + 1; });
+    sel.textContent = "";
+    var all = el("option", null, "Все причины (" + arr.length + ")");
+    all.value = "";
+    sel.appendChild(all);
+    REASONS.forEach(function (r) {
+      if (!counts[r[0]] && state.reason !== r[0]) return;
+      var o = el("option", null, r[1] + " (" + (counts[r[0]] || 0) + ")");
+      o.value = r[0];
+      sel.appendChild(o);
+    });
+    sel.value = state.reason;
   }
 
   function renderList() {
     renderCounts();
+    renderFilter();
     var list = $("list");
     list.textContent = "";
     var arr = tabItems();
     if (!arr.length) {
-      list.appendChild(el("div", "empty", state.tab === "unanswered" ? "Вопросов без ответа нет"
+      list.appendChild(el("div", "empty", state.reason && (state.tab === "queue" || state.tab === "all") ? "С этой причиной диалогов нет"
+        : state.tab === "unanswered" ? "Вопросов без ответа нет"
         : state.tab === "kb" ? "Пока пусто. Отметьте «Сохранить ответ в базу знаний» при ответе клиенту." : "Пусто"));
       return;
     }
@@ -217,6 +286,8 @@
       top2.appendChild(el("span", "item-time", when(it.updated_at || it.created_at)));
       b.appendChild(top2);
       b.appendChild(el("div", "item-sum", it.summary || it.last_message || ""));
+      var cc = confChip(it.confidence);
+      if (cc) { var bot = el("div", "item-bot"); bot.appendChild(cc); b.appendChild(bot); }
       if (it.kp_id || it.kp_url) state.kpFor[it.dialog_id] = { id: it.kp_id, url: it.kp_url };
       b.addEventListener("click", function () { select(it.dialog_id); });
       list.appendChild(b);
@@ -231,8 +302,10 @@
   var SLOT_RU = {
     need: "Задача", product: "Продукт", quantity: "Количество", term: "Срок", term_months: "Срок, мес.", license_kind: "Тип лицензии",
     org_type: "Тип организации", platform: "Платформа", budget: "Бюджет", legal_form: "Форма", mail: "Почта", russian_only: "Только российское",
-    chosen_offers: "Выбрано", page_url: "Страница"
+    chosen_offers: "Выбрано", page_url: "Страница", coupon: "Купон 5 %", lang: "Язык"
   };
+  var VAL_RU = { new: "новая", renewal: "продление", upgrade: "переход", commercial: "коммерческая",
+                 government: "государственная", education: "образование", nonprofit: "некоммерческая", home: "для дома" };
 
   function renderDetail(d) {
     var box = $("detail");
@@ -247,7 +320,11 @@
     h.appendChild(document.createTextNode("Диалог " + d.dialog_id));
     h.appendChild(badgeFor(d));
     box.appendChild(h);
-    box.appendChild(el("div", "meta", [when(d.created_at), d.page_url ? "страница: " + d.page_url : ""].filter(Boolean).join(" · ")));
+    var meta = el("div", "meta");
+    meta.appendChild(document.createTextNode([when(d.created_at), d.page_url ? "страница: " + d.page_url : ""].filter(Boolean).join(" · ")));
+    var dc = confChip(d.confidence);
+    if (dc) { meta.appendChild(document.createTextNode(" ")); meta.appendChild(dc); }
+    box.appendChild(meta);
 
     if (d.handoff_summary) box.appendChild(handoffBlock(d.handoff_summary));
 
@@ -300,7 +377,7 @@
     sb.appendChild(el("h3", null, d.handoff_summary ? "Параметры диалога" : "Сводка агента"));
     if (!d.handoff_summary) sb.appendChild(el("p", "summary", d.summary || "Сводки пока нет"));
     var slots = d.slots || {};
-    var HIDE = { questions_asked: 1, proposed: 1, need_categories: 1, outcome: 1 };
+    var HIDE = { questions_asked: 1, proposed: 1, need_categories: 1, outcome: 1, lang: 1, page_checked: 1, need_id: 1, line_id: 1 };
     var keys = Object.keys(slots).filter(function (k2) { var v = slots[k2]; return !HIDE[k2] && v != null && v !== "" && !(Array.isArray(v) && !v.length); });
     if (keys.length) {
       var dl = el("dl", "slots");
@@ -308,7 +385,7 @@
       keys.forEach(function (k2) {
         var v = slots[k2];
         dl.appendChild(el("dt", null, SLOT_RU[k2] || k2));
-        dl.appendChild(el("dd", null, Array.isArray(v) ? v.join(", ") : (typeof v === "object" ? JSON.stringify(v) : String(v))));
+        dl.appendChild(el("dd", null, Array.isArray(v) ? v.join(", ") : (typeof v === "object" ? JSON.stringify(v) : (VAL_RU[v] || String(v)))));
       });
       sb.appendChild(dl);
     }
@@ -502,7 +579,7 @@
       } else if (k === "Параметры") {
         dd.textContent = parts[k].split(/,\s*/).map(function (kv) {
           var m = /^([a-z_]+)=(.*)$/.exec(kv);
-          return m ? (SLOT_RU[m[1]] || m[1]) + ": " + m[2] : kv;
+          return m ? (SLOT_RU[m[1]] || m[1]) + ": " + (VAL_RU[m[2]] || m[2]) : kv;
         }).join(", ");
       } else dd.textContent = parts[k];
       dl.appendChild(dd);
@@ -621,6 +698,7 @@
       renderList();
     });
   });
+  $("reason-filter").addEventListener("change", function (e) { state.reason = e.target.value; renderList(); });
   $("tok").value = store("get", TOKEN_KEY) || "";
   $("tok-form").addEventListener("submit", function (e) {
     e.preventDefault();

@@ -35,7 +35,7 @@ def test_widget_contract():
     w = _text("widget.js")
     for needle in ("/api/chat", "/api/dialogs/", "sessionStorage", "page_url", "Повторить",
                    "Новый диалог", "Шаги агента", "Открыть на Store", "Черновик КП (PDF)",
-                   "Передал диалог менеджеру. Он увидит всю переписку и подбор."):
+                   "Диалог у оператора. Его ответ появится здесь."):
         assert needle in w, needle
 
 

@@ -28,7 +28,7 @@ def test_widget_card_fields():
 
 def test_widget_manager_source_and_polling():
     w = _t("widget.js")
-    assert "kbm:" in w and "ответ менеджера" in w
+    assert "kbm:" in w and "Ответ менеджера" in w
     assert "POLL_MS = 5000" in w
     assert '"/api/dialogs/"' in w
     assert '"handoff"' in w and '"pending"' in w
@@ -54,10 +54,10 @@ def test_demo_prompts_and_footer():
     assert prompts[:3] == [
         "не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников",
         "нужен MDaemon Standard на 25 пользователей на год",
-        "есть ли российский аналог Microsoft Office?",
+        "оплатили счёт вчера, когда придёт ключ?",
     ]
-    assert len(prompts) == 4
-    assert re.findall(r"\b(?:KL\d{4}RAQFS|LBW-BC-12M-50-A3)\b", prompts[3]) == ["KL4863RAQFS", "KL4313RAQFS", "LBW-BC-12M-50-A3"]
+    assert len(prompts) == 5
+    assert re.findall(r"\b(?:KL\d{4}RAQFS|LBW-BC-12M-50-A3)\b", prompts[4]) == ["KL4863RAQFS", "KL4313RAQFS", "LBW-BC-12M-50-A3"]
     assert 'id="repo-link"' in t and "{{REPO_URL}}" in t
     assert 'id="eval-line"' in t and "{{EVAL_LINE}}" in t
     assert "hidden = true" in t

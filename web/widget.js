@@ -21,6 +21,7 @@
   var IDLE_TIMEOUT_MS = 60000;
   var POLL_MS = 5000; // hand-off: how often the widget asks for a manager reply
   var PENDING_KEY = KEY + ".pending";
+  var OP_LABELS = ["Позвать оператора", "Call an operator"]; // app/agent/policy.py OPERATOR_BUTTON(_EN)
 
   // ---------- small helpers ----------
   function el(tag, cls, text) {
@@ -54,7 +55,9 @@
     link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
     person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21a8 8 0 0 1 16 0",
     bot: "M5 9h14v10H5z|M12 5v4|M9 14h.01|M15 14h.01",
-    note: "M5 4h10l4 4v12H5z|M9 12h6|M9 16h4"
+    note: "M5 4h10l4 4v12H5z|M9 12h6|M9 16h4",
+    headset: "M4 14v-2a8 8 0 0 1 16 0v2|M4 14h3v5H5a1 1 0 0 1-1-1z|M20 14h-3v5h2a1 1 0 0 0 1-1z",
+    bolt: "M13 3L5 14h6l-1 7 8-11h-6z"
   };
   function store(op, k, v) {
     try {
@@ -254,7 +257,7 @@
   var av = el("div", "pw-avatar"); av.appendChild(svg(ICON.bot));
   var ht = el("div", "pw-head-text");
   ht.appendChild(el("div", "pw-title", TITLE));
-  ht.appendChild(el("div", "pw-sub", "ИИ-агент · цены из каталога Store"));
+  ht.appendChild(el("div", "pw-sub", "ИИ-ассистент · оператор на связи"));
   var newBtn = el("button", "pw-icon-btn");
   newBtn.type = "button"; newBtn.title = "Новый диалог"; newBtn.setAttribute("aria-label", "Новый диалог");
   newBtn.appendChild(svg(ICON.plus)); newBtn.appendChild(el("span", "pw-newtxt", "Новый диалог"));
@@ -277,6 +280,17 @@
   sendBtn.type = "submit"; sendBtn.setAttribute("aria-label", "Отправить");
   sendBtn.appendChild(svg(ICON.send));
   form.appendChild(input); form.appendChild(sendBtn);
+  // «Позвать оператора»: always visible above the input (the shop owner: the client switches to a person by a button)
+  var opBar = el("div", "pw-opbar");
+  var opBtn = el("button", "pw-op");
+  opBtn.type = "button";
+  opBtn.appendChild(svg(ICON.headset));
+  var opTxt = el("span", null, "Позвать оператора");
+  opBtn.appendChild(opTxt);
+  var opState = el("span", "pw-op-state");
+  opState.setAttribute("aria-live", "polite");
+  opBar.appendChild(opBtn); opBar.appendChild(opState);
+  composer.appendChild(opBar);
   composer.appendChild(form);
   composer.appendChild(el("div", "pw-foot", "Цены и наличие по фиду Store. КП проверяет менеджер."));
 
@@ -308,6 +322,7 @@
     input.disabled = b;
     sendBtn.disabled = b;
     Array.prototype.forEach.call(log.querySelectorAll(".pw-qr button"), function (x) { x.disabled = b; });
+    updateOp();
     if (!b) input.focus();
   }
   function showEmpty() {
@@ -339,10 +354,11 @@
     return m;
   }
 
-  function buildStepsToggle(steps) {
+  function buildStepsToggle(steps, noTotal) {
     var wrap = el("div");
     if (!steps || !steps.length) return wrap;
-    var total = steps.reduce(function (s, x) { return s + (+x.ms || 0); }, 0);
+    // the tool time only; next to the answer time chip it would read as a second, smaller answer time
+    var total = noTotal ? 0 : steps.reduce(function (s, x) { return s + (+x.ms || 0); }, 0);
     var btn = el("button", "pw-steps-toggle");
     btn.type = "button";
     btn.setAttribute("aria-expanded", "false");
@@ -352,7 +368,7 @@
     list.hidden = true;
     steps.forEach(function (s) {
       var li = el("li");
-      li.appendChild(el("span", "pw-st-phrase", stepPhrase(s)));
+      li.appendChild(el("span", "pw-st-phrase", s.label || stepPhrase(s)));
       li.appendChild(el("span", "pw-st-ms", fmtMs(s.ms)));
       li.appendChild(el("span", "pw-st-tech", stepTech(s)));
       list.appendChild(li);
@@ -367,6 +383,29 @@
   }
 
   function cardField(c, keys) { return argOf(c, keys); }
+  function hasPrice(c) {
+    var p = c.unit_price != null ? c.unit_price : c.price;
+    return !(p == null || p === "" || +p === 0);
+  }
+  // The 5 % coupon of the dialog (app/agent/render.py): price and total after it, computed by the server.
+  function couponBlock(c) {
+    if (!c.coupon_code || (c.price_after_coupon == null && c.total_after_coupon == null)) return null;
+    var b = el("div", "pw-coupon");
+    var head = el("div", "pw-coupon-head");
+    head.appendChild(el("span", "pw-coupon-code", c.coupon_code));
+    head.appendChild(el("span", null, "купон −" + (c.coupon_percent || 5) + " %"));
+    b.appendChild(head);
+    var useTotal = c.total_after_coupon != null && c.total != null;
+    var row = el("div", "pw-coupon-row");
+    var before = el("s", "pw-coupon-before", money(useTotal ? c.total : (c.unit_price != null ? c.unit_price : c.price)));
+    before.setAttribute("aria-label", "без купона " + before.textContent);
+    row.appendChild(before);
+    row.appendChild(el("span", "pw-coupon-arrow", "→"));
+    row.appendChild(el("b", "pw-coupon-after", money(useTotal ? c.total_after_coupon : c.price_after_coupon)));
+    if (!useTotal && c.unit) row.appendChild(el("span", "pw-card-unit", String(c.unit)));
+    b.appendChild(row);
+    return b;
+  }
   function buildCard(c, idx, count) {
     var card = el("article", "pw-card");
     if (count === 2) card.appendChild(el("div", "pw-card-tag", "Вариант " + (idx + 1)));
@@ -377,20 +416,18 @@
     var priceBox = el("div", "pw-card-price");
     var unitPrice = c.unit_price != null ? c.unit_price : c.price;
     var qty = c.quantity;
-    // The API sends unit as "за единицу" / "за комплект"; the mock sends a bare noun ("узлов").
+    // The API sends unit as "за единицу" / "за комплект" / "за пакет на 30".
     var unit = String(c.unit || c.unit_label || (c.price_unit === "per_pack" ? "за комплект" : "за единицу"));
     var hasZa = /^за\s/.test(unit);
-    if (unitPrice == null || unitPrice === "" || +unitPrice === 0) {
+    var priced = hasPrice(c);
+    if (!priced) {
       priceBox.appendChild(el("div", "pw-card-onreq", "Цена по запросу"));
-      priceBox.appendChild(el("div", "pw-card-unit", c.note ? cap(c.note) : "Уточнит менеджер"));
     } else if (qty && c.total != null) {
       priceBox.appendChild(el("div", "pw-card-total", money(c.total)));
       if (+qty > 1) {
         // «2 715,30 ₽ × 50 = 135 765,00 ₽»: the sum is computed by the server, the line only shows it
-        var calc = el("div", "pw-card-calc", money(unitPrice) + " × " + qty + " = " + money(c.total));
-        priceBox.appendChild(calc);
-      } else if (!/^пакет/.test(coversText(c))) {
-        // one шт.: the covers chip below already says «пакет на N …», so the unit line is only for the rest
+        priceBox.appendChild(el("div", "pw-card-calc", money(unitPrice) + " × " + qty + " = " + money(c.total)));
+      } else if (!/^пакет/.test(covers(c))) {
         priceBox.appendChild(el("div", "pw-card-unit", hasZa ? money(unitPrice) + " " + unit : money(unitPrice) + " за " + unit));
       }
     } else {
@@ -398,7 +435,9 @@
       priceBox.appendChild(el("div", "pw-card-unit", hasZa ? unit : "за " + unit));
     }
     card.appendChild(priceBox);
-    var cov = coversText(c);
+    var cb = couponBlock(c);
+    if (cb) card.appendChild(cb);
+    var cov = covers(c);
     if (cov) card.appendChild(el("div", "pw-card-covers", cov));
     var bn = buyerShort(c.buyer_note);
     if (bn) {
@@ -406,23 +445,45 @@
       bnEl.title = String(c.buyer_note);
       card.appendChild(bnEl);
     }
-    var avail = c.availability || c.availability_text;
-    var ok = c.available !== false;
-    if (!avail) avail = ok ? "Доступно к заказу" : "Под заказ, срок уточнит менеджер";
-    if (/под заказ/i.test(avail)) ok = false;
-    var av2 = el("div", "pw-card-avail" + (ok ? "" : " pw-na"), cap(avail));
-    card.appendChild(av2);
-    var url = cardField(c, ["url", "shop_url", "store_url"]);
+    // Stock rule of the shop owner, applied by the server: priced = «в наличии», no price = only via a manager.
+    var canBuy = c.can_buy != null ? !!c.can_buy : priced;
+    var avail = c.availability || (canBuy ? "в наличии" : "цена по запросу · только через менеджера");
+    card.appendChild(el("div", "pw-card-avail" + (canBuy ? "" : " pw-na"), cap(avail)));
+    var url = canBuy ? (c.buy_url || cardField(c, ["url", "shop_url", "store_url"])) : cardField(c, ["url", "shop_url", "store_url"]);
     if (url && /^https?:\/\//i.test(url)) {
-      var a = el("a", "pw-card-link", "Открыть на Store ↗");
+      var a = el("a", "pw-card-link" + (canBuy ? " pw-buy" : ""), canBuy ? "Купить на Store ↗" : "Открыть на Store ↗");
       a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
       card.appendChild(a);
     }
     return card;
   }
+  function covers(c) { return c.covers_text ? String(c.covers_text) : coversText(c); }
 
-  function renderAnswer(m, ans, steps) {
-    if (steps && steps.length) m.appendChild(buildStepsToggle(steps));
+  // Source chip label by the kind of the source id (app/agent/tools.py, app/agent/checker.py Seen.add_source).
+  function sourceView(s) {
+    if (typeof s === "string") s = { title: s, url: /^https?:/.test(s) ? s : "" };
+    var id = String(s.id || "");
+    var title = s.title || s.name || id || "Источник";
+    if (/^kbm:/.test(id) || s.kind === "manager") {
+      var d = /\d{4}-\d{2}-\d{2}/.exec(title);
+      return { title: "Ответ менеджера" + (d ? " от " + dateRu(d[0]) : ""), url: s.url, kind: "mgr" };
+    }
+    if (/^card:/.test(id)) return { title: "Карточка товара на Store", url: s.url, kind: "card" };
+    return { title: title, url: s.url, kind: /^kb:/.test(id) ? "kb" : "other" };
+  }
+
+  function isOpLabel(t) { return OP_LABELS.indexOf(String(t)) >= 0; }
+  function renderAnswer(m, ans, steps, ms) {
+    var meta = el("div", "pw-meta");
+    if (steps && steps.length) meta.appendChild(buildStepsToggle(steps, ms != null));
+    if (ms != null && isFinite(ms)) {
+      // speed is the shop owner's main pain (a manager answers in about 2 minutes): the answer time from `done`
+      var t = el("span", "pw-time");
+      t.appendChild(svg(ICON.bolt));
+      t.appendChild(el("span", null, "ответ за " + fmtMs(ms)));
+      meta.appendChild(t);
+    }
+    if (meta.firstChild) m.appendChild(meta);
     if (ans.text) m.appendChild(renderText(ans.text));
     var cards = (ans.cards || []).filter(function (c) { return c && typeof c === "object"; });
     if (cards.length) {
@@ -431,15 +492,25 @@
       m.appendChild(box);
       if (cards.length === 2 && window.innerWidth > 600) root.classList.add("pw-wide");
     }
+    // coupon given in the answer with no priced card to show it on
+    if (ans.coupon && ans.coupon.code && !ans.kp_url && !cards.some(function (c) { return c.coupon_code; })) {
+      var cp = el("div", "pw-coupon pw-coupon-solo");
+      var ch = el("div", "pw-coupon-head");
+      ch.appendChild(el("span", "pw-coupon-code", ans.coupon.code));
+      ch.appendChild(el("span", null, "купон −" + (ans.coupon.percent || 5) + " % · введите при оформлении заказа"));
+      cp.appendChild(ch);
+      m.appendChild(cp);
+    }
     var sources = ans.sources || [];
     if (sources.length) {
       var sb = el("div", "pw-sources");
       sb.appendChild(el("span", "pw-sources-label", "Источник:"));
-      sources.forEach(function (s) {
-        if (typeof s === "string") s = { title: s, url: /^https?:/.test(s) ? s : "" };
-        var title = s.title || s.name || s.id || "Источник";
-        var isManager = /^kbm:/.test(String(s.id || "")) || s.kind === "manager";
-        if (isManager) title = "ответ менеджера" + (/\d{4}-\d{2}-\d{2}/.test(title) ? " от " + dateRu(/\d{4}-\d{2}-\d{2}/.exec(title)[0]) : "");
+      var seen = {};
+      sources.forEach(function (raw) {
+        var s = sourceView(raw);
+        var key = s.title + "|" + (s.url || "");
+        if (seen[key]) return;
+        seen[key] = 1;
         var chip;
         if (s.url && /^https?:\/\//i.test(s.url)) {
           chip = el("a", "pw-chip"); chip.href = s.url; chip.target = "_blank"; chip.rel = "noopener noreferrer";
@@ -447,9 +518,10 @@
         } else {
           chip = el("span", "pw-chip");
         }
-        if (isManager) chip.className += " pw-chip-mgr";
-        chip.appendChild(svg(isManager ? ICON.note : ICON.link));
-        chip.appendChild(el("span", null, title));
+        if (s.kind === "mgr") chip.className += " pw-chip-mgr";
+        if (s.kind === "card") chip.className += " pw-chip-card";
+        chip.appendChild(svg(s.kind === "mgr" ? ICON.note : ICON.link));
+        chip.appendChild(el("span", null, s.title));
         sb.appendChild(chip);
       });
       m.appendChild(sb);
@@ -463,22 +535,29 @@
       var ft = el("div");
       ft.appendChild(el("div", "pw-file-name", "Черновик КП (PDF)"));
       ft.appendChild(el("div", "pw-file-sub", "Менеджер проверит и пришлёт финальную версию"));
+      if (ans.coupon && ans.coupon.code) {
+        ft.appendChild(el("div", "pw-file-coupon", "Купон " + ans.coupon.code + " применён: −" + (ans.coupon.percent || 5) + " % в КП"));
+      }
       f.appendChild(ft);
       m.appendChild(f);
     }
     if (ans.handoff) {
       var n = el("div", "pw-notice");
-      n.appendChild(svg(ICON.person));
-      n.appendChild(el("div", null, "Передал диалог менеджеру. Он увидит всю переписку и подбор. Ответ появится здесь."));
+      n.appendChild(svg(ICON.headset));
+      n.appendChild(el("div", null, "Диалог у оператора. Его ответ появится здесь."));
       m.appendChild(n);
     }
-    var qr = ans.quick_replies || [];
+    var qr = (ans.quick_replies || []).slice();
+    // low confidence: the operator is always one click away (the server adds the button; keep it if it did not)
+    if (ans.confidence === "low" && !ans.handoff && !qr.some(isOpLabel)) qr.push(OP_LABELS[0]);
+    if (ans.confidence === "low") m.classList.add("pw-low");
     if (qr.length) {
       var q = el("div", "pw-qr");
       qr.forEach(function (t) {
-        var b = el("button", null, t);
+        var op = isOpLabel(t);
+        var b = el("button", op ? "pw-qr-op" : null, t);
         b.type = "button";
-        b.addEventListener("click", function () { if (!busy) send(t); });
+        b.addEventListener("click", function () { if (busy) return; if (op) callOperator(); else send(t); });
         q.appendChild(b);
       });
       m.appendChild(q);
@@ -579,6 +658,8 @@
     var streamText = "";
     var streamNode = null;
     var finished = false;
+    var doneMs = null;
+    var t0 = Date.now();
     var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     var timer = null;
     function arm() {
@@ -592,13 +673,20 @@
       if (ev === "step") {
         // The first step carries the dialog id: keep it now, so a reload during turn 1 restores the dialog.
         if (d && d.dialog_id && d.dialog_id !== dialogId) { dialogId = d.dialog_id; store("set", KEY, dialogId); }
-        if (!d || d.tool === "start") return;
+        if (d && d.tool === "start") {
+          // the first reaction comes from the server at once, before any model call: show its human line
+          if (d.label && thinking.lastChild) thinking.lastChild.textContent = d.label;
+          return;
+        }
+        if (!d) return;
         steps.push(d);
-        if (thinking.parentNode) thinking.remove();
-        Array.prototype.forEach.call(live.querySelectorAll(".pw-run"), function (x) { x.classList.remove("pw-run"); x.classList.add("pw-done"); });
+        // the first reaction line stays as done; a «next step» placeholder goes away when the step arrives
+        Array.prototype.forEach.call(live.querySelectorAll(".pw-run"), function (x) {
+          if (x === thinking) { x.classList.remove("pw-run"); x.classList.add("pw-done"); } else x.remove();
+        });
         var line = el("div", "pw-step-line pw-done");
         line.appendChild(el("span", "pw-dot"));
-        line.appendChild(el("span", null, stepPhrase(d)));
+        line.appendChild(el("span", null, d.label || stepPhrase(d)));
         live.appendChild(line);
         var next = el("div", "pw-step-line pw-run");
         next.appendChild(el("span", "pw-dot"));
@@ -614,6 +702,7 @@
         answer = d || {};
       } else if (ev === "done") {
         if (d && d.dialog_id) { dialogId = d.dialog_id; store("set", KEY, dialogId); }
+        doneMs = d && d.ms != null ? +d.ms : null;
         finish();
       } else if (ev === "error") {
         fail("server", d && (d.message || d.error || d.text));
@@ -628,10 +717,10 @@
       live.remove();
       if (streamNode) streamNode.remove();
       if (answer.dialog_id && !dialogId) { dialogId = answer.dialog_id; store("set", KEY, dialogId); }
-      renderAnswer(m, answer, steps);
+      renderAnswer(m, answer, steps, doneMs != null ? doneMs : Date.now() - t0);
       if (!answer.pending) serverCount++;
       setBusy(false);
-      if (answer.handoff) { waitState = "handoff"; startPoll(); }
+      if (answer.handoff) enterHandoff();
       else if (answer.pending) { waitState = "pending"; store("set", PENDING_KEY, "1"); startPoll(); }
       // Keep the start of the new answer in view when it is long.
       var top = m.offsetTop - log.offsetTop - 8;
@@ -666,6 +755,69 @@
       : streamChat(body, onEvent, ctrl && ctrl.signal, arm);
     p.then(function () { if (!finished) finish(); }, function (err) {
       if (!finished) fail("network", err && err.name === "AbortError" ? null : (err && err.message));
+    });
+  }
+
+  // ---------- «Позвать оператора» ----------
+  // POST /api/dialogs/{id}/operator (app/api/main.py): the dialog goes to the manager queue at once, no model call.
+  // With no dialog yet, the same words go through the chat: the server sees them and hands over with no model call.
+  function updateOp() {
+    var wait = waitState === "handoff";
+    root.classList.toggle("pw-handoff", wait);
+    opBtn.disabled = busy || wait;
+    opTxt.textContent = wait ? "Оператор подключён" : "Позвать оператора";
+    opState.textContent = wait ? "ответ придёт в этот чат" : "";
+  }
+  function enterHandoff() {
+    waitState = "handoff";
+    updateOp();
+    startPoll();
+  }
+  function callOperator() {
+    if (busy || waitState === "handoff") return;
+    retireQuickReplies();
+    var oldErr = log.querySelector(".pw-error");
+    if (oldErr) oldErr.remove();
+    if (!dialogId) { send(OP_LABELS[0]); return; }
+    clearEmpty();
+    setBusy(true);
+    var m = el("div", "pw-msg pw-msg-agent");
+    var line = el("div", "pw-step-line pw-run");
+    line.appendChild(el("span", "pw-dot"));
+    line.appendChild(el("span", null, "Передаю диалог оператору"));
+    m.appendChild(line);
+    log.appendChild(m);
+    scrollDown();
+    var t0 = Date.now();
+    var id = dialogId;
+    var p = MOCK
+      ? loadMock().then(function () { return window.PodborMock.operator(id); })
+      : fetch(API + "/api/dialogs/" + encodeURIComponent(id) + "/operator", { method: "POST" }).then(function (r) {
+          if (r.status === 404) return null;
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        });
+    p.then(function (out) {
+      m.remove();
+      setBusy(false);
+      if (!out) { dialogId = null; store("del", KEY); send(OP_LABELS[0]); return; }
+      var a = el("div", "pw-msg pw-msg-agent");
+      renderAnswer(a, out, [], Date.now() - t0);
+      log.appendChild(a);
+      serverCount++; // the server stores the confirmation as an agent message
+      enterHandoff();
+      scrollDown();
+    }, function (err) {
+      m.remove();
+      setBusy(false);
+      var box = el("div", "pw-error");
+      box.appendChild(el("span", null, "Не удалось позвать оператора" + (err && err.message ? ": " + short(err.message, 60) : ".")));
+      var r = el("button", null, "Повторить");
+      r.type = "button";
+      r.addEventListener("click", function () { box.remove(); callOperator(); });
+      box.appendChild(r);
+      log.appendChild(box);
+      scrollDown();
     });
   }
 
@@ -716,7 +868,7 @@
       serverCount = msgs.length;
       var status = (d.dialog && d.dialog.status) || d.status;
       var last = msgs[msgs.length - 1];
-      if (status === "handoff") waitState = "handoff";
+      if (status === "handoff") { waitState = "handoff"; updateOp(); }
       else if (store("get", PENDING_KEY)) waitState = "pending";
       else if (last && (last.role === "user" || last.role === "client")) {
         // the page was reloaded during a turn: the answer is still on its way
@@ -787,6 +939,7 @@
       if (waitState === "handoff" && status && status !== "handoff") waitState = null;
       if ((waitState === "pending" || waitState === "turn") && got) waitState = null;
       if (!waitState) Array.prototype.forEach.call(log.querySelectorAll(".pw-waiting"), function (x) { x.remove(); });
+      updateOp();
     }).catch(function () { /* network blip: try again on the next tick */ }).then(startPoll);
   }
 
@@ -794,6 +947,7 @@
     if (busy) return;
     stopPoll();
     waitState = null;
+    updateOp();
     serverCount = 0;
     store("del", PENDING_KEY);
     dialogId = null;
@@ -823,6 +977,7 @@
   // ---------- events ----------
   launcher.addEventListener("click", open);
   closeBtn.addEventListener("click", close);
+  opBtn.addEventListener("click", callOperator);
   newBtn.addEventListener("click", reset);
   form.addEventListener("submit", function (e) {
     e.preventDefault();
