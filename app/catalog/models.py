@@ -71,6 +71,15 @@ class LineHit(BaseModel):
     russian_url: str | None = None
     family_id: str | None = None
     score: float = 0.0
+    # search_lines(quantity=N): can a priced offer of the line buy N seats with no minimum raise,
+    # and the total for N when one exact default pick (new, 12 months, commercial) exists.
+    fits_quantity: bool | None = None
+    price_for_quantity: Decimal | None = None
+    offer_for_quantity: str | None = None
+    # the query words matched only offer names of this line (not its title): those offers and their licence kinds
+    matched_offer_ids: list[str] = Field(default_factory=list)
+    matched_license_kinds: list[str] = Field(default_factory=list)
+    note: str | None = None
 
 
 class LookupHit(BaseModel):
@@ -115,6 +124,8 @@ class PickResult(BaseModel):
     split_slot: str | None = None  # ambiguous: the ONE dimension to ask next
     split_values: list = Field(default_factory=list)  # its values in client words (<= 6)
     candidates: list["PickResult"] = Field(default_factory=list)  # ambiguous: up to 4 priced options
+    # slots that the catalog filled because the client did not name them (license_kind=new, org_type=commercial)
+    defaults_applied: dict[str, str] = Field(default_factory=dict)
 
 
 class NeedHit(BaseModel):

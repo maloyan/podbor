@@ -63,7 +63,9 @@ def test_mdaemon_standard_no_match(cat):
 
 
 def test_pack_between_bands_goes_up(cat):
-    r = cat.pick_offer("alt-n-technologies-ltd/mdaemon-messaging-server", quantity=45, license_kind="new")
+    # wave 3: the family split also holds the 24/36-month offers of «MDaemon», so the term is given here
+    r = cat.pick_offer("alt-n-technologies-ltd/mdaemon-messaging-server", quantity=45, license_kind="new",
+                       term_months=12)
     assert r.status == "exact", r.explain
     assert r.offer.band_to == 50 and r.offer.price_unit == "per_pack"
     assert r.total == r.offer.price and r.quantity == 1
@@ -71,9 +73,11 @@ def test_pack_between_bands_goes_up(cat):
 
 
 def test_per_unit_below_min_band_goes_up(cat):
+    # wave 3: a quantity below the minimum band is not sold silently at the minimum; the minimum stays a candidate
     r = cat.pick_offer(KES_STD, quantity=3, license_kind="new", term_months=12, org_type="commercial")
-    assert r.status == "exact"
-    assert r.quantity == r.offer.band_from > 3
+    assert r.status == "quantity_out_of_band"
+    raised = [c for c in r.candidates if c.offer.line_id == KES_STD]
+    assert raised and raised[0].quantity == raised[0].offer.band_from > 3
     assert "миним" in r.explain.lower()
 
 

@@ -1,12 +1,31 @@
 # Client needs -> feed categories (ids of the feed of 2026-11-25) + clarifying questions.
 # words: word stems in client language (Russian and Latin). A need matches when the text holds them.
 # keywords: words that mark a fitting product line inside the categories (used by analogs).
+# preferred_lines: line ids that are common answers for the need, best first; each must have priced, available offers
+#   in the feed (a slow test checks it). need_variants ranks them first.
+# count: seats -> a quantity of this need counts people or workplaces (seat- or node-licensed products only).
+# hint_words: a word from the client's answers -> stems of line titles or offer names that it points to.
+hint_words:
+  exchange: [почтов, mail, exchange]
+  почтов сервер: [почтов, mail, exchange]
+  облачн почт: [office 365, cloud, облачн]
+  файлов сервер: [файлов, file server, систем хранени]
+  linux: [linux, линукс, astra]
+  линукс: [linux, линукс, astra]
+  астра: [astra, астра]
+  windows: [windows]
+  mac: [mac, macos]
+  шлюз: [шлюз, gateway]
+  облак: [cloud, облачн, облак]
+  сертификат фстэк: [фстэк, сертифицир]
 needs:
   - id: mail_security
     title: Защита почты
     words: [почт, mail, email, спам, фишинг, вложени, exchange, защит почт]
     category_ids: [650, 3656]
     keywords: [почт, mail, спам, шлюз, gateway, exchange]
+    preferred_lines: [drweb/комплексная-защита, kaspersky/kaspersky-total-security-для-бизнеса, kaspersky/kaspersky-security-для-почтовых-серверов, drweb/комплексная-защита-+-центр-управления, spamfighter/exchange, kaspersky/kaspersky-endpoint-security-для-бизнеса-расширенный]
+    count: seats
     questions:
       - "Какой у вас почтовый сервер: Exchange, свой Linux-сервер или облачная почта?"
       - "Сколько почтовых ящиков нужно защитить?"
@@ -16,6 +35,8 @@ needs:
     words: [антивирус, вирус, защит, файл, компьютер, рабоч, endpoint, пк, ноутбук, шифровальщик, сотрудник]
     category_ids: [650, 687]
     keywords: [endpoint, антивирус, защита, security, рабоч, бизнес]
+    preferred_lines: [kaspersky/kaspersky-endpoint-security-для-бизнеса-стандартный, drweb/комплексная-защита, kaspersky/kaspersky-small-office-security, drweb/антивирус-+-центр-управления, kaspersky/kaspersky-endpoint-security-для-бизнеса-расширенный, drweb/комплект-dr.web-малый-бизнес, pro32/endpoint-security-standard, kaspersky/kaspersky-total-security-для-бизнеса]
+    count: seats
     questions:
       - "Сколько компьютеров и серверов нужно защитить?"
       - "Новая лицензия или продление текущей?"
@@ -25,6 +46,8 @@ needs:
     words: [дом, домашн, семь, личн, физлиц, ребен]
     category_ids: [3775]
     keywords: [антивирус, security, premium, standard]
+    preferred_lines: [kaspersky/kaspersky-standard, drweb/dr.web-security-space, kaspersky/kaspersky-plus-+-who-calls, pro32/total-security]
+    count: seats
     questions:
       - "Сколько устройств и какие (Windows, macOS, Android)?"
       - "На какой срок нужна лицензия?"
@@ -33,6 +56,8 @@ needs:
     words: [почтов, mail, exchange, communigate, mdaemon, мдемон, ящик]
     category_ids: [1267, 7413, 369, 222324]
     keywords: [почт, mail, communigate, mdaemon, messaging, exchange, imap, smtp, ящик]
+    preferred_lines: [alt-n-technologies-ltd/mdaemon-messaging-server, alt-n-technologies-ltd/mdaemon]
+    count: seats
     questions:
       - "Сколько почтовых ящиков нужно?"
       - "Нужен ли российский продукт из реестра?"
@@ -42,6 +67,8 @@ needs:
     words: [офис, office, word, excel, документ, таблиц, текстов]
     category_ids: [1145, 222323, 870]
     keywords: [офис, office, р7, мойофис]
+    preferred_lines: [microsoft/microsoft-office-для-дома-и-бизнеса-2024, yandex/360-для-бизнеса, vkworkspace/тариф-базовый, vkworkspace/тариф-расширенный]
+    count: seats
     questions:
       - "Сколько пользователей?"
       - "Нужен российский офис (МойОфис, Р7) или Microsoft Office?"
@@ -51,6 +78,8 @@ needs:
     words: [мойофис, р7, импортозамещ, российск, отечествен, реестр]
     category_ids: [222323]
     keywords: [офис, р7, мойофис]
+    preferred_lines: [yandex/360-для-бизнеса, vkworkspace/тариф-базовый, vkworkspace/тариф-расширенный]
+    count: seats
     questions:
       - "Сколько пользователей?"
       - "Коммерческая, государственная или образовательная организация?"
@@ -59,6 +88,7 @@ needs:
     words: [операционн, ос, linux, линукс, windows, виндовс, астра, astra, ред ос, альт]
     category_ids: [222320, 5184, 2050, 445047]
     keywords: [linux, astra, альт, ред ос, windows, рабочая станция, сервер]
+    preferred_lines: [astralinux/astra-linux-special-edition-1.8, redsoft/ред-ос, basealt/альт-рабочая-станция-11, basealt/альт-сп-рабочая-станция, basealt/альт-сервер-11, ubitech/ublinux-desktop-enterprise]
     questions:
       - "Для рабочих станций или для серверов, сколько штук?"
       - "Нужен сертификат ФСТЭК (работа с персональными данными, госсектор)?"
@@ -68,6 +98,7 @@ needs:
     words: [бэкап, backup, резервн, копирован, восстановлен]
     category_ids: [1033, 5922]
     keywords: [бэкап, backup, резерв, recovery]
+    preferred_lines: [cyberprotect/кибер-бэкап-стандартная-редакция, novosoft/handy-backup, cyberprotect/кибер-бэкап-расширенная-редакция, cyberprotect/кибер-бэкап-старт, uranium-backup/x]
     questions:
       - "Что резервировать: рабочие станции, серверы, виртуальные машины?"
       - "Сколько серверов и рабочих станций?"
@@ -76,6 +107,8 @@ needs:
     words: [вкс, видеоконференц, видеосвяз, конференц, созвон, zoom, зум, совещан]
     category_ids: [7437, 157991, 222324, 22298]
     keywords: [видео, конференц, trueconf, вкс, звонк, meeting]
+    preferred_lines: [kontur/контур.толк, redhelper/бизнес]
+    count: seats
     questions:
       - "Сколько участников в одной конференции?"
       - "Облачный сервис или свой сервер?"
@@ -84,6 +117,8 @@ needs:
     words: [сапр, cad, чертеж, проектирован, autocad, автокад, компас, нанокад, 3d, моделирован]
     category_ids: [5768, 8842, 6718, 8816]
     keywords: [cad, кад, компас, nanocad, проект]
+    preferred_lines: [ascon/компас-3d-v25, nanosoft/нанософт-платформа-nanocad-26, ascon/компас-график-v25, nanosoft/нанософт-nanocad-bim-строительство-26, ascon/компас-3d]
+    count: seats
     questions:
       - "Какая отрасль: машиностроение, строительство, архитектура?"
       - "Сколько рабочих мест?"
@@ -101,6 +136,7 @@ needs:
     words: [vpn, впн, туннел, канал, шифрован, филиал, гост]
     category_ids: [687, 3656]
     keywords: [vpn, шлюз, c-terra, с-терра, континент, vipnet, крипто]
+    preferred_lines: [kripto-pro/ngate, kripto-pro/скзи-криптопро-ngate, endian/4i-edge]
     questions:
       - "Сколько офисов и удалённых сотрудников подключить?"
       - "Нужно шифрование по ГОСТ (сертификат ФСБ)?"
@@ -117,6 +153,8 @@ needs:
     words: [удален, удалён, remote, anydesk, teamviewer, тимвьюер, подключен, rdp]
     category_ids: [327029, 327030]
     keywords: [удален, remote, desk, доступ]
+    preferred_lines: [peredovietechnologii/rudesktop, anydesk/x, litemanagerteam/litemanager, tektonit/rms-удаленный-доступ-7.1, safib/сафиб-ассистент]
+    count: seats
     questions:
       - "Сколько специалистов поддержки подключаются одновременно?"
       - "Нужен российский продукт?"
@@ -125,6 +163,7 @@ needs:
     words: [виртуализац, гипервизор, vmware, виртуальн, vdi]
     category_ids: [222321, 2500]
     keywords: [виртуал, vmmanager, zvirt, brest, vdi, hypervisor]
+    preferred_lines: [rosa/rosa-virtualization, basealt/альт-виртуализация-11, astralinux/диспетчер-подключений-виртуальных-рабочих-мест-термидеск]
     questions:
       - "Сколько физических серверов (процессоров) в кластере?"
       - "Нужна замена VMware?"
@@ -213,6 +252,8 @@ needs:
     words: [pdf, пдф, редактор текст, конвертер]
     category_ids: [127, 18]
     keywords: [pdf, редактор, конверт]
+    preferred_lines: [codeindustry/master-pdf-editor, contentai/contentreader-pdf-16, contentai/content-ai-finereader-15-standard]
+    count: seats
     questions:
       - "Нужно только читать PDF или редактировать и подписывать?"
       - "Сколько пользователей?"
@@ -349,6 +390,8 @@ needs:
     words: [эцп, электронн подпис, криптопро, скзи, криптозащит, подпис]
     category_ids: [687, 4742]
     keywords: [криптопро, csp, подпис, скзи, крипто]
+    preferred_lines: [kripto-pro/csp-версии-5.0, kripto-pro/csp, kripto-pro/csp-версии-4.0, kripto-pro/csp-версии-4.0-lic, kripto-pro/csp-для-astra-linux-se, digt/криптоарм-vipnet]
+    count: seats
     questions:
       - "Для рабочих мест или для серверов, сколько штук?"
       - "Какая ОС: Windows или Linux?"

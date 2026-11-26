@@ -1,10 +1,12 @@
 """Shared pytest fixtures for catalog tests. Import them into a test module."""
+import os
 from pathlib import Path
 
 import pytest
 
 HERE = Path(__file__).parent
-FULL_DB = HERE.parent.parent / "var" / "catalog.sqlite"
+# CATALOG_TEST_DB: test a copy (var/catalog_w3.sqlite) while the live server reads var/catalog.sqlite.
+FULL_DB = Path(os.getenv("CATALOG_TEST_DB") or HERE.parent.parent / "var" / "catalog.sqlite")
 
 
 @pytest.fixture(scope="session")

@@ -136,9 +136,10 @@ def _apply_slots(offers: list[Offer], slots: dict):
         if v is None:
             continue
         nxt = [o for o in rem if _match(o, dim, v)]
-        if dim in ("support_level", "purpose", "arch"):
-            exact = [o for o in nxt if (getattr(o, dim) or "").lower() == str(v).lower()]
-            nxt = exact or nxt  # «Сервер с 2 сокетами» must not also take «… + ВМ»
+        if dim in ("support_level", "purpose", "arch", "edition"):
+            want = str(v).lower().replace("ё", "е")
+            exact = [o for o in nxt if (getattr(o, dim) or "").lower().replace("ё", "е") == want]
+            nxt = exact or nxt  # «Сервер с 2 сокетами» must not also take «… + ВМ»; «Расширенный» not «… Плюс»
         if not nxt:
             return rem, dim, slots.get(dim), _distinct(rem, dim)
         rem = nxt
@@ -160,7 +161,8 @@ def seats_per_unit(o: Offer) -> int | None:
         return None
     if o.qty_max is not None and o.qty_max > (o.qty_min or 1):
         return 1  # a quantity range wider than 1 is a per-seat band (docs/PRICE_UNIT.md)
-    if o.band_unit in ("nodes", "users") or re.search(r"\bна 1 (?:пк|пользовател|устройств|узел|компьютер)|за 1 (?:пользовател|лиценз)|per user",
+    if o.band_unit in ("nodes", "users") or re.search(r"\bна 1 (?:пк|пользовател|устройств|узел|компьютер|учетн\w* запис)|за 1 (?:пользовател|лиценз|учетн)|per user|"
+                                                       r"для (?:одной )?рабочей станции|на 1 (?:рабочую станцию|арм)",
                                                        o.name, re.I):
         return 1
     return None
@@ -222,6 +224,181 @@ def _rank(o: Offer):
     return (o.price is not None, o.available, o.vendor_code is not None)
 
 
+# ---------- default purchase (new licence, commercial organisation) ----------
+NOT_DEFAULT_KINDS = {"renewal", "upgrade", "crossgrade", "support"}
+NOT_DEFAULT_ORGS = {"academic", "government", "nonprofit", "home"}
+# Add-ons to a base licence (extra disk, top-up to the end of a term, add-on modules): never the default answer.
+ADDON = re.compile(r"дополнительн\w* (?:дисков\w*|пространств\w*|модул\w*)|дозакуп|\badd-?on\b|общий диск", re.I)
+
+
+def soft_defaults(offers: list[Offer], slots: dict) -> tuple[list[Offer], dict[str, str]]:
+    """A client who names no licence kind buys a full new licence; one who names no organisation type is a
+    company. Drop renewal, upgrade, cross-grade and support-only offers, and academic, government, NGO and home
+    offers, while other offers remain. Return (offers, {slot: value applied})."""
+    applied: dict[str, str] = {}
+    keep = [o for o in offers if not ADDON.search(o.name)]
+    if keep and len(keep) < len(offers):
+        offers, applied["addon"] = keep, "no"
+    if _norm_slot("license_kind", slots.get("license_kind")) is None:
+        keep = [o for o in offers if o.license_kind not in NOT_DEFAULT_KINDS]
+        if keep and len(keep) < len(offers):
+            offers, applied["license_kind"] = keep, "new"
+    if _norm_slot("org_type", slots.get("org_type")) is None:
+        keep = [o for o in offers if o.org_type not in NOT_DEFAULT_ORGS]
+        if keep and len(keep) < len(offers):
+            offers, applied["org_type"] = keep, "commercial"
+    return offers, applied
+
+
+def _defaults_note(applied: dict[str, str], before: list[Offer]) -> str:
+    if not set(applied) - {"addon"}:
+        return ""
+    parts = []
+    if "license_kind" in applied:
+        other = sorted({_KIND_TEXT.get(o.license_kind, o.license_kind) for o in before if o.license_kind in NOT_DEFAULT_KINDS})
+        parts.append("новая лицензия" + (f" (есть также: {', '.join(other)})" if other else ""))
+    if "org_type" in applied:
+        other = sorted({_ORG_TEXT.get(o.org_type, o.org_type) for o in before if o.org_type in NOT_DEFAULT_ORGS})
+        parts.append("для коммерческой организации" + (f" (есть также: {', '.join(other)})" if other else ""))
+    return "По умолчанию: " + "; ".join(parts) + "."
+
+
+# ---------- product family ----------
+_TITLE_EDITION = re.compile(r"^(?:стандартн\w*|расширенн\w*|профессиональн\w*|корпоративн\w*|базов\w*|standard|"
+                            r"professional|enterprise|basic|premium|ultimate|плюс|plus)$", re.I)
+_TITLE_ORG = re.compile(r"^(?:академическ\w*|коммерческ\w*|государствен\w*|некоммерческ\w*|russian|edition)$")
+_PREP = {"для", "на", "с", "со", "в", "и", "for", "and"}
+
+
+def title_core(title: str, vendor: str) -> tuple[str, str]:
+    """(product core, edition words) of a line title. Lines of one family with the same core are one product
+    («MDaemon» = «MDaemon Messaging Server»; KES Стандартный = KES Расширенный, other edition). A different
+    target after «для» is a different product («… для почтовых серверов» is not «… для интернет-шлюзов»)."""
+    from .ingest import _FAMILY_DROP
+    from .names import vendor_brand
+    from .search import cyr2lat, lat2cyr, tokens
+
+    brand = {t for t in tokens(vendor_brand(vendor)) if len(t) >= 3}
+    brand |= {cyr2lat(t) for t in brand} | {lat2cyr(t) for t in brand}
+    core, ed = [], []
+    for t in tokens(title.replace("ALSE", "Astra Linux Special Edition")):
+        if t in brand or t in _FAMILY_DROP or t in _PREP or _TITLE_ORG.match(t):
+            continue
+        (ed if _TITLE_EDITION.match(t) else core).append(t)
+    return " ".join(core), " ".join(ed)
+
+
+def _title_edition_text(title: str) -> str | None:
+    words = [w for w in re.split(r"\s+", title) if _TITLE_EDITION.match(w.lower().strip("«»\"(),"))]
+    return " ".join(words) or None
+
+
+def product_siblings(cat: "Catalog", line_id: str, slots: dict | None = None) -> list[str]:
+    """Family lines that sell the SAME product as line_id: same title core; and the same edition word when the
+    line's title names one, unless the client asked for an edition (then every edition of the product)."""
+    line = cat.get_line(line_id)
+    if not line:
+        return []
+    core, ed = title_core(line.title, line.vendor)
+    want_ed = _norm_slot("edition", (slots or {}).get("edition")) is not None
+    out = []
+    for sib in _family_lines(cat, line_id):
+        sl = cat.get_line(sib)
+        c2, e2 = title_core(sl.title, sl.vendor)
+        if c2 != core:
+            continue
+        if ed and e2 != ed and not want_ed:
+            continue
+        out.append(sib)
+    return out
+
+
+def pool_offers(cat: "Catalog", line_ids: list[str]) -> list[Offer]:
+    """Offers of several lines of one product. An offer with no edition takes the edition word of its line title,
+    so the edition dimension tells the lines apart."""
+    if len(line_ids) == 1:
+        return cat._offers_of(line_ids[0])
+    out: list[Offer] = []
+    for lid in line_ids:
+        ln = cat.get_line(lid)
+        ed = _title_edition_text(ln.title) if ln else None
+        for o in cat._offers_of(lid):
+            out.append(o.model_copy(update={"edition": ed}) if ed and not o.edition else o)
+    return out
+
+
+# ---------- quantity fit of a whole line ----------
+def raised(fits: dict, offers: list[Offer], q: int | None) -> bool:
+    """True when _by_quantity could serve q only by raising it to a minimum purchase."""
+    return bool(q) and bool(offers) and all(fits.get(o.id) and fits[o.id][0] > q and o.price_unit == "per_unit"
+                                            for o in offers)
+
+
+def quantity_fit(cat: "Catalog", line_id: str, q: int) -> tuple[bool, PickResult | None, bool]:
+    """(a priced default offer of the line buys q seats with no minimum raise, the exact default pick or None,
+    the fitting offers are seat licences: not per server or storage, not media kits or goods).
+    Default pick = new licence, 12 months, commercial, each applied while offers still match."""
+    line = cat.get_line(line_id)
+    if line is None:
+        return False, None, False
+    offers, _ = soft_defaults(cat._offers_of(line_id), {})
+    fitting = [o for o in offers if o.price is not None and fit(o, q)]
+    if not fitting:
+        return False, None, False
+    seat = not SERVER_BASIS.search(line.title) and any(
+        seats_per_unit(o) is not None and not SERVER_BASIS.search(o.name) for o in fitting)
+    s: dict = {}
+    for k, v in DEFAULTS.items():
+        if k == "org_type":
+            continue  # soft_defaults keeps commercial AND unknown organisation types
+        nv = _norm_slot(k, v)
+        if any(_match(o, k, nv) for o in fitting):
+            s[k] = v
+    r = _pick_in(cat, line, offers, q, s)
+    return True, (r if r.status == "exact" else None), seat
+
+
+# Licence basis in names: per server, processor, core, installation or storage unit (not per seat).
+SERVER_BASIS = re.compile(r"количеств\w* (?:серверов|процессоров|ядер|сокетов|инсталляций|хостов|виртуальных машин)|"
+                          r"на \d+ (?:сервер|процессор|ядр|сокет|хост|инсталляц)|за (?:сервер|процессор|ядро|сокет)|"
+                          r"per (?:server|cpu|core|socket|processor|host|installation)|систем\w* хранени|"
+                          r"\b\d+ ?(?:тб|tb)\b|инсталляц|для серверов|server security|\bсервер(?:а|ов)? (?:с|на) \d", re.I)
+
+
+def _cheapest(r: PickResult) -> PickResult | None:
+    if r.status == "exact":
+        return r
+    ok = [c for c in r.candidates if c.status == "exact" and c.total is not None]
+    return min(ok, key=lambda c: c.total) if ok else None
+
+
+def fitting_lines(cat: "Catalog", vendor: str, q: int, *, exclude: str | None = None,
+                  category_id: int | None = None, limit: int = 5) -> list[tuple[str, str, PickResult | None]]:
+    """Lines of the vendor whose priced offers buy q seats with no minimum raise: (line_id, title, pick), where
+    pick = the exact default pick, else the cheapest priced candidate. Rank by fit: seat licences before licences
+    per server or storage, same category first, the least overshoot of q, then the lowest total."""
+    rows = cat._con().execute(
+        "SELECT line_id, title, category_id, n_priced FROM lines WHERE vendor=? AND n_priced>0 AND line_id<>? "
+        "ORDER BY n_available DESC, n_priced DESC LIMIT 80", (vendor, exclude or "")).fetchall()
+    found = []
+    for lid, title, cid, npr in rows:
+        line = cat.get_line(lid)
+        offers, _ = soft_defaults(cat._offers_of(lid), {})
+        fitting = [o for o in offers if o.price is not None and fit(o, q)]
+        if not fitting:
+            continue
+        r = _pick_in(cat, line, offers, q, {k: v for k, v in DEFAULTS.items() if k != "org_type"
+                                            and any(_match(o, k, _norm_slot(k, v)) for o in fitting)})
+        pick = _cheapest(r)
+        server = bool(SERVER_BASIS.search(title)) or all(SERVER_BASIS.search(o.name) for o in fitting)
+        over = min((fit(o, q)[1] or q) - q for o in fitting)
+        noseat = all(seats_per_unit(o) is None for o in fitting)  # media kits, goods: not a licence for q seats
+        found.append(((server or noseat, cid != category_id, over, pick is None, pick.total if pick else 0, -npr),
+                      lid, title, pick))
+    found.sort(key=lambda x: x[0])
+    return [(lid, title, pick) for _, lid, title, pick in found[:limit]]
+
+
 # ---------- result builders ----------
 def explain_qty(o: Offer, qty: int, covers: int | None) -> str:
     """One Russian sentence about what the client buys."""
@@ -243,7 +420,9 @@ def explain_qty(o: Offer, qty: int, covers: int | None) -> str:
 
 
 def priced(o: Offer, qty: int, covers: int | None, *, explain_head: str = "", note: str = "") -> PickResult:
-    text = " ".join(p for p in (explain_head, explain_qty(o, qty, covers), note) if p).strip()
+    term = ("Срок действия в фиде не указан: уточните у менеджера."
+            if o.term_months is None and o.product_type == "software" and o.license_kind in ("new", "subscription") else "")
+    text = " ".join(p for p in (explain_head, explain_qty(o, qty, covers), term, note) if p).strip()
     if o.price is None:
         return PickResult(status="no_price", offer=o, line_id=o.line_id, quantity=qty, covers=covers,
                           price_unit=o.price_unit, explain=(text + " Цены в фиде нет: цена по запросу у менеджера.").strip())
@@ -302,15 +481,10 @@ def line_variants(cat: "Catalog", line_id: str, family: bool = True, **slots) ->
     line = cat.get_line(line_id)
     if line is None:
         raise KeyError(line_id)
-    offers = cat._offers_of(line_id)
+    sibs = product_siblings(cat, line_id, slots) if family else []
+    offers = pool_offers(cat, [line_id, *sibs])
     rem, failed, fval, fvals = _apply_slots(offers, slots)
-    used = [line_id]
-    if failed and family:
-        for sib in _family_lines(cat, line_id):
-            r2, f2, _, _ = _apply_slots(cat._offers_of(sib), slots)
-            if not f2:
-                rem, failed, used = r2, None, [sib]
-                break
+    used = list(dict.fromkeys(o.line_id for o in rem)) or [line_id]
     q = slots.get("quantity")
     if not failed and q:
         sel, _, _ = _by_quantity(rem, int(q))
@@ -332,15 +506,51 @@ def _pick_in(cat: "Catalog", line, offers: list[Offer], quantity, slots) -> Pick
         shown = ", ".join(value_text(failed, v) for v in fvals if v is not None) or "в фиде не указано"
         return PickResult(status="no_match", nearest={failed: fvals}, line_id=line.line_id,
                           explain=f"Для «{line.title}» значения «{fval}» ({_DIM_TEXT.get(failed, failed)}) в фиде нет. Есть: {shown}.")
+    before = rem
+    rem, applied = soft_defaults(rem, slots)
+    dnote = _defaults_note(applied, before)
+    if _norm_slot("license_kind", slots.get("license_kind")) is None and rem and all(
+            o.license_kind in NOT_DEFAULT_KINDS for o in rem):
+        kinds = sorted({_KIND_TEXT.get(o.license_kind, o.license_kind) for o in rem})
+        dnote = (f"Новых лицензий в «{line.title}» нет, только: {', '.join(kinds)}. " + dnote).strip()
+    if _norm_slot("org_type", slots.get("org_type")) is None and rem and all(
+            o.org_type in NOT_DEFAULT_ORGS - {"home"} for o in rem):  # «для дома» is a noisy feed label
+        orgs = sorted({_ORG_TEXT.get(o.org_type, o.org_type) for o in rem})
+        dnote = (f"Позиции «{line.title}» только {', '.join(orgs)}. " + dnote).strip()
+    res = _pick_rest(cat, line, rem, quantity, slots)
+    res.defaults_applied = applied
+    if dnote:
+        res.explain = f"{res.explain} {dnote}".strip()
+    return res
+
+
+def _pick_rest(cat: "Catalog", line, rem: list[Offer], quantity, slots) -> PickResult:
     q_eff, note, fits = None, "", {}
+    up = False
     if quantity is not None:
         sel, fits, note = _by_quantity(rem, int(quantity))
         if not sel:
             bands = _distinct(rem, "band")
             return PickResult(status="no_match", quantity=quantity, nearest={"band": bands}, line_id=line.line_id,
                               explain=f"Для {quantity} шт. подходящего диапазона нет. Есть: {', '.join(str(b) for b in bands)}.")
+        up = raised(fits, sel, int(quantity))
+        bands = _distinct(rem, "band")
         rem = sel
         q_eff = fits[rem[0].id][0] if len({fits[o.id][0] for o in rem}) == 1 else None
+    if up:
+        # The line sells from a minimum above the quantity: price the minimum as a candidate, do not sell it as
+        # the answer. pick_offer adds the vendor's lines that fit the quantity to nearest.
+        inner = _pick_choice(cat, line, rem, fits, q_eff, note, slots)
+        cands = [inner] if inner.status in ("exact", "no_price") else inner.candidates
+        lo = min(qty_bounds(o)[0] for o in rem)
+        return PickResult(status="quantity_out_of_band", quantity=int(quantity), line_id=line.line_id,
+                          nearest={"band": bands, "min_quantity": [lo]}, candidates=cands[:4],
+                          explain=(f"«{line.title}» продаётся от {lo} шт.: на {quantity} шт. позиции нет, "
+                                   f"минимальная покупка {lo} шт. показана как вариант."))
+    return _pick_choice(cat, line, rem, fits, q_eff, note, slots)
+
+
+def _pick_choice(cat: "Catalog", line, rem: list[Offer], fits: dict, q_eff, note: str, slots) -> PickResult:
     open_slots = _open_dims(rem)
     if open_slots == ["delivery"] and len({o.display_name for o in rem}) > len(_distinct(rem, "delivery")):
         open_slots = []  # different goods, not two deliveries of one good: ask the variant below
@@ -363,6 +573,7 @@ def _pick_in(cat: "Catalog", line, offers: list[Offer], quantity, slots) -> Pick
             head.append(value_text(d, _value(best, d)))
     if best.term_months is not None and slots.get("term_months") is None:
         head.append(f"срок {term_label(best.term_months)}")
+
     return priced(best, qty, cov, explain_head=", ".join(head) + ".", note=note)
 
 
@@ -375,14 +586,22 @@ def pick_offer(cat: "Catalog", line_id: str, *, quantity: int | None = None, fam
         hits = cat.search_lines(line_id.split("/")[-1].replace("-", " "), limit=5)
         return PickResult(status="no_match", explain=f"Линейки {line_id} нет в каталоге.",
                           nearest={"lines": [h.title for h in hits], "line_ids": [h.line_id for h in hits]})
-    res = _pick_in(cat, line, cat._offers_of(line_id), quantity, slots)
-    if res.status == "no_match" and family:
-        for sib in _family_lines(cat, line_id):
-            sl = cat.get_line(sib)
-            r2 = _pick_in(cat, sl, cat._offers_of(sib), quantity, slots)
-            if r2.status != "no_match":
-                r2.explain = f"В линейке «{line.title}» такого варианта нет; он есть в «{sl.title}». {r2.explain}"
-                return r2
+    sibs = product_siblings(cat, line_id, slots) if family else []
+    res = _pick_in(cat, line, pool_offers(cat, [line_id, *sibs]), quantity, slots)
+    if res.offer is not None and res.offer.line_id != line_id:
+        sl = cat.get_line(res.offer.line_id)
+        res.line_id = res.offer.line_id
+        res.explain = f"Позиция из линейки «{sl.title}» того же продукта. {res.explain}"
+    if quantity and (res.status == "quantity_out_of_band" or (res.status == "no_match" and "band" in res.nearest)):
+        lines = fitting_lines(cat, line.vendor, int(quantity), exclude=line_id, category_id=line.category_id)
+        lines = [x for x in lines if x[0] not in sibs]
+        if lines:
+            res.nearest["lines"] = [t for _, t, _ in lines]
+            res.nearest["line_ids"] = [lid for lid, _, _ in lines]
+            alt = [p for _, _, p in lines if p is not None][:3]
+            res.candidates = (alt + res.candidates)[:4]
+            res.explain += (f" На {quantity} шт. у производителя подходят: "
+                            + "; ".join(f"{t}" + (f" ({p.total} руб.)" if p else "") for _, t, p in lines[:3]) + ".")
     if res.status == "no_match" and "band" not in res.nearest:
         same_vendor = cat.search_lines(None, vendor=line.vendor, limit=12)
         res.nearest["lines"] = [h.title for h in same_vendor]

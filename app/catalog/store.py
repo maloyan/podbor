@@ -5,13 +5,14 @@ import json
 import re
 import sqlite3
 import threading
+from collections import Counter
 from decimal import Decimal
 
 from .models import Category, LineHit, LookupHit, NeedHit, Offer, PickResult, VariantMatrix
 from .names import BUYER_NOTES
 from .search import GENERIC, SOFT, Speller, build_match, cyr2lat, fix_lookalikes, lat2cyr, query_tokens, tokens
 from .variants import line_variants as _line_variants
-from .variants import DEFAULTS, _apply_slots, _distinct, _match, _norm_slot
+from .variants import DEFAULTS, _apply_slots, _distinct, _match, _norm_slot, soft_defaults
 from .variants import pick_offer as _pick_offer
 from .variants import price_offer as _price_offer
 
@@ -101,8 +102,32 @@ class Catalog:
     def search_lines(self, query: str | None = None, *, category_ids: list[int] | None = None,
                      vendor: str | None = None, russian_only: bool = False,
                      product_type: str | None = None, priced_only: bool = False,
-                     limit: int = 8) -> list[LineHit]:
-        """Find product lines. Ranking = text match (bm25) + boost for priced and available offers."""
+                     limit: int = 8, quantity: int | None = None) -> list[LineHit]:
+        """Find product lines. Ranking = text match (bm25) + boost for priced and available offers.
+        A line whose title STARTS with the named product, of the vendor that owns that name, outranks a line that
+        names it only as a target («Kaspersky Security для Microsoft Office 365» for «майкрософт офис»).
+        Words found only in offer names («компас-строитель v23») bring the lines of those offers, with the offer
+        ids and licence kinds. quantity: each hit says fits_quantity (a priced offer buys that many seats with no
+        minimum raise) and price_for_quantity when one exact default pick exists; lines that do not fit rank lower."""
+        hits = self._search(query, category_ids=category_ids, vendor=vendor, russian_only=russian_only,
+                            product_type=product_type, priced_only=priced_only,
+                            limit=max(limit, 30) if quantity else limit)
+        if not quantity:
+            return hits[:limit]
+        from .variants import quantity_fit
+
+        seat: dict[str, bool] = {}
+        for h in hits:
+            ok, pick, seat[h.line_id] = quantity_fit(self, h.line_id, int(quantity))
+            h.fits_quantity = ok
+            if pick is not None:
+                h.price_for_quantity, h.offer_for_quantity = pick.total, pick.offer.id
+        # stable: text rank inside each group; seat licences before per-server, storage and media-kit lines
+        hits.sort(key=lambda h: (not h.fits_quantity, not seat[h.line_id]))
+        return hits[:limit]
+
+    def _search(self, query: str | None, *, category_ids, vendor, russian_only, product_type, priced_only,
+                limit: int) -> list[LineHit]:
         filt, args = [], []
         if category_ids:
             filt.append(f"l.line_id IN (SELECT line_id FROM line_categories WHERE category_id IN ({','.join('?' * len(category_ids))}))")
@@ -147,6 +172,9 @@ class Catalog:
         qn = " ".join(toks)
         scored = []
         top_bm = max((-r[-1] for r in rows), default=1.0) or 1.0
+        starts = {r[0]: _cover(toks, tokens(r[1])[:len(toks)]) == 1.0 for r in rows}
+        owners = Counter(r[2] for r in rows if starts[r[0]])
+        top_owner = owners.most_common(1)[0][1] if owners else 0
         for r in rows:
             boost, bm = r[-2], r[-1] / top_bm * 10.0
             title_toks = tokens(r[1])
@@ -160,9 +188,50 @@ class Catalog:
                 s += 4.0
             elif " ".join(title_toks).startswith(qn) or joined.startswith(qj):
                 s += 2.0
+            # The vendor that owns the named product (most titles start with it) outranks add-ons and targets.
+            if starts[r[0]] and owners.get(r[2], 0) == top_owner:
+                s += 6.0
+            head = title_toks[:next((i for i, t in enumerate(title_toks) if t in ("для", "for")), len(title_toks))]
+            head_cover = _cover(toks, head + tokens(r[2]))
+            if head_cover < cover:
+                s -= 6.0 * (cover - head_cover)  # the words are only the target platform
             scored.append((s, r))
         scored.sort(key=lambda x: -x[0])
-        return [self._line_hit(r[:-2], s) for s, r in scored[:limit]]
+        hits = [self._line_hit(r[:-2], s) for s, r in scored[:limit]]
+        if not any(_cover(toks, tokens(h.title)) == 1.0 for h in hits):
+            hits = self._offer_name_lines(query, hits, fsql, args) + hits
+            hits = list({h.line_id: h for h in reversed(hits)}.values())[::-1]
+        return hits[:limit]
+
+    def _offer_name_lines(self, query: str, hits: list[LineHit], fsql: str, args: list) -> list[LineHit]:
+        """Lines whose OFFER names hold every query word, when no line title does. Each carries the matched offer
+        ids, their licence kinds and a note («переход (cross-grade)»)."""
+        from .variants import value_text
+
+        offers = self._offers_by_name(query, limit=40)
+        if not offers:
+            return []
+        top = max((h.score for h in hits), default=0.0) + 1.0
+        by_line: dict[str, list[Offer]] = {}
+        for o in offers:
+            by_line.setdefault(o.line_id, []).append(o)
+        out = []
+        for lid, os_ in by_line.items():
+            if fsql:
+                ok = self._con().execute(f"SELECT 1 FROM lines l WHERE l.line_id=? {fsql}", (lid, *args)).fetchone()
+                if not ok:
+                    continue
+            h = self.get_line(lid)
+            if not h:
+                continue
+            kinds = list(dict.fromkeys(o.license_kind for o in os_))
+            h.score = round(top, 3)
+            h.matched_offer_ids = [o.id for o in os_[:10]]
+            h.matched_license_kinds = kinds
+            h.note = (f"Слова запроса есть только в названиях предложений этой линейки ({len(os_)} шт.), "
+                      f"тип лицензии: {', '.join(value_text('license_kind', k) for k in kinds)}.")
+            out.append(h)
+        return out[:3]
 
     def _run_match(self, sql: str, match: str, args: list) -> list:
         try:
@@ -246,9 +315,15 @@ class Catalog:
                 return found("article", offers, n=len(fz[1]), fuzzy=fz[2],
                              matched_code=offers[0].vendor_code if offers else fz[0])
         lines = self.search_lines(raw, limit=3)
-        if lines:
+        qt = query_tokens(raw)
+        if lines and lines[0].matched_offer_ids:  # the words live only in offer names
+            offers = [o for o in (self.get_offer(i) for i in lines[0].matched_offer_ids) if o]
+            return found("offer_name", offers, lines=lines)
+        if lines and any(_cover(qt, tokens(h.title)) == 1.0 for h in lines):
             return LookupHit(code=code, status="found", kind="name", lines=lines, n_matched=len(lines))
         offers = self._offers_by_name(raw)
+        if not offers and lines:
+            return LookupHit(code=code, status="found", kind="name", lines=lines, n_matched=len(lines))
         if offers:
             return found("offer_name", offers, lines=[h for h in (self.get_line(o.line_id) for o in offers[:3]) if h])
         return LookupHit(code=code, status="not_found")
@@ -316,21 +391,31 @@ class Catalog:
     def family_variants(self, family_or_line_id: str, **slots) -> VariantMatrix:
         """Variant matrix over ALL offers of a family (family_id or any line_id of it); line = the biggest line,
         lines_used = the lines that still hold offers after the slots."""
-        from .variants import ASK_ORDER, _by_quantity, _open_dims, _rank
+        from .variants import ASK_ORDER, _by_quantity, _open_dims, _rank, fitting_lines, pool_offers, product_siblings, raised
 
         con = self._con()
         fam = family_or_line_id
         r = con.execute("SELECT family_id FROM lines WHERE line_id=?", (fam,)).fetchone()
-        if r:
-            fam = r[0]
-        lids = [x[0] for x in con.execute("SELECT line_id FROM lines WHERE family_id=? ORDER BY n_offers DESC", (fam,))]
+        if r:  # a line id: the line and the lines of the SAME product (not «… для почтовых серверов» for «… для шлюзов»)
+            lids = [fam, *product_siblings(self, fam, {"edition": "*"})]
+        else:
+            lids = [x[0] for x in con.execute("SELECT line_id FROM lines WHERE family_id=? ORDER BY n_offers DESC", (fam,))]
         if not lids:
             raise KeyError(family_or_line_id)
-        offers = [o for lid in lids for o in self._offers_of(lid)]
+        offers = pool_offers(self, lids)
         rem, failed, fval, fvals = _apply_slots(offers, slots)
         q = slots.get("quantity")
+        nearest = {failed: fvals} if failed else {}
         if not failed and q:
-            sel, _, _ = _by_quantity(rem, int(q))
+            sel, fits, _ = _by_quantity(rem, int(q))
+            if not sel or raised(fits, sel, int(q)):
+                head = self.get_line(lids[0])
+                alt = fitting_lines(self, head.vendor, int(q), exclude=lids[0], category_id=head.category_id)
+                alt = [a for a in alt if a[0] not in lids]
+                nearest["band"] = _distinct(rem, "band")
+                if alt:
+                    nearest["lines"] = [t for _, t, _ in alt]
+                    nearest["line_ids"] = [lid for lid, _, _ in alt]
             rem = sel or rem
         used = list(dict.fromkeys(o.line_id for o in rem))
         return VariantMatrix(line=self.get_line(used[0] if used else lids[0]),
@@ -338,7 +423,7 @@ class Catalog:
                              open_slots=[] if failed else _open_dims(rem),
                              offers=sorted(rem, key=_rank, reverse=True)[:12] if len(rem) <= 40 else [],
                              n_offers=len(rem), n_priced=sum(1 for o in rem if o.price is not None),
-                             status="no_match" if failed else "ok", nearest={failed: fvals} if failed else {},
+                             status="no_match" if failed else "ok", nearest=nearest,
                              lines_used=used)
 
     def auto_pick(self, line_id: str, quantity: int | None, **slots) -> PickResult:
@@ -350,9 +435,10 @@ class Catalog:
         rem, failed, _, _ = _apply_slots(rem, s)
         if failed:
             return self.pick_offer(line_id, quantity=quantity, family=False, **slots)
+        rem, _ = soft_defaults(rem, s)  # defaults below must match a commercial, non-renewal offer
         for k, v in DEFAULTS.items():
-            if s.get(k) is not None:
-                continue
+            if s.get(k) is not None or k == "org_type":
+                continue  # org_type: pick_offer drops academic, government, NGO and home offers, keeps unknown ones
             nxt = [o for o in rem if _match(o, k, _norm_slot(k, v))]
             if nxt:
                 s[k], rem = v, nxt
@@ -378,54 +464,135 @@ class Catalog:
         return res
 
     def need_variants(self, category_ids: list[int], quantity: int | None = None, n: int = 2,
-                      text: str | None = None, **slots) -> list[PickResult]:
-        """Top n priced, available lines of DIFFERENT vendors for a need (or different tiers of one vendor when
-        only one vendor has priced offers), each priced for the quantity with the standard defaults.
-        text = the client's words («exchange», «для серверов»): lines that hold them rank first; without it,
-        narrow special products (storage, virtual, mobile, gateways) rank last."""
-        if not category_ids:
+                      text: str | None = None, hints: list[str] | None = None, need_id: str | None = None,
+                      **slots) -> list[PickResult]:
+        """n proposals for a need, each priced for the quantity with the default purchase (new licence, 12 months,
+        commercial). Rules:
+        - lines come from the need's categories plus its preferred_lines (needs.yaml); rank = hint match, then the
+          preferred order, then the number of priced offers;
+        - hints = words from the client's answers («Exchange», «Linux», «файловые серверы»): lines whose title,
+          aliases or offer names match rank first; text (the client's request) also counts as hints;
+        - when the client counts people or workplaces (text/hints, or a need with count: seats): only seat- or
+          node-licensed offers whose band or pack covers the quantity with no minimum raise; no offers per server,
+          processor, installation or storage unit; no support-only, upgrade, cross-grade or renewal offers;
+        - the n variants differ by vendor; when one vendor is the only one with prices, by tier with a real price
+          gap (>= 15 %);
+        - nothing priced: no_price results of the best lines, so the agent says it and hands off."""
+        from .needs import hint_stems, needs_for
+        from .variants import NOT_DEFAULT_KINDS, SERVER_BASIS as _SERVER_BASIS, fit, seats_per_unit
+
+        needs = needs_for(category_ids or [], text, need_id)
+        cats = list(dict.fromkeys([*(category_ids or []), *(() if category_ids else (c for nd in needs for c in nd["category_ids"]))]))
+        if not cats:
             return []
+        # Lines preferred by several matched needs («почту и файлы»: mail AND endpoint) first, then by position.
+        pos: dict[str, float] = {}
+        for k, nd in enumerate(needs):
+            for i, x in enumerate(nd.get("preferred_lines", [])):
+                pos[x] = pos.get(x, 0.0) - 100.0 + i + 0.5 * k
+        preferred = sorted(pos, key=lambda x: pos[x])
+        groups = hint_stems(list(hints or []))
+        text_groups = hint_stems([text]) if text else []
+        people = bool(_PEOPLE.search(" ".join([text or "", *(hints or [])]))) or (
+            bool(quantity) and any(nd.get("count") == "seats" for nd in needs))
         con = self._con()
         cols = ", ".join("l." + c.strip() for c in _LINE_COLS.split(","))
         rows = con.execute(
-            f"SELECT DISTINCT {cols}, l.boost, l.aliases FROM lines l JOIN line_categories lc ON lc.line_id=l.line_id "
-            f"WHERE lc.category_id IN ({','.join('?' * len(category_ids))}) AND l.n_priced>0 AND l.n_available>0",
-            [int(c) for c in category_ids]).fetchall()
-        want = {t[:5] for t in query_tokens(text or "") if len(t) >= 3}
+            f"SELECT DISTINCT {cols}, l.boost, l.aliases FROM lines l LEFT JOIN line_categories lc ON lc.line_id=l.line_id "
+            f"WHERE (lc.category_id IN ({','.join('?' * len(cats))}) OR l.line_id IN ({','.join('?' * len(preferred)) or 'NULL'})) "
+            f"AND l.n_priced>0 AND l.n_available>0",
+            [int(c) for c in cats] + preferred).fetchall()
+
+        def matches(r, grp: list[str]) -> bool:
+            hay = " ".join(tokens(r[1] + " " + (r[_NL + 1] or "")))
+            return any(st in hay for st in grp)
 
         def score(r) -> float:
-            title = r[1]
-            sc = r[_NL] + _known_bonus(title, r[2])
-            if want:
-                have = {t[:5] for t in tokens(title + " " + (r[_NL + 1] or ""))}
-                sc += 5.0 * len(want & have)
-            if _NICHE.search(title) and not (want and want & {t[:5] for t in tokens(title)}):
+            sc = 0.0
+            hit = sum(1 for g in groups if matches(r, g))
+            sc += 60.0 * hit + 8.0 * sum(1 for g in text_groups if matches(r, g))
+            if r[0] in preferred:
+                sc += 40.0 - 3.0 * preferred.index(r[0])
+            elif _NICHE.search(r[1]) and not hit:
                 sc -= 6.0
-            return sc
+            if people and _SERVER_BASIS.search(r[1]):
+                sc -= 100.0
+            return sc + r[_NL] + 0.5 * _known_bonus(r[1], r[2])
+
+        def seat_ok(res: PickResult) -> bool:
+            o = res.offer
+            if o.license_kind in NOT_DEFAULT_KINDS and not slots.get("license_kind"):
+                return False
+            if not people:
+                return True
+            if _PC.search(text or "") and re.search(r"мобильн|mobile", o.name, re.I) and not re.search(r"\bпк\b|компьютер", o.name, re.I):
+                return False  # the client counts computers: a mobile-only licence does not serve them
+            if _SERVER_BASIS.search(o.name) or _SERVER_BASIS.search(o.display_name):
+                return False
+            if seats_per_unit(o) is None and not _SEAT_BASIS.search(o.name + " " + (o.description or "")):
+                return False
+            return not quantity or (fit(o, int(quantity)) is not None and (res.covers or 0) >= int(quantity))
 
         ranked = sorted(rows, key=lambda r: -score(r))
-        out: list[PickResult] = []
-        spare: list[PickResult] = []
-        vendors: set[str] = set()
+        good: list[tuple[PickResult, tuple]] = []
         for r in ranked[:40]:
-            if len(out) >= n:
-                break
             res = self.auto_pick(r[0], quantity, **slots)
-            if res.status != "exact":
+            if res.status != "exact" or not seat_ok(res):
                 continue
             if quantity and res.covers and res.covers > max(2 * quantity, quantity + 20):
                 continue  # a pack far above the need («на 1000» for 50 seats) is not a proposal
-            if r[2] in vendors:
-                spare.append(res)
-                continue
-            vendors.add(r[2])
-            out.append(res)
-        for res in spare:
+            why = []
+            hit = [hints[i] for i, g in enumerate(groups) if matches(r, g)] if hints else []
+            if hit:
+                why.append(f"подходит под ваши условия: {', '.join(hit)}")
+            owner = next((nd for nd in needs if r[0] in nd.get("preferred_lines", [])), None)
+            if owner:
+                why.append(f"частый выбор для задачи «{owner['title']}»")
+            if why:
+                res.explain = (res.explain + " Почему: " + "; ".join(why) + ".").strip()
+            good.append((res, r))
+            if len({x[1][2] for x in good}) >= n and len(good) >= n + 2:
+                break
+        out: list[PickResult] = []
+        vendors: set[str] = set()
+        for res, r in good:
             if len(out) >= n:
                 break
-            if all(res.total != x.total for x in out):
+            if r[2] not in vendors:
+                vendors.add(r[2])
                 out.append(res)
-        return out
+        for res, r in good:  # one vendor only: a second tier with a real price gap
+            if len(out) >= n:
+                break
+            if res in out or res.total is None:
+                continue
+            if all(x.total and abs(res.total - x.total) >= Decimal("0.15") * max(res.total, x.total) for x in out):
+                res.explain = "Другой уровень того же производителя. " + res.explain
+                out.append(res)
+        if out:
+            return out
+        # nothing priced fits: name the best lines with no price (the agent hands off to a manager)
+        rows = con.execute(
+            f"SELECT DISTINCT {cols}, l.boost, l.aliases FROM lines l JOIN line_categories lc ON lc.line_id=l.line_id "
+            f"WHERE lc.category_id IN ({','.join('?' * len(cats))}) ORDER BY l.boost DESC LIMIT 60",
+            [int(c) for c in cats]).fetchall()
+        rows.sort(key=lambda r: -(score(r) + 3.0 * _known_bonus(r[1], r[2])))
+        none: list[PickResult] = []
+        seen: set[str] = set()
+        for r in rows:
+            if r[2] in seen or (people and _SERVER_BASIS.search(r[1])):
+                continue
+            seen.add(r[2])
+            offs = self._offers_of(r[0])
+            if not offs:
+                continue
+            none.append(PickResult(status="no_price", offer=offs[0], line_id=r[0], quantity=quantity,
+                                   price_unit=offs[0].price_unit,
+                                   explain=(f"«{r[1]}»: в каталоге есть, но цены в фиде нет (цена по запросу у менеджера). "
+                                            "Позиций с ценой под эту задачу в фиде нет.")))
+            if len(none) >= n:
+                break
+        return none
 
     def analogs(self, line_id: str, *, russian_only: bool = False, limit: int = 5) -> list[LineHit]:
         """Lines of the same functional class (office suite for an office suite, mail server for a mail server),
@@ -535,6 +702,16 @@ _KNOWN = re.compile(r"мойофис|р7|kaspersky|касперск|dr\.?web|д�
 _NICHE = re.compile(r"виртуальн|облачн|cloud|систем\w* хранени|для серверов|файловых серверов|mobile|мобильн|шлюз|gateway|"
                     r"sharepoint|банкомат|atm|embedded|встраиваем|for desktops|для mac|linux|scada|ics|industrial|"
                     r"targeted|sandbox|anti targeted|edr|xdr|mdr|threat|private security network", re.I)
+
+
+# Seat basis: people, workplaces, nodes, devices, mailboxes.
+_SEAT_BASIS = re.compile(r"\bпк\b|пользовател|\bузл|\bузел|рабоч\w* (?:мест|станц)|устройств|почтов\w* (?:адрес|ящик)|"
+                         r"ящик|сотрудник|компьютер|\busers?\b|\bnodes?\b|devices?|seats?|mailbox|защищаем\w* объект|"
+                         r"учетн\w* запис|desktop|workstation", re.I)
+_PC = re.compile(r"\bпк\b|компьютер|ноутбук|рабоч\w* мест", re.I)
+# The client counts people or workplaces.
+_PEOPLE = re.compile(r"сотрудник|пользовател|\bпк\b|компьютер|рабоч\w* мест|человек|ящик|устройств|ноутбук|users?\b|seats?",
+                     re.I)
 
 
 def _classes(text: str) -> set[str]:

@@ -15,9 +15,49 @@ if TYPE_CHECKING:
 
 
 @lru_cache(maxsize=1)
+def _data() -> dict:
+    return yaml.safe_load(Path(__file__).with_name("needs.yaml").read_text(encoding="utf-8"))
+
+
 def load_needs() -> list[dict]:
-    data = yaml.safe_load(Path(__file__).with_name("needs.yaml").read_text(encoding="utf-8"))
-    return data["needs"]
+    return _data()["needs"]
+
+
+def hint_stems(words: list[str]) -> list[list[str]]:
+    """Each client hint («Exchange», «файловые серверы») -> the title stems it points to (one group per hint).
+    A hint with no entry in hint_words stands for itself."""
+    table = _data().get("hint_words") or {}
+    out: list[list[str]] = []
+    for w in words:
+        toks = tokens(w)
+        if not toks:
+            continue
+        group: list[str] = []
+        for key, stems in table.items():
+            if _hits(key, toks, " ".join(toks)):
+                group.extend(s.lower() for s in stems)
+        out.append(list(dict.fromkeys(group or [t[:6] for t in toks if len(t) >= 3])))
+    return [g for g in out if g]
+
+
+def needs_for(category_ids: list[int], text: str | None = None, need_id: str | None = None) -> list[dict]:
+    """Needs behind a need_variants call, best first: the named need; else needs whose categories overlap the given
+    ones, ranked by the client's words (score_need), then by how exactly the category sets match."""
+    needs = load_needs()
+    if need_id:
+        return [n for n in needs if n["id"] == need_id]
+    cats = set(category_ids)
+    scored = []
+    for n in needs:
+        own = set(n["category_ids"])
+        if not own & cats:
+            continue
+        jac = len(own & cats) / len(own | cats)
+        scored.append((score_need(n, text) if text else 0.0, jac, n))
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    if text and scored and scored[0][0] > 0:
+        return [n for s, _, n in scored if s > 0][:3]
+    return [n for _, _, n in scored[:1]]
 
 
 def _hits(word: str, toks: list[str], text: str) -> bool:
