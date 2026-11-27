@@ -4512,6 +4512,17 @@ class Agent:
                 code, reason = "no_price", f"нет цены: {title}"
                 if title:
                     text = prompts.NO_PRICE_LINE_TEXT.format(title=title)
+        if self._drop_model_handoff(ctx, answer, cards, code, masked, was_handoff, post_sale, refuse):
+            # wave 26 (abmix cust-1-mail-files-50, «нужен MDaemon Standard»): the model called the handoff tool next to
+            # priced cards that serve the client, who asked for no person and no special terms: the cards are the
+            # answer, the dialog stays open (status reset below), the manager promise goes, the operator button stays
+            yield self._code_step(ctx, state, "handoff_dropped", {"code": code or (ctx.handoff or {}).get("code")},
+                                  "передача менеджеру снята: клиенту отвечают карточки с ценой", 0)
+            handoff, code, ctx.handoff = False, None, None
+            text = compose.drop_sentences(text, lambda x: bool(PROMISE_RE.search(x) or HANDOFF_PROMISE_RE.search(
+                PH_RE.sub("", x))), keep_if_empty=False) or prompts.CARDS_FOUND_TEXT.format(
+                names=", ".join(f"«{c['name']}»" for c in cards[:2]))
+            quick_extra.append(OPERATOR_BUTTON)
         if handoff:
             code = code if code in policy.HANDOFF_CODES else reason_code(reason or text, masked)
             if (code == "not_in_catalog" and not ctx.list_items and not product_named(masked, self.vendors())
@@ -4929,6 +4940,29 @@ class Agent:
                              "ms": ms, "path": path, "prefetch": state.get("prefetch", []),
                              "retries": state.get("retries", 0), "repaired": state.get("repaired", 0),
                              **({"degraded": True} if state.get("degraded") else {})})
+
+    # wave 26: hand-off codes of the «could not serve» kind; special terms, an unpriced asked row, a tender, an
+    # after-sale case, a model outage and every hand-off that code decided keep the hand-off
+    MODEL_HANDOFF_DROP_CODES = (None, "", "not_in_catalog", "low_confidence", "client_request")
+
+    def _drop_model_handoff(self, ctx: ToolContext, answer: dict, cards: list[dict], code: str | None, masked: str,
+                            was_handoff: bool, post_sale: bool, refuse: bool) -> bool:
+        """True when the hand-off of this turn came from the model's handoff tool and the priced cards of the answer
+        serve the client: (1) a priced card with a total; (2) no operator, special-terms, tender, documents or
+        after-sale ask and no question in the client's message; (3) a «could not serve» code."""
+        if ctx.handoff is None or was_handoff or refuse or post_sale:
+            return False
+        if answer.get("_code") or answer.get("_keep_handoff") or ctx.list_items or ctx.kp_url:
+            return False  # a hand-off that code decided (policy, specification table, КП rows) stays
+        model_code = ctx.handoff.get("code") if isinstance(ctx.handoff, dict) else None
+        if code not in self.MODEL_HANDOFF_DROP_CODES or model_code not in self.MODEL_HANDOFF_DROP_CODES:
+            return False
+        if not any(c.get("price") and c.get("total") for c in cards):
+            return False
+        if ("?" in masked or wants_operator(masked) or discount_ask(masked) or policy.TENDER_RE.search(masked)
+                or policy.DOCS_RE.search(masked) or aftersale.topic(masked)):
+            return False
+        return True
 
     def _dependencies(self, ctx: ToolContext, masked: str, card_ids: list[str], state: dict) -> list[str]:
         """Wave 11, item 4: a dependent part (1С client licences, a MDaemon add-on) and the client lacks the base:
