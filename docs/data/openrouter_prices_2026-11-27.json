@@ -1,0 +1,10 @@
+{
+  "source": "https://openrouter.ai/api/v1/models",
+  "read": "2026-11-27",
+  "note": "Fields pricing.prompt, pricing.completion, pricing.input_cache_read of the API answer, USD per 1 token, copied as is for the 3 open models of the eval. tools/cost_sheet.py TOOL_PRESETS holds the same prices per 1M tokens.",
+  "models": [
+    {"id": "qwen/qwen3.8-27b", "pricing": {"prompt": "0.00000006", "completion": "0.00000196", "input_cache_read": "0.000000059"}},
+    {"id": "deepseek/deepseek-v4.1-flash", "pricing": {"prompt": "0.00000014", "completion": "0.00000042", "input_cache_read": "0.0000000042"}},
+    {"id": "google/gemma-4-31b-it", "pricing": {"prompt": "0.0000002", "completion": "0.0000004", "input_cache_read": null}}
+  ]
+}

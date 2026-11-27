@@ -1,0 +1,242 @@
+{
+ "schema": 1,
+ "id": "open_qwen38_27b_jury10_2026-11-27",
+ "source_jsonl": "open_qwen38_27b_jury10_2026-11-27.jsonl",
+ "model": "qwen/qwen3.8-27b",
+ "provider": "openrouter",
+ "date": "2026-11-27T09:59:47+00:00",
+ "commit": "07c35485d02e",
+ "mode": "auto",
+ "settings": {
+  "LLM_REASONING": "off",
+  "concurrency": "3",
+  "simulated_client": "rules"
+ },
+ "simulated_client": {
+  "by_rule": {
+   "first": 9,
+   "slots": 1
+  },
+  "kind": "rules only"
+ },
+ "n_dialogs": 9,
+ "passed": 8,
+ "pass_rate": 0.889,
+ "pass_by_suite": {
+  "jury10": {
+   "n": 9,
+   "passed": 8
+  }
+ },
+ "pass_by_kind": {
+  "clarify_then_offer|handoff|offer|spec": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify_then_offer|offer": {
+   "n": 2,
+   "passed": 2
+  },
+  "clarify|clarify_then_offer|handoff|offer": {
+   "n": 2,
+   "passed": 2
+  },
+  "clarify|clarify_then_offer|offer": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify|handoff|kb": {
+   "n": 1,
+   "passed": 0
+  },
+  "spec": {
+   "n": 2,
+   "passed": 2
+  }
+ },
+ "pass_by_check": {
+  "expected_line": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "facts": {
+   "n": 9,
+   "passed": 9,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_card_title": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_handoff_code": {
+   "n": 3,
+   "passed": 2,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "forbid_text": {
+   "n": 5,
+   "passed": 5,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kind": {
+   "n": 9,
+   "passed": 9,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t0": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "max_card_total": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_prompt_leak": {
+   "n": 9,
+   "passed": 9,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "questions_before_offer": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_feed": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_rows": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_statuses": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_table": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "transport": {
+   "n": 9,
+   "passed": 9,
+   "failed": 0,
+   "not_checkable": 0
+  }
+ },
+ "facts": {
+  "stated": 32,
+  "correct": 32,
+  "wrong": 0,
+  "invented": 0
+ },
+ "time_s": {
+  "answer_p50": 8.69,
+  "answer_p90": 15.11,
+  "first_work_event_p50": 0.91,
+  "first_work_event_p90": 3.472,
+  "n_turns": 10
+ },
+ "per_dialog": {
+  "tokens_in_mean": 39574,
+  "tokens_in_p90": 63843.6,
+  "tokens_out_mean": 1071.3333,
+  "tokens_out_p90": 1910.8,
+  "cost_rub_mean": 0.3153,
+  "cost_rub_p90": 0.569,
+  "llm_calls_mean": 2.6667,
+  "turns_mean": 1.1111
+ },
+ "llm_calls_per_turn": 2.4,
+ "totals": {
+  "tokens_in": 356166,
+  "tokens_out": 9642,
+  "cost_rub": 2.8379,
+  "llm_calls": 24,
+  "tokens_cached": 281216
+ },
+ "turns_by_model_calls": {
+  "0": 2,
+  "1": 1,
+  "2+": 7
+ },
+ "turns_by_path": {
+  "multi": 7,
+  "one_call": 1,
+  "spec": 1,
+  "spec_kp": 1
+ },
+ "turns_with_prefetch": 5,
+ "turns_degraded": 0,
+ "cost_per_dialog": {
+  "rub": 0.3153,
+  "usd": 0.003831,
+  "usd_rub": 82.313
+ },
+ "cost_by_turns": {
+  "1": {
+   "n": 8,
+   "cost_rub_mean": 0.3036,
+   "tokens_in_mean": 35339.5,
+   "tokens_out_mean": 1020.75
+  },
+  "2": {
+   "n": 1,
+   "cost_rub_mean": 0.4093,
+   "tokens_in_mean": 73450,
+   "tokens_out_mean": 1476
+  }
+ },
+ "closed_without_manager_share": 0.556,
+ "agent_fallbacks": 0,
+ "kp_share": 0.111111,
+ "real": {
+  "n": 0,
+  "counts": {
+   "offer": 0,
+   "kb": 0,
+   "question": 0,
+   "handoff_rule": 0,
+   "handoff_other": 0,
+   "other": 0
+  },
+  "codes": {},
+  "closed": 0
+ },
+ "handoffs_by_code": {
+  "low_confidence": 2,
+  "not_in_catalog": 2
+ },
+ "failed": [
+  {
+   "case_id": "j10-101562-question-not-product",
+   "suite": "jury10",
+   "checks": [
+    "forbid_handoff_code"
+   ]
+  }
+ ],
+ "step_split": null
+}

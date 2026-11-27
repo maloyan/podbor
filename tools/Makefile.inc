@@ -32,19 +32,24 @@ OPEN_SET = --setting simulated_client=rules --setting concurrency=3
 # Runs of the other suites, one stem each (table «Наборы проверок» of README.md reads them). Each stem has
 # eval/runs/<stem>.jsonl and eval/runs/report_<report name>.md. An empty value = no run of that suite.
 # The w12 runs ran on the working tree that became commit ca305af (their reports print the parent, fb4fa44).
-# jury, jury10, jury11 and replay ran only on the closed reference model (wave 11, claude-haiku-5.5, commit a712f8f).
+# jury, jury10, jury11 and replay: runs of 27.11 on the stand's model (Qwen3.8-27B). Their reports print commit
+# 07c3548: it is 750c65a plus one fix in eval/replay.py (the eval tool), so the agent code (app/, web/) is that of
+# 750c65a. Same settings as the open runs (OPEN_SET, reasoning off). summaries reads the commit from the report.
 W12_COMMIT ?= ca305af
-SUITE_JURY ?=wave11_jury_2026-11-27
-SUITE_JURY10 ?= wave11_jury10_2026-11-27
-SUITE_JURY11 ?= wave11_jury11_2026-11-27
+SUITE_JURY ?=open_qwen38_27b_jury_2026-11-27
+SUITE_JURY10 ?= open_qwen38_27b_jury10_2026-11-27
+SUITE_JURY11 ?= open_qwen38_27b_jury11_2026-11-27
 SUITE_JURY12 ?= open_qwen38_27b_mix_2026-11-27
 SUITE_SPEC ?= open_qwen38_27b_mix_2026-11-27
-SUITE_REPLAY ?= wave11_replay_2026-11-27
+SUITE_REPLAY ?= open_qwen38_27b_replay_2026-11-27
 # GigaChat-2-Max on the code of commit a712f8f: one JSONL per suite, summary = eval/summaries/giga_w11_<suite>.json
 GIGA_COMMIT ?= a712f8f
-# Commit of the code that runs on the stand. a3aed12 -> 39855fc changed only docs/ and docs/cost/ (no file of app/,
-# web/, eval/), so the open-weights runs ran the code of the stand; the suites table of README.md says so.
-SHIPPED_COMMIT ?= a3aed12
+# Commit of the code that runs on the stand (GET /version of the stand). The ONE place for it: the documents name
+# the stand's commit only through this variable (tools/update_readme.py). Set the final value on the submit day.
+# 39855fc -> 750c65a changed no file of app/, web/, eval/*.py or eval/cases/: only docs/, docs/cost/, the doc
+# generators tools/cost_sheet.py and tools/update_readme.py, tools/Makefile.inc, .env.example and eval summaries
+# (git diff --stat 39855fc 750c65a). So the runs on 39855fc ran the agent code of the stand.
+SHIPPED_COMMIT ?= 750c65a
 GIGA_SUITES ?= all jury jury10 jury11 spec attacks
 RUN ?= eval/summaries/$(SOURCE_RUN).json
 RUN_ARGS = --run $(RUN) $(if $(ALLOW_SMALL),--allow-small,)
@@ -84,7 +89,7 @@ summaries:
 	uv run python tools/summarize_run.py eval/runs/wave11_all_2026-11-27.jsonl --summary eval/last_run.json \
 		--eval-usd-rub $(USD_RUB) --out eval/summaries/wave11_all_2026-11-27.json
 	for s in $(SUITE_JURY) $(SUITE_JURY10) $(SUITE_JURY11) $(SUITE_JURY12) $(SUITE_SPEC) $(SUITE_REPLAY); do \
-		c=""; case $$s in open_*) continue;; w12_*) c="--commit $(W12_COMMIT)";; esac; \
+		c=""; case $$s in open_*_mix_*) continue;; open_*) c="$(OPEN_SET) --setting LLM_REASONING=off";; w12_*) c="--commit $(W12_COMMIT)";; esac; \
 		uv run python tools/summarize_run.py eval/runs/$$s.jsonl --report eval/runs/report_$${s%_2026-11-27}.md $$c \
 		--eval-usd-rub $(USD_RUB) --out eval/summaries/$$s.json || exit 1; done
 	for t in $(GIGA_SUITES); do uv run python tools/summarize_run.py eval/runs/giga_w11_$${t}_2026-11-27.jsonl \

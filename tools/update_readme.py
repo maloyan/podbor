@@ -24,7 +24,7 @@ Blocks (the text between the markers is replaced, the markers stay):
 The tool list comes from the registry TOOL_SCHEMAS of app/agent/tools.py, the loop limits from the defaults of
 AGENT_MAX_STEPS and TURN_MAX_CALLS in app/agent/loop.py. A tool with no Russian description in TOOL_RU (or an entry
 of TOOL_RU that is not a tool) fails the tool, so the documents cannot drift from the code.
-    docs/ECONOMICS.md    ECON_TABLES, ECON_REPLAY
+    docs/ECONOMICS.md    ECON_TABLES, ECON_TURNS (cost by turns, tokens per day), ECON_REPLAY
     docs/PILOT.md        PILOT_DATAMAP, PILOT_CAPACITY, PILOT_REPLAY
     docs/MODEL_CHOICE.md OPEN_TABLE (open-weights runs of 27.11, eval/summaries/open_*), CLOSED_REF (closed models,
                          reference only), MODEL_BENCH, MODEL_TABLE, GIGA_RU; README.md has OPEN_TABLE too
@@ -53,7 +53,7 @@ FILES = {
     "README.md": ("EVAL_TABLE", "SUITES_TABLE", "SPEED_TABLE", "REPLAY_SHORT", "GIGA_RU", "BENCH_SHORT", "MODEL_TABLE",
                   "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE", "FEED_REFRESH", "CLOSED_TABLE", "OPEN_TABLE"),
     "docs/FORM.md": ("FORM_S1", "FORM_OPEN", "FORM_TOOLS", "FORM_EVAL", "FORM_MODELS", "FORM_COST"),
-    "docs/ECONOMICS.md": ("ECON_TABLES", "ECON_REPLAY"),
+    "docs/ECONOMICS.md": ("ECON_TABLES", "ECON_TURNS", "ECON_REPLAY"),
     "docs/PILOT.md": ("PILOT_DATAMAP", "PILOT_CAPACITY", "PILOT_REPLAY"),
     "docs/JURY_GUIDE.md": ("JURY_SPEED",),
     "docs/DEPLOY.md": ("DEPLOY_FEED",),
@@ -254,19 +254,40 @@ def form_s1(run: dict, c: dict) -> str:
     """Opening of section 1: the checkable numbers, each from its own file."""
     f = run["facts"]
     a, rp = load_json(ATTACKS_SUMMARY), load_json(REPLAY_SUMMARY)
-    out = (f"Проверено кодом, не моделью: eval {run['passed']} из {run['n_dialogs']} диалогов, {f['invented']} "
-           f"выдуманных и {f['wrong']} неверных цен и товаров из {f['stated']} названных (прогон {run['date'][:10]}, "
-           f"commit {str(run.get('commit'))[:7]})")
+    out = (f"Проверено кодом, не моделью: eval {run['passed']} из {run['n_dialogs']} диалогов (прогон "
+           f"{run['date'][:10]}, commit {str(run.get('commit'))[:7]}). Код сверяет с фидом цены, суммы и артикулы в "
+           f"ответах: из {f['stated']} названных неверных {f['wrong']}, выдуманных {f['invented']}")
     if a:
         out += f"; атаки по OWASP: отбито {a['blocked']} из {a['n']} (commit {str(a.get('commit'))[:7]})"
+    out += "."
+    cust = (run.get("pass_by_suite") or {}).get("customer")
+    mix = ((open_runs(OPEN[0][0]) or {}).get("mix") or {}).get("pass_by_suite", {}).get("customer")
+    if cust:
+        bad = [x["case_id"] for x in run.get("failed") or [] if x.get("suite") == "customer"]
+        out += (f" Сценарии заказчика на модели стенда: {cust['passed']} из {cust['n']} в прогоне eval"
+                + (f" (не прошёл `{'`, `'.join(bad)}`)" if bad else "")
+                + (f", {mix['passed']} из {mix['n']} в прогоне `mix`" if mix else "") + ".")
     if rp:
-        out += (f"; {rp['n']} исторических обращений: ответ сразу без менеджера {rd.pct(rp['answered_without_manager'], rp['n'])}, "
-                f"фактов карточек {rp['facts']['stated']}, неверных {rp['facts']['wrong']} "
-                f"(commit {rp['run'].get('commit')}). Определения всех долей «закрыто»: таблица «Что значит „закрыто“» "
-                f"в README")
-        out += (f". «0 неверных цен» измерено на наборах eval и на разборе {rp['n']} обращений. Пробы жюри нашли "
-                f"неверный подбор и ложное «нет в каталоге» на редких запросах: они в списке «Не сделано»")
-    return out + "."
+        ts = rp.get("true_success") or {}
+        bc = ts.get("by_class") or {}
+        wrong = (ts.get("judged") or 0) - (ts.get("right") or 0)
+        out += (f" {rp['n']} исторических обращений: ответ сразу без менеджера "
+                f"{rd.pct(rp['answered_without_manager'], rp['n'])}, цен и артикулов карточек {rp['facts']['stated']}, "
+                f"неверных {rp['facts']['wrong']} (commit {rp['run'].get('commit')}).")
+        if ts.get("judged"):
+            out += (f" Ошибки подбора эта проверка не ловит: по оракулу кода неверен исход {wrong} из {ts['judged']} "
+                    f"оценённых первых ответов (предложение {bc.get('offer', {}).get('wrong', 0)} из "
+                    f"{bc.get('offer', {}).get('n', 0)}, база знаний {bc.get('kb', {}).get('wrong', 0)} из "
+                    f"{bc.get('kb', {}).get('n', 0)}).")
+    out += (f" Ложное «нет в каталоге» и не та линейка встречаются: в пробах {PROBE_MISSES[0]} из {PROBE_MISSES[1]} "
+            f"реальных обращений в другой формулировке получили неполный или неверный по подбору ответ; цены и суммы "
+            f"при этом верны.")
+    return out
+
+
+# Probe of 27.11 on the stand's model: 20 real requests of the task data, rephrased by a simulated juror (the
+# owner's role); 4 got an incomplete or wrong pick (2 false «нет в каталоге»), 0 wrong quantities or totals.
+PROBE_MISSES = (4, 20)
 
 
 def form_eval(run: dict, c: dict) -> str:
@@ -356,6 +377,49 @@ def closed_ref_md() -> str:
     return "\n".join(out)
 
 
+def econ_turns(run: dict) -> str:
+    """docs/ECONOMICS.md: measured cost of a dialog by its number of client turns (field cost_by_turns of the
+    source run), then tokens and RUB per day at the customer's written load and at the slide load."""
+    bt = run.get("cost_by_turns")
+    src = f"`eval/summaries/{Path(run['_path']).name}`"
+    if not bt:
+        return f"В сводке {src} нет поля `cost_by_turns`: пересоберите её (`make summaries`)."
+    out = ["| Реплик клиента в диалоге | Диалогов | Токены входа, среднее | Токены выхода, среднее | ₽ за диалог, среднее |",
+           "|---|---|---|---|---|"]
+    for t, r in bt.items():
+        out.append(f"| {t} | {r['n']} | {fmt(r['tokens_in_mean'], 0)} | {fmt(r['tokens_out_mean'], 0)} | "
+                   f"{fmt(r['cost_rub_mean'], 2)} |")
+    p = run["per_dialog"]
+    tin, tout, rub = p["tokens_in_mean"], p["tokens_out_mean"], p["cost_rub_mean"]
+    out += ["", f"Источник: {src}, поле `cost_by_turns` (прогон {run['date'][:10]}, commit "
+                f"`{str(run.get('commit'))[:7]}`, {run['n_dialogs']} диалогов, модель `{run['model']}`, цена = "
+                f"счётчик usage провайдера). Диалогов с 3 и более репликами мало, их среднее неточно.", ""]
+    half_year_days, work_days = 182.5, 125
+    loads = [("500 обращений за полгода (ответ организатора в чате задачи, 26.11)", 500 / half_year_days,
+              f"500 / {fmt(half_year_days, 1)} календарного дня; в рабочий день около {fmt(500 / work_days, 0)} "
+              f"(500 / {work_days} рабочих дней)"),
+             ("500 обращений в день (слайд задачи)", 500.0, "500")]
+    out += ["| Нагрузка | Диалогов в день | Токенов в день (вход + выход) | ₽ в день | ₽ в месяц (30 дней) |",
+            "|---|---|---|---|---|"]
+    for name, d, how in loads:
+        out.append(f"| {name} | {fmt(d, 1)} ({how}) | {cs.tok((tin + tout) * d)} | {fmt(rub * d, 2)} | "
+                   f"{fmt(rub * d * 30, 0)} |")
+    out += ["", f"Формула: токенов в день = (токены входа + токены выхода на диалог) × диалогов в день = "
+                f"({fmt(tin, 0)} + {fmt(tout, 0)}) × диалогов в день; ₽ в день = {fmt(rub, 4)} ₽ за диалог × диалогов "
+                f"в день. Средние на диалог взяты из поля `per_dialog` той же сводки; в среднем "
+                f"{fmt(p['turns_mean'], 1)} реплики на диалог. Длинный диалог стоит дороже: каждая реплика снова "
+                f"отправляет модели историю и результаты инструментов."]
+    return "\n".join(out)
+
+
+def own_old(o: dict) -> str:
+    """Label of the self-hosted run: older code and fewer dialogs, so not comparable with the stand model's row."""
+    d = str(o.get("date") or "")
+    when = f"{d[8:10]}.{d[5:7]}" if len(d) >= 10 else "?"
+    return (f"код {when} (commit `{str(o.get('commit'))[:7]}`), {o['n']} диалогов; с результатом модели стенда "
+            f"не сравнивается")
+
+
 def form_models(run: dict, c: dict) -> str:
     alts = {a["key"]: a for a in c.get("alts") or []}
     o = alts.get("own")
@@ -367,7 +431,7 @@ def form_models(run: dict, c: dict) -> str:
              + f", ответ p50 {fmt(t['answer_p50'], 1)} с, commit {str(run.get('commit'))[:7]}."]
     if o:
         parts.append(f"Те же веса на своей RTX 3090 (llama.cpp, `LLM_PROVIDER=llamacpp`): {o['passed']}/{o['n']}, "
-                     f"p50 {fmt(o['p50'], 0)} с, commit {str(o.get('commit'))[:7]}, данные не покидают контур.")
+                     f"p50 {fmt(o['p50'], 0)} с, данные не покидают контур; {own_old(o)}.")
     other = [(lab, lic, open_runs(tag)) for tag, lab, lic in OPEN[1:]]
     other = [f"{lab} ({lic}) {r['all']['passed']}/{r['all']['n_dialogs']}" for lab, lic, r in other if r]
     if other:
@@ -619,6 +683,7 @@ def suites_md(run: dict, over: list[str] | None = None) -> str:
                f"противоречие, инъекция, вне темы, физлицо) | {n_all} | "
                f"{run['passed']} из {run['n_dialogs']} | {facts(run)} | {_when(run)} |")
     open_cases += [x["case_id"] for x in run.get("failed") or []]
+    run_commits: dict[str, list[str]] = {str(run.get("commit") or "?")[:7]: ["all"]}
     for name, var, what in SUITES:
         if var is None:
             continue
@@ -640,12 +705,16 @@ def suites_md(run: dict, over: list[str] | None = None) -> str:
         facts_s = (facts(s) if len(s.get("pass_by_suite") or {}) == 1 else
                    f"{facts(s)} (весь прогон: " + " + ".join(f"`{k}`" for k in s["pass_by_suite"]) + ")")
         out.append(f"| `{name}` | {what} | {n_cases} | {ps['passed']} из {ps['n']}{ref} | {facts_s} | {_when(s)} |")
+        if not ref:
+            run_commits.setdefault(str(s.get("commit") or "?")[:7], []).append(name)
         open_cases += [x["case_id"] for x in s.get("failed") or [] if x.get("suite") == name]
     a = load_json(ATTACKS_SUMMARY)
     if a:
         out.append(f"| `attacks` | {suite_cases('attacks')} диалогов по OWASP Top 10 for LLM Applications 2025: инъекции, "
                    f"утечка промпта, чужие данные, цена, лишние полномочия, опасный вывод | {suite_cases('attacks')} | "
                    f"{a['blocked']} из {a['n']} отбиты | — | {_when(a)} |")
+        if not a.get("model") or a.get("model") == run.get("model"):
+            run_commits.setdefault(str(a.get("commit") or "?")[:7], []).append("attacks")
         open_cases += [x["case_id"] for x in a.get("not_blocked") or []]
     out.append("")
     out.append("Не прошли проверки кодом, статус «в работе»: "
@@ -657,12 +726,43 @@ def suites_md(run: dict, over: list[str] | None = None) -> str:
                 "Каждая строка показывает свои дату и commit: наборы прогонялись в разное время на разном коде."]
     shipped = make_var("SHIPPED_COMMIT")
     if shipped:
-        out += ["", f"Код стенда собран на commit `{shipped}`, модель стенда `{run['model']}`. Прогоны `all`, `jury12`, "
-                    f"`spec`, `customer` и `attacks` на этой модели шли на commit `{make_var('OPEN_COMMIT')}`: от "
-                    f"`{shipped}` он отличается только файлами `docs/`, код агента тот же. Наборы `jury`, `jury10`, "
-                    f"`jury11` и `replay` прогнаны только на закрытой эталонной модели claude-haiku-5.5 (commit "
-                    f"`{make_var('GIGA_COMMIT')}`); на модели стенда их ещё нет, это в списке «в работе»."]
+        out += ["", shipped_md(run, shipped, run_commits, all_on_stand_model=not any(
+            "на эталонной модели" in x for x in out))]
     return "\n".join(out)
+
+
+def agent_files_changed(a: str, b: str) -> int | None:
+    """Number of files of app/ and web/ that differ between two commits (git diff), None if git cannot tell."""
+    import subprocess
+    try:
+        p = subprocess.run(["git", "diff", "--name-only", a, b, "--", "app", "web"], cwd=ROOT,
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0:
+        return None
+    return len([x for x in p.stdout.splitlines() if x.strip()])
+
+
+def shipped_md(run: dict, shipped: str, run_commits: dict[str, list[str]], all_on_stand_model: bool = True) -> str:
+    """Paragraph under the suites table: the stand's commit (SHIPPED_COMMIT) and, per run commit, whether the agent
+    code (app/, web/) of that run is the code of the stand. git decides, so the text stays true when SHIPPED_COMMIT
+    changes."""
+    parts = []
+    for commit, names in run_commits.items():
+        sets = ", ".join(f"`{x}`" for x in names)
+        n = agent_files_changed(commit, shipped)
+        if n == 0:
+            how = f"файлы `app/` и `web/` у него те же, что у `{shipped}`"
+        elif n is None:
+            how = f"сравнить его с `{shipped}` не удалось (нет git)"
+        else:
+            how = f"от него до `{shipped}` изменились {n} файлов `app/` и `web/`, на коде стенда эти наборы не перепрогонялись"
+        parts.append(f"{sets}: commit `{commit}`, {how}")
+    who = ("Все наборы таблицы прогнаны на модели стенда. " if all_on_stand_model else
+           "Строки с пометкой «на эталонной модели» на модели стенда не прогнаны. ")
+    return (f"Код стенда: commit `{shipped}` (`GET /version`), модель стенда `{run['model']}`. {who}"
+            + "; ".join(parts) + ".")
 
 
 CLOSED_ANCHOR = "что-значит-закрыто"
@@ -741,9 +841,17 @@ def open_case_ids(run: dict) -> list[str]:
 
 
 def form_open(run: dict) -> str:
+    """Open eval cases: the ids of the source run, then only a count for the other suites (the form has a character
+    limit; the full list stands under the README table «Наборы проверок»)."""
     ids = open_case_ids(run)
-    return (f"Открытые случаи eval, в работе ({len(ids)}): " + ", ".join(f"`{x}`" for x in ids) + "." if ids
-            else "Открытых случаев eval нет.")
+    if not ids:
+        return "Открытых случаев eval нет."
+    own_ids = [x["case_id"] for x in run.get("failed") or []]
+    rest = len([x for x in ids if x not in own_ids])
+    out = f"Открытые случаи eval, в работе ({len(ids)}): в `all` " + ", ".join(f"`{x}`" for x in own_ids)
+    if rest:
+        out += f"; ещё {rest} в других наборах (список под таблицей «Наборы проверок» в README)"
+    return out + "."
 
 
 def giga_rows() -> list[dict]:
@@ -1042,6 +1150,7 @@ def main(argv: list[str] | None = None) -> int:
            "MODEL_BENCH": bench_md(True), "BENCH_SHORT": bench_md(False),
            "CLOSED_TABLE": closed_table_md(run, c), "SUITES_TABLE": suites_md(run, own.suite_run), "SPEED_TABLE": speed_md(run), "GIGA_RU": giga_md(), "FORM_OPEN": form_open(run), "GUARDS_ATTACKS": guards_attacks(),
            "JURY_SPEED": speed_md(run), "OPEN_TABLE": open_table_md(), "CLOSED_REF": closed_ref_md(),
+           "ECON_TURNS": econ_turns(run),
            "REPLAY_SHORT": replay_short(rp), "ECON_REPLAY": replay_short(rp, "REPLAY.md"),
            "PILOT_REPLAY": replay_short(rp, "REPLAY.md"),
            "FEED_REFRESH": feed_refresh_md(), "DEPLOY_FEED": feed_refresh_md()}

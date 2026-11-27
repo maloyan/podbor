@@ -375,6 +375,38 @@
   "usd": 0.004333,
   "usd_rub": 82.313
  },
+ "cost_by_turns": {
+  "1": {
+   "n": 52,
+   "cost_rub_mean": 0.2102,
+   "tokens_in_mean": 22890.3462,
+   "tokens_out_mean": 586.3077
+  },
+  "2": {
+   "n": 18,
+   "cost_rub_mean": 0.5847,
+   "tokens_in_mean": 64533.4444,
+   "tokens_out_mean": 1749.7778
+  },
+  "3": {
+   "n": 3,
+   "cost_rub_mean": 0.7823,
+   "tokens_in_mean": 83420.3333,
+   "tokens_out_mean": 2322.3333
+  },
+  "4": {
+   "n": 4,
+   "cost_rub_mean": 0.9133,
+   "tokens_in_mean": 113014,
+   "tokens_out_mean": 2253.25
+  },
+  "5": {
+   "n": 1,
+   "cost_rub_mean": 0.3726,
+   "tokens_in_mean": 43675,
+   "tokens_out_mean": 980
+  }
+ },
  "closed_without_manager_share": 0.692,
  "agent_fallbacks": 0,
  "kp_share": 0.076923,

@@ -181,6 +181,20 @@
   "usd": 0.0,
   "usd_rub": 82.313
  },
+ "cost_by_turns": {
+  "1": {
+   "n": 3,
+   "cost_rub_mean": 0.0,
+   "tokens_in_mean": 0,
+   "tokens_out_mean": 0
+  },
+  "2": {
+   "n": 3,
+   "cost_rub_mean": 0.0,
+   "tokens_in_mean": 0,
+   "tokens_out_mean": 0
+  }
+ },
  "closed_without_manager_share": 0.5,
  "agent_fallbacks": 0,
  "kp_share": 0.666667,

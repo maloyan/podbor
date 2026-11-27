@@ -195,6 +195,7 @@ def summarize(recs: list[dict], *, run_id: str, provider: str | None, model: str
         "cost_per_dialog": {"rub": cost_mean, "usd": (round(cost_mean / eval_usd_rub, 6)
                                                       if cost_mean is not None and eval_usd_rub else None),
                             "usd_rub": eval_usd_rub},
+        "cost_by_turns": by_turns(turns, cost, tin, tout),
         "closed_without_manager_share": (round(sum(bool(r.get("closed_without_manager")) for r in res) / n, 3)
                                          if n else None),
         "agent_fallbacks": sum(1 for r in res if (r.get("observed") or {}).get("agent_fallback")),
@@ -207,6 +208,16 @@ def summarize(recs: list[dict], *, run_id: str, provider: str | None, model: str
                    for r in res if not r.get("passed")],
         "step_split": split,
     }
+
+
+def by_turns(turns: list[int], cost: list[float], tin: list[int], tout: list[int]) -> dict:
+    """Dialogs grouped by their number of client turns: count, mean cost (RUB) and mean tokens per dialog."""
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i, t in enumerate(turns):
+        groups[int(t)].append(i)
+    return {str(t): {"n": len(ix), "cost_rub_mean": _mean([cost[i] for i in ix]),
+                     "tokens_in_mean": _mean([tin[i] for i in ix]), "tokens_out_mean": _mean([tout[i] for i in ix])}
+            for t, ix in sorted(groups.items())}
 
 
 def turn_calls(recs: list[dict]) -> dict:

@@ -129,7 +129,9 @@ ALT_RUNS = (
 # token read from the provider's prompt cache. Source: https://openrouter.ai/api/v1/models, read 2026-11-27
 # (fields pricing.prompt, pricing.completion, pricing.input_cache_read). The billed cost of the run
 # open_qwen38_27b_all_2026-11-27 (provider usage counter) equals these prices × its token counts.
-PRICE_SRC = "https://openrouter.ai/api/v1/models, прочитано 27.11.2026"
+# Snapshot of the API answer for these models: docs/data/openrouter_prices_2026-11-27.json.
+PRICE_SRC = ("https://openrouter.ai/api/v1/models, прочитано 27.11.2026, копия ответа: "
+             "docs/data/openrouter_prices_2026-11-27.json")
 TOOL_PRESETS = {
     "qwen3.8-27b": {"provider": "openrouter", "model": "qwen/qwen3.8-27b", "price_in": 0.06, "price_out": 1.96,
                     "cache_read": 0.059, "currency": "USD", "open_weights": True, "licence": "Apache-2.0",
@@ -735,7 +737,12 @@ def _model_row(c: dict, a: dict, Ls) -> str:
     ar_txt = f"{pct(ar['closed_share'], 0)} ({pct_range(ar['ci_low'], ar['ci_high'])})" if ar else "н/д"
     per = (fmt(a["rub"][Ls[0]], 2) if a["cost"] == "tokens"
            else " / ".join(fmt(a["rub"][L], 2) for L in Ls) + " (A / B / C)")
-    return (f"| {a['label']}, {a['contour']} | {a['passed']}/{a['n']} | {a['facts'].get('wrong', 0)} из "
+    passed = f"{a['passed']}/{a['n']}"
+    if a["cost"] == "own":
+        d = str(a.get("date") or "")
+        passed += (f" (код {d[8:10]}.{d[5:7]}, {a['n']} диалогов; с результатом {c['passed']} из {c['n_dialogs']} "
+                   f"не сравнивается)")
+    return (f"| {a['label']}, {a['contour']} | {passed} | {a['facts'].get('wrong', 0)} из "
             f"{a['facts'].get('stated', 0)} | {ar_txt} | {fmt(a['p50'], 1)} / {fmt(a['p90'], 1)} с | {per} | "
             + " | ".join(fmt(a["month"][L], 0) for L in Ls)
             + f" | {(a.get('date') or '')[:10]}, `{a.get('commit') or 'н/д'}` | {a['n']} |")
