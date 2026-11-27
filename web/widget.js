@@ -79,8 +79,18 @@
     bot: "M5 9h14v10H5z|M12 5v4|M9 14h.01|M15 14h.01",
     note: "M5 4h10l4 4v12H5z|M9 12h6|M9 16h4",
     headset: "M4 14v-2a8 8 0 0 1 16 0v2|M4 14h3v5H5a1 1 0 0 1-1-1z|M20 14h-3v5h2a1 1 0 0 0 1-1z",
-    bolt: "M13 3L5 14h6l-1 7 8-11h-6z"
+    bolt: "M13 3L5 14h6l-1 7 8-11h-6z",
+    clock: "M12 7v5l3 2|M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"
   };
+  // «История диалогов»: the list lives in localStorage of this browser only (id, key, first message, time, marks)
+  function lstore(op, k, v) {
+    try {
+      if (op === "get") return window.localStorage.getItem(k);
+      if (op === "set") window.localStorage.setItem(k, v);
+      if (op === "del") window.localStorage.removeItem(k);
+    } catch (e) { /* storage blocked: no history, the widget still works */ }
+    return null;
+  }
   function store(op, k, v) {
     try {
       if (op === "get") return window.sessionStorage.getItem(k);
@@ -312,8 +322,29 @@
   var closeBtn = el("button", "pw-icon-btn");
   closeBtn.type = "button"; closeBtn.setAttribute("aria-label", "Свернуть чат");
   closeBtn.appendChild(svg(ICON.close));
-  head.appendChild(av); head.appendChild(ht); head.appendChild(newBtn); head.appendChild(closeBtn);
+  var histBtn = el("button", "pw-icon-btn pw-hist-btn");
+  histBtn.type = "button"; histBtn.title = "История диалогов"; histBtn.setAttribute("aria-label", "История диалогов");
+  histBtn.setAttribute("aria-expanded", "false");
+  histBtn.appendChild(svg(ICON.clock));
+  head.appendChild(av); head.appendChild(ht); head.appendChild(histBtn); head.appendChild(newBtn); head.appendChild(closeBtn);
   head.appendChild(cMenu);
+
+  // the history panel: in place of the log and the input while it is open
+  var hist = el("div", "pw-hist");
+  hist.setAttribute("role", "region"); hist.setAttribute("aria-label", "История диалогов");
+  var histTop = el("div", "pw-hist-top");
+  var histBack = el("button", "pw-hist-back", "← Назад");
+  histBack.type = "button";
+  histTop.appendChild(histBack);
+  histTop.appendChild(el("span", "pw-hist-title", "История диалогов"));
+  var histList = el("ul", "pw-hist-list");
+  var histEmpty = el("div", "pw-hist-empty", "Пока один диалог");
+  var histFoot = el("div", "pw-hist-foot");
+  var histClear = el("button", "pw-hist-clear", "Очистить историю");
+  histClear.type = "button";
+  histFoot.appendChild(el("span", "pw-hist-note", "Список хранится только в этом браузере."));
+  histFoot.appendChild(histClear);
+  hist.appendChild(histTop); hist.appendChild(histList); hist.appendChild(histEmpty); hist.appendChild(histFoot);
 
   var log = el("div", "pw-log");
   log.setAttribute("role", "log");
@@ -355,7 +386,7 @@
   composer.appendChild(form);
   composer.appendChild(el("div", "pw-foot", "Цены и наличие по фиду Store. КП проверяет менеджер."));
 
-  panel.appendChild(head); panel.appendChild(log); panel.appendChild(composer);
+  panel.appendChild(head); panel.appendChild(hist); panel.appendChild(log); panel.appendChild(composer);
   root.appendChild(launcher); root.appendChild(panel);
 
   function mount() {
@@ -390,7 +421,113 @@
   // The server returns `dialog_key` in the first step and in `done`; the public dialog view and the operator
   // call send it back as the header X-Dialog-Key. With no key (older server) the calls go without it.
   function keepKey(d) {
-    if (d && d.dialog_key && d.dialog_key !== dialogKey) { dialogKey = String(d.dialog_key); store("set", DKEY, dialogKey); }
+    if (d && d.dialog_key && d.dialog_key !== dialogKey) { dialogKey = String(d.dialog_key); store("set", DKEY, dialogKey); histAdd(); }
+  }
+
+  // ---------- «История диалогов» (localStorage of this browser; nothing new goes to the server) ----------
+  var HIST_KEY = KEY + ".history";
+  var HIST_MAX = 20;
+  var firstText = null;   // the first client message of the dialog that has no id yet
+  function histRead() {
+    try {
+      var a = JSON.parse(lstore("get", HIST_KEY) || "[]");
+      return Array.isArray(a) ? a.filter(function (x) { return x && typeof x.id === "string"; }) : [];
+    } catch (e) { return []; }
+  }
+  function histWrite(a) {
+    a.sort(function (x, y) { return (y.ts || 0) - (x.ts || 0); });
+    lstore("set", HIST_KEY, JSON.stringify(a.slice(0, HIST_MAX)));
+  }
+  // adds the current dialog (or updates its key); the first message comes from the send or from the log
+  function histAdd() {
+    if (!dialogId) return;
+    var a = histRead();
+    var e = a.filter(function (x) { return x.id === dialogId; })[0];
+    if (!e) {
+      var b = log.querySelector(".pw-msg-user .pw-bubble");
+      var t = firstText || (b ? b.textContent : "");
+      if (!t) return;
+      e = { id: dialogId, first: short(String(t).replace(/\s+/g, " ").trim(), 60), ts: Date.now() };
+      a.push(e);
+    }
+    if (dialogKey) e.key = dialogKey;
+    histWrite(a);
+  }
+  // marks the widget already knows: «КП» (a КП link was shown), «менеджер» (hand-off)
+  function histMark(k) {
+    if (!dialogId) return;
+    var a = histRead();
+    var e = a.filter(function (x) { return x.id === dialogId; })[0];
+    if (!e || e[k]) return;
+    e[k] = true;
+    histWrite(a);
+  }
+  function histWhen(ts) {
+    var d = new Date(ts || 0);
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return p(d.getDate()) + "." + p(d.getMonth() + 1) + "." + d.getFullYear() + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+  function histRender() {
+    var a = histRead();
+    histList.textContent = "";
+    a.forEach(function (e) {
+      var li = el("li");
+      var b = el("button", "pw-hist-row");
+      b.type = "button";
+      if (e.id === dialogId) b.classList.add("pw-hist-cur");
+      b.appendChild(el("span", "pw-hist-first", e.first || "Диалог"));
+      var meta = el("span", "pw-hist-meta");
+      meta.appendChild(el("span", "pw-hist-time", histWhen(e.ts)));
+      if (e.id === dialogId) meta.appendChild(el("span", "pw-hist-tag pw-hist-tag-cur", "открыт"));
+      if (e.kp) meta.appendChild(el("span", "pw-hist-tag", "КП"));
+      if (e.mgr) meta.appendChild(el("span", "pw-hist-tag", "менеджер"));
+      b.appendChild(meta);
+      b.addEventListener("click", function () { histOpen(e); });
+      li.appendChild(b);
+      histList.appendChild(li);
+    });
+    var others = a.filter(function (e) { return e.id !== dialogId; }).length;
+    histEmpty.hidden = others > 0;
+    histClear.hidden = !a.length;
+  }
+  function histShow() {
+    if (busy) return;
+    closeContourMenu();
+    histAdd();
+    histRender();
+    root.classList.add("pw-histopen");
+    histBtn.setAttribute("aria-expanded", "true");
+    histBack.focus();
+  }
+  function histHide() {
+    if (!root.classList.contains("pw-histopen")) return;
+    root.classList.remove("pw-histopen");
+    histBtn.setAttribute("aria-expanded", "false");
+    histBtn.focus();
+  }
+  // opens a dialog of the list exactly as a page reload of that dialog would: the same restore()
+  function histOpen(e) {
+    if (busy) return;
+    if (e.id === dialogId) { histHide(); return; }
+    histAdd();
+    clearDialog();
+    dialogId = e.id; store("set", KEY, dialogId);
+    dialogKey = e.key || null;
+    if (dialogKey) store("set", DKEY, dialogKey);
+    restored = false;
+    log.textContent = "";
+    root.classList.remove("pw-histopen");
+    histBtn.setAttribute("aria-expanded", "false");
+    restore().then(function () {
+      // the server refused the dialog (no key or no dialog): it leaves the list of this browser
+      if (!dialogId) histWrite(histRead().filter(function (x) { return x.id !== e.id; }));
+      input.focus();
+    });
+  }
+  function histClearAll() {
+    lstore("del", HIST_KEY);
+    histRender();
+    histBack.focus();
   }
   function keyHeaders(h) {
     h = h || {};
@@ -1041,6 +1178,7 @@
       f.appendChild(ft);
       m.appendChild(f);
       m.appendChild(kpReqBlock(f));
+      histMark("kp");
     }
     if (ans.handoff) {
       var n = el("div", "pw-notice");
@@ -1340,6 +1478,7 @@
     text = String(text || "").trim();
     if (!text || busy) return;
     lastMessage = text;
+    if (!dialogId && !firstText) firstText = text; // history: the entry is written when the server gives the id
     serverCount++; // the server stores the client message at the start of the turn
     retireQuickReplies();
     var oldErr = log.querySelector(".pw-error");
@@ -1389,7 +1528,7 @@
       arm();
       if (ev === "step") {
         // The first step carries the dialog id: keep it now, so a reload during turn 1 restores the dialog.
-        if (d && d.dialog_id && d.dialog_id !== dialogId) { dialogId = d.dialog_id; store("set", KEY, dialogId); }
+        if (d && d.dialog_id && d.dialog_id !== dialogId) { dialogId = d.dialog_id; store("set", KEY, dialogId); histAdd(); }
         keepKey(d);
         if (d && d.tool === "start") {
           // the first reaction comes from the server at once, before any model call: show its human line
@@ -1461,6 +1600,7 @@
       } else if (ev === "done") {
         if (d && d.dialog_id) { dialogId = d.dialog_id; store("set", KEY, dialogId); }
         keepKey(d);
+        histAdd();
         doneEv = d || {};
         doneMs = d && d.ms != null ? +d.ms : null;
         finish();
@@ -1583,6 +1723,7 @@
   function enterHandoff(code) {
     waitState = "handoff";
     if (code) { handoffCode = code; store("set", CODE_KEY, code); }
+    histMark("mgr");
     updateOp();
     startPoll();
   }
@@ -1645,6 +1786,10 @@
     return fetchDialog(dialogId).then(function (d) {
       if (!d) { dialogId = null; dialogKey = null; store("del", KEY); store("del", DKEY); showEmpty(); return; }
       var msgs = d.messages || [];
+      // history: a dialog reopened after a reload is in the list too (its first client message)
+      var fu = msgs.filter(function (x) { return x.role === "user" || x.role === "client"; })[0];
+      if (fu && !firstText) firstText = fu.text || fu.content || "";
+      histAdd();
       kpCustomer = d.kp_customer || null;
       if (d.contour && d.contour.contour) { dialogContour = d.contour.contour; renderContour(); }
       mgrHold = !!(d.slots && d.slots.mgr_hold);
@@ -1813,6 +1958,18 @@
 
   function reset() {
     if (busy) return;
+    histAdd();
+    clearDialog();
+    restored = true;
+    showEmpty();
+    input.value = "";
+    input.focus();
+  }
+  // the state of the current dialog goes away (reset and a switch from the history list share it)
+  function clearDialog() {
+    root.classList.remove("pw-histopen");
+    histBtn.setAttribute("aria-expanded", "false");
+    firstText = null;
     stopPoll();
     waitState = null;
     handoffCode = null;
@@ -1830,14 +1987,10 @@
     serverCount = 0;
     store("del", PENDING_KEY);
     dialogId = null;
-    restored = true;
     store("del", KEY);
     if (MOCK && window.PodborMock && window.PodborMock.reset) window.PodborMock.reset();
     log.textContent = "";
     root.classList.remove("pw-wide");
-    showEmpty();
-    input.value = "";
-    input.focus();
   }
 
   function open() {
@@ -1858,6 +2011,11 @@
   closeBtn.addEventListener("click", close);
   opBtn.addEventListener("click", callOperator);
   newBtn.addEventListener("click", reset);
+  histBtn.addEventListener("click", function () {
+    if (root.classList.contains("pw-histopen")) histHide(); else histShow();
+  });
+  histBack.addEventListener("click", histHide);
+  histClear.addEventListener("click", histClearAll);
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var t = input.value;
@@ -1878,7 +2036,7 @@
     }
   });
   panel.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") { close(); return; }
+    if (e.key === "Escape") { if (root.classList.contains("pw-histopen")) histHide(); else close(); return; }
     // On a phone the panel covers the page: keep Tab inside it.
     if (e.key !== "Tab" || window.innerWidth > 600) return;
     var f = Array.prototype.filter.call(panel.querySelectorAll("button, a[href], textarea, input"), function (x) {
