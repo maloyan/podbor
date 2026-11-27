@@ -10,5 +10,15 @@
   {"label": "тестировщик жюри 2", "turns": null, "answer_p50_s": 6.1, "answer_p90_s": 13.2},
   {"label": "тестировщик жюри 3", "turns": null, "answer_p50_s": 7.4, "answer_p90_s": 13.6}
  ],
+ "live_cost": {
+    "label": "наблюдение на стенде 27.11, не замер по набору",
+    "default_model_rub_per_dialog_low": 0.26,
+    "default_model_rub_per_dialog_high": 0.47,
+    "default_model_what": "среднее за диалог на экране менеджера стенда, живые диалоги из нескольких реплик, кэш промпта холоднее, чем в eval",
+    "gigachat_rub_one_dialog": 10,
+    "gigachat_turns": 3,
+    "gigachat_what": "один диалог из 3 реплик на контуре GigaChat-2-Max, наблюдение тестировщика жюри",
+    "note": "несколько наблюдений, не серия; в eval диалог короче (1-2 реплики) и кэш промпта тёплый"
+  },
  "note": "times taken from the SSE stream at the client; network to the stand included; small samples; the number of turns of the three simulated-juror testers was not recorded (turns = null)"
 }

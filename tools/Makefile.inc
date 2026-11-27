@@ -33,6 +33,8 @@ SUITE_SPEC ?= wave11_spec_2026-11-27
 SUITE_REPLAY ?= wave11_replay_2026-11-27
 # GigaChat-2-Max on the code of commit a712f8f: one JSONL per suite, summary = eval/summaries/giga_w11_<suite>.json
 GIGA_COMMIT ?= a712f8f
+# Commit of the code that runs on the stand (no eval run on it); the suites table of README.md states the gap.
+SHIPPED_COMMIT ?= cbd2fc2
 GIGA_SUITES ?= all jury jury10 jury11 spec attacks
 RUN ?= eval/summaries/$(SOURCE_RUN).json
 RUN_ARGS = --run $(RUN) $(if $(ALLOW_SMALL),--allow-small,)

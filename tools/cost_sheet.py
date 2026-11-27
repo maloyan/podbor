@@ -790,8 +790,9 @@ def loads_md(c: dict, args) -> str:
          lambda L: f"{fmt(lo[L]['human_hours'], 0)}-{fmt(hi[L]['human_hours'], 0)}"),
         (f"Часы, которые освобождает агент ({pct(c['closed_share'], 0)} × 15-30 мин), в месяц",
          lambda L: f"{fmt(lo[L]['hours'], 0)}-{fmt(hi[L]['hours'], 0)}"),
-        ("Стоимость освобождённых часов в месяц", lambda L: rub_range(lo[L]["saving"], hi[L]["saving"])),
-        ("**Чистый эффект в месяц** (часы − полная стоимость), низкий / высокий",
+        ("Условная стоимость освобождённых часов в месяц (время менеджеров, не деньги бюджета)",
+         lambda L: rub_range(lo[L]["saving"], hi[L]["saving"])),
+        ("**Чистый эффект в месяц** (условная стоимость часов − полная стоимость; не экономия бюджета), низкий / высокий",
          lambda L: f"**{rub(lo[L]['net'])} / {rub(hi[L]['net'])}**"),
     ]
     out = ["| | " + " | ".join(load_head(c, i) for i in range(len(Ls))) + " |",
@@ -852,6 +853,60 @@ def headline_md(c: dict) -> str:
     return " ".join(parts)
 
 
+STAND_PROBES = ROOT / "docs" / "data" / "stand_probes_2026-11-27.json"
+REPLAY_SUMMARY = ROOT / "eval" / "replay_summary.json"
+
+
+def live_cost() -> dict | None:
+    """The observed cost of live dialogs on the stand (block live_cost of docs/data/stand_probes_*.json)."""
+    if not STAND_PROBES.exists():
+        return None
+    return json.loads(STAND_PROBES.read_text(encoding="utf-8")).get("live_cost")
+
+
+def replay_closed_first() -> float | None:
+    """Share of the 495 historical requests closed by the first answer (eval/replay_summary.json)."""
+    if not REPLAY_SUMMARY.exists():
+        return None
+    return json.loads(REPLAY_SUMMARY.read_text(encoding="utf-8")).get("closed_first_turn_share")
+
+
+def live_cost_row(c: dict, args) -> tuple[str, str] | None:
+    """Row of the cost table (section A): a live dialog of several turns against the eval mean."""
+    lc = live_cost()
+    if not lc:
+        return None
+    g = next((x for x in contours(c, args) if x["key"] == "gigachat"), None)
+    giga = (f"; GigaChat-2-Max: один диалог из {lc['gigachat_turns']} реплик около {fmt(lc['gigachat_rub_one_dialog'], 0)} ₽ "
+            f"против {fmt(g['per_dialog'][c['loads'][0]], 2)} ₽ в среднем на eval") if g else ""
+    return ("Живой диалог из нескольких реплик на стенде (" + lc["label"] + ")",
+            f"{fmt(lc['default_model_rub_per_dialog_low'], 2)}-{fmt(lc['default_model_rub_per_dialog_high'], 2)} ₽ за диалог "
+            f"({lc['default_model_what']}){giga}. {lc['note'][0].upper()}{lc['note'][1:]}.")
+
+
+def breakeven_vs_measured_md(c: dict, args) -> str:
+    """Break-even shares per load next to the measured shares, each with the definition of the table «Что значит закрыто»."""
+    Ls = c["loads"]
+    h = human(c, **_hkw(args))
+    r = c.get("real")
+    first = replay_closed_first()
+    meas = [("закрыто первым ответом на 495 обращениях", first)] if first is not None else []
+    if r:
+        meas.insert(0, ("закрыто на 40 реальных запросах eval", r["closed_share"]))
+    out = ["\nСравнение с замером (определения: таблица «Что значит „закрыто“» в README):", ""]
+    out.append("| Нагрузка | Нужная доля закрытых: низкий / высокий сценарий | " + " | ".join(m[0] for m in meas) + " |")
+    out.append("|---|---|" + "---|" * len(meas))
+    for i, L in enumerate(Ls):
+        need = f"{share_needed(h['low'][L]['break_even_closed'])} / {share_needed(h['high'][L]['break_even_closed'])}"
+        out.append(f"| {load_head(c, i)} | {need} | " + " | ".join(pct(m[1], 0) for m in meas) + " |")
+    out.append("")
+    out.append("Результат — освобождённое время менеджеров и скорость ответа, а не экономия денег бюджета. Менеджеры ведут "
+               "и почту, поэтому при основной нагрузке A (500 обращений за полгода) освобождённое время не уменьшает штат "
+               "и не снимает расходы: в этой нагрузке агент нужен ради скорости. Деньгами он окупается только при "
+               "нагрузках, где часы освобождаются в количестве штатных единиц (B и C).")
+    return "\n".join(out)
+
+
 def economics_md(c: dict, args) -> str:
     Ls = c["loads"]
     kw = _hkw(args)
@@ -881,6 +936,8 @@ def economics_md(c: dict, args) -> str:
                    ("Доля диалогов с черновиком КП (в экономию не входит)", pct(c["kp_share"])),
                    ("Курс", f"{fmt(c['usd_rub'], 4)} ₽ за 1 $")]:
         s.append(f"| {key} | {v} |")
+        if key.startswith("То же по прайсу") and live_cost_row(c, args):
+            s.append("| {} | {} |".format(*live_cost_row(c, args)))
     s.append("\n### B. Доля без менеджера: только реальные запросы клиентов\n")
     s.append(outcomes_md(c))
     s.append("\n### C. Три нагрузки: токены, деньги, люди, эффект\n")
@@ -902,6 +959,7 @@ def economics_md(c: dict, args) -> str:
             else pct(c["closed_share"], 0))
     s.append("| **Замер** | " + " | ".join(f"**{meas}**" for _ in Ls) + " |")
     s.append("\nДоля, при которой стоимость освобождённых часов равна полной стоимости агента (модель + сервер + люди).")
+    s.append(breakeven_vs_measured_md(c, args))
     s.append("\n### F. Чувствительность: чистый эффект в месяц, низкий / высокий\n")
     s.append("| Изменение | ₽ за диалог (модель) | " + " | ".join(load_head(c, i) for i in range(len(Ls))) + " |")
     s.append("|---|---|" + "---|" * len(Ls))
@@ -1132,8 +1190,13 @@ def form_section4(c: dict, args) -> str:
           f"1 диалог клиента. Модель {model}: {fmt(c['measured_rub'], 2)} ₽ за диалог eval (в среднем "
           f"{fmt(c['turns_per_dialog'], 1)} реплики, {fmt(c['measured_rub'] / c['turns_per_dialog'], 2)} ₽ за реплику) "
           f"по счётчику usage провайдера, с кэшем промпта (по прайсу {fmt(c['list_rub'], 2)} ₽), за полгода "
-          f"{rub(hy['default'])}; организатор назвал допустимыми «5-7 тыс на полгода». Экран менеджера показывает "
-          f"живое среднее стенда за диалог и за реплику: там диалоги длиннее, поэтому за диалог больше.")
+          f"{rub(hy['default'])}; организатор назвал допустимыми «5-7 тыс на полгода».")
+    lc = live_cost()
+    if lc:
+        p1 += (f" Живой диалог из нескольких реплик дороже: {fmt(lc['default_model_rub_per_dialog_low'], 2)}-"
+               f"{fmt(lc['default_model_rub_per_dialog_high'], 2)} ₽ на стенде"
+               + (f", диалог GigaChat из {lc['gigachat_turns']} реплик около {fmt(lc['gigachat_rub_one_dialog'], 0)} ₽"
+                  if g else "") + f" ({lc['label']}).")
     rf = []
     if g:
         rf.append(f"GigaChat-2-Max {fmt(g['per_dialog'][A], 2)} ₽ за диалог ({rub(hy['gigachat'])} за полгода)")
@@ -1143,21 +1206,24 @@ def form_section4(c: dict, args) -> str:
     if rf:
         p1 += " Контуры с данными в РФ: " + "; ".join(rf) + "."
     shares = ", ".join(f"{lab} {pct(x['share'], 0)}" for lab, x in (("GigaChat", g), ("Qwen", oh)) if x)
-    p2 = (f"Без менеджера закрыто {pct(r['closed_share'], 0)} реальных запросов ({r['closed']} из {r['n']}, "
-          f"интервал {pct_range(r['ci_low'], r['ci_high'])})" if r else f"Без менеджера закрыто {pct(c['closed_share'], 0)}")
-    p2 += (f"{'; ' + shares if shares else ''}. Полная стоимость при A с сервером и людьми "
+    first = replay_closed_first()
+    p2 = ("Закрыто без менеджера (определения: таблица «Что значит „закрыто“», README): "
+          + (f"{pct(r['closed_share'], 0)} на {r['n']} реальных запросах eval ({r['closed']} из {r['n']}, "
+             f"интервал {pct_range(r['ci_low'], r['ci_high'])})" if r else pct(c['closed_share'], 0))
+          + (f", {pct(first, 0)} первым ответом на 495 обращениях" if first is not None else ""))
+    p2 += (f"{'; ' + shares + ' (eval)' if shares else ''}. Полная стоимость при A с сервером и людьми "
            f"{rub_range(d['low'][A]['full'], d['high'][A]['full'])} в месяц. База заказчика 500 × 30 минут = 250 "
            f"часов за полгода, агент освобождает {fmt(125 * c['closed_share'], 0)}-{fmt(250 * c['closed_share'], 0)} "
-           f"из них. Деньгами при A "
-           f"он почти не окупается ({rub(d['low'][A]['net'])} / {rub(d['high'][A]['net'])} в месяц); его ценность — "
+           f"из них. Это время и скорость, не деньги бюджета: менеджеры ведут и почту. При A условный эффект "
+           f"около нуля ({rub(d['low'][A]['net'])} / {rub(d['high'][A]['net'])} в месяц), ценность — "
            f"ответ за секунды вместо 2 минут (три замера скорости: раздел 2) и круглосуточно. При B "
            f"({fmt(B, 0)} в месяц, карточка) окупаются все контуры, при C ({fmt(C, 0)}, слайд) эффект модели по "
            f"умолчанию {rub(d['low'][C]['net'])} .. {rub(d['high'][C]['net'])} в месяц"
            + (f", контура GigaChat {rub(g['low'][C]['net'])} .. {rub(g['high'][C]['net'])}" if g else "")
-           + " (те же числа: README и docs/ECONOMICS.md).")
+           + ".")
     p3 = (f"Токены в день A / B / C: {' / '.join(tok(k[L]['tin_day']) for L in Ls)}. Час человека "
-          f"{fmt(h['low']['hourly'], 0)}-{fmt(h['high']['hourly'], 0)} ₽: наше допущение по вакансиям, заказчик "
-          f"подставит свою ставку (tools/cost_sheet.py --rate). Формулы и источники цен: docs/ECONOMICS.md.")
+          f"{fmt(h['low']['hourly'], 0)}-{fmt(h['high']['hourly'], 0)} ₽: наше допущение, заказчик подставит свою "
+          f"(tools/cost_sheet.py --rate). Формулы, источники цен и сравнение с порогом окупаемости: docs/ECONOMICS.md.")
     return f"{p1}\n\n{p2}\n\n{p3}"
 
 

@@ -50,7 +50,7 @@ import replay_doc as rd  # noqa: E402
 ROOT = cs.ROOT
 FILES = {
     "README.md": ("EVAL_TABLE", "SUITES_TABLE", "SPEED_TABLE", "REPLAY_SHORT", "GIGA_RU", "BENCH_SHORT", "MODEL_TABLE",
-                  "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE", "FEED_REFRESH"),
+                  "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE", "FEED_REFRESH", "CLOSED_TABLE"),
     "docs/FORM.md": ("FORM_S1", "FORM_OPEN", "FORM_TOOLS", "FORM_EVAL", "FORM_MODELS", "FORM_COST"),
     "docs/ECONOMICS.md": ("ECON_TABLES", "ECON_REPLAY"),
     "docs/PILOT.md": ("PILOT_DATAMAP", "PILOT_CAPACITY", "PILOT_REPLAY"),
@@ -252,7 +252,10 @@ def form_s1(run: dict, c: dict) -> str:
     if rp:
         out += (f"; {rp['n']} исторических обращений: ответ сразу без менеджера {rd.pct(rp['answered_without_manager'], rp['n'])}, "
                 f"фактов карточек {rp['facts']['stated']}, неверных {rp['facts']['wrong']} "
-                f"(commit {rp['run'].get('commit')})")
+                f"(commit {rp['run'].get('commit')}). Определения всех долей «закрыто»: таблица «Что значит „закрыто“» "
+                f"в README")
+        out += (f". «0 неверных цен» измерено на наборах eval и на разборе {rp['n']} обращений. Пробы жюри нашли "
+                f"неверный подбор и ложное «нет в каталоге» на редких запросах: они в списке «Не сделано»")
     return out + "."
 
 
@@ -354,6 +357,20 @@ def _deg(s: dict) -> str:
     return f"{s.get('turns_degraded') or 0} из {s['time_s']['n_turns']}"
 
 
+def bench_claim(rows: list[dict], short: bool = False) -> str:
+    """The exact claim on facts over all passes: wrong prices and articles, and values that are not in the data of the turn."""
+    passes = [s for b in rows for s in (b["s1"], b["s2"]) if s]
+    wrong = sum(s["facts"]["wrong"] for s in passes)
+    inv = sum(s["facts"]["invented"] for s in passes)
+    models = {b["label"] for b in rows for s in (b["s1"], b["s2"]) if s and s["facts"]["invented"]}
+    if not inv:
+        return f"неверных цен и артикулов {wrong} и выдуманных значений 0 у всех моделей"
+    who = "у одной модели" if len(models) == 1 else f"у {len(models)} моделей"
+    what = "одно значение" if inv == 1 else f"значений {inv}"
+    return (f"неверных цен и артикулов {wrong} у всех; {who} {what} в тексте, которого нет в данных хода"
+            + ("" if short else " (проверка кода не засчитала диалог)"))
+
+
 def bench_conclusions(rows: list[dict]) -> str:
     n = rows[0]["s1"]["n_dialogs"]
     passes = [s for b in rows for s in (b["s1"], b["s2"]) if s]
@@ -373,7 +390,7 @@ def bench_conclusions(rows: list[dict]) -> str:
     fix = [b for b in slow if b["s2"]]
     return "\n".join([
         f"1. **Цена не зависит от модели.** {len(passes)} проходов, {fmt(stated, 0)} фактов (карточки и суммы): "
-        f"неверных {wrong}, {inv_txt}. Цены, артикулы и суммы ставит код из фида, модель их не пишет. Выбор модели "
+        f"{bench_claim(rows)}" + (f" ({inv_txt})" if inv else "") + f". Цены, артикулы и суммы ставит код из фида, модель их не пишет. Выбор модели "
         f"меняет, сколько диалогов закрывается, а не верна ли цена.",
         f"2. **Продукт не привязан к одной модели.** {len(top)} открытые модели проходят 65 и больше из {n} хотя бы "
         f"в одном проходе на том же коде: " + ", ".join(f"{b['label']} ({_passes(b)})" for b in top) + ". Закрытая "
@@ -395,8 +412,8 @@ def bench_md(full: bool = True) -> str:
     st = s0.get("settings") or {}
     if not full:
         passes = [s for b in rows for s in (b["s1"], b["s2"]) if s]
-        out = [f"Одинаковый eval на одном коде прошли {len(rows)} моделей. Неверных фактов (цен, артикулов, сумм): "
-               f"{sum(s['facts']['wrong'] for s in passes)} у всех моделей: их ставит код. Модель меняет долю "
+        out = [f"Одинаковый eval на одном коде прошли {len(rows)} моделей. Факты (цены, артикулы, суммы): "
+               f"{bench_claim(rows)}. Цены и суммы ставит код. Модель меняет долю "
                f"закрытых диалогов, а не верность цены.", "",
                "| Модель | Веса | Прошли из " + str(s0["n_dialogs"]) + " (проход 1 / без рассуждений) | Неверных / "
                "выдуманных фактов |", "|---|---|---|---|"]
@@ -444,7 +461,7 @@ def form_bench() -> str:
     best = _best
     top = [b for b in rows if b["open"] and best(b) >= 65]
     return (f"Раннее сравнение {len(rows)} моделей на одном коде (commit {rows[0]['s1']['commit']}, {n} диалогов, "
-            f"клиент по правилам): неверных фактов {sum(s['facts']['wrong'] for s in passes)} у всех, лучшая открытая "
+            f"клиент по правилам): {bench_claim(rows, True)}; лучшая открытая "
             f"модель {max(best(b) for b in top)} из {n}. Таблица: docs/MODEL_CHOICE.md.")
 
 
@@ -546,6 +563,64 @@ def suites_md(run: dict, over: list[str] | None = None) -> str:
                 "Прогон набора задаёт одна переменная в `tools/Makefile.inc` (`SOURCE_RUN` для `all`, `SUITE_*` для "
                 "остальных); после нового прогона: `make summaries docs`. Атаки: [docs/GUARDS.md](docs/GUARDS.md). "
                 "Каждая строка показывает свои дату и commit: наборы прогонялись в разное время на разном коде."]
+    shipped = make_var("SHIPPED_COMMIT")
+    if shipped:
+        out += ["", f"Код стенда собран на commit `{shipped}`. Прогоны таблицы шли на более ранних commit "
+                    f"(`{make_var('W12_COMMIT')}`, `{make_var('GIGA_COMMIT')}`). Последние commit после прогонов изменили "
+                    f"переключатель контура модели, пункты веб-части и мелкие текстовые правила. Следующий полный прогон "
+                    f"стоит в списке «в работе». Прогона на commit стенда нет, и мы его не заявляем."]
+    return "\n".join(out)
+
+
+CLOSED_ANCHOR = "что-значит-закрыто"
+
+
+def closed_ref(link: str = "docs/REPLAY.md") -> str:
+    """Link to the table «Что значит „закрыто“» from README (link = the REPLAY link of the caller) or from docs/."""
+    return f"(#{CLOSED_ANCHOR})" if link.startswith("docs/") else f"(../README.md#{CLOSED_ANCHOR})"
+
+
+def closed_table_md(run: dict, c: dict) -> str:
+    """ONE table of every share named «без менеджера» or «закрыто»: definition, count, source. Other places cite it."""
+    rp = load_json(REPLAY_SUMMARY)
+    r = c.get("real")
+    rows = []
+    if rp:
+        n, fu, ts = rp["n"], rp.get("followup") or {}, rp.get("true_success") or {}
+        src = f"`eval/replay_summary.json`, commit `{rp['run'].get('commit')}`"
+        rows.append(("Ответ сразу, без менеджера",
+                     "любой ответ агента, который не передача менеджеру; уточняющий вопрос клиенту тоже ответ",
+                     f"{rd.pct(rp['answered_without_manager'], n)} ({rp['answered_without_manager']} из {n})",
+                     f"разбор {n} обращений, один ход; {src}"))
+        rows.append(("Закрыто первым ответом",
+                     "первый ответ закончился предложением с ценой, ответом из базы знаний или отказом не по теме; "
+                     "вопрос и передача не считаются",
+                     f"{rd.pct(rp['closed_first_turn'], n)} ({rp['closed_first_turn']} из {n})",
+                     f"разбор {n} обращений, один ход; {src}"))
+        if fu.get("closed_in_two_turns") is not None or rp.get("closed_in_two_turns") is not None:
+            two = fu.get("closed_in_two_turns", rp.get("closed_in_two_turns"))
+            rows.append(("Закрыто за два хода",
+                         "то же, но после вопроса агента идёт вторая реплика клиента по правилу (количество 10, новая "
+                         "лицензия, 1 год, юрлицо); вторую реплику пишет код, не человек",
+                         f"{rd.pct(two, n)} ({two} из {n})", f"разбор {n} обращений, два хода; {src}"))
+        if ts.get("judged"):
+            rows.append(("Верный исход первого ответа по оракулу кода",
+                         f"исход первого ответа (предложение, вопрос, база знаний, передача) совпал с исходом, который "
+                         f"ожидает правило оракула. Это оценка по правилам, не разметка людей; правило оценивает "
+                         f"{ts['judged']} из {n} записей, остальные {ts['unclear']} оно не судит",
+                         f"{rd.pct(ts['right'], ts['judged'])} ({ts['right']} из {ts['judged']})",
+                         f"блок `true_success`, {src}"))
+    if r:
+        rows.append((f"Закрыто на наборе eval из {r['n']} реальных запросов",
+                     "диалог кончился карточкой предложения или ответом из базы знаний; вопрос и передача не считаются; "
+                     "клиента играют модель и правила",
+                     f"{pct(r['closed_share'], 0)} ({r['closed']} из {r['n']}, интервал {cs.pct_range(r['ci_low'], r['ci_high'])})",
+                     f"набор `all`, commit `{str(run.get('commit'))[:7]}`, `eval/summaries/{Path(run['_path']).name}`"))
+    out = ["| Что считаем | Определение | Доля | Откуда |", "|---|---|---|---|"]
+    out += [f"| **{a}** | {b} | {d} | {e} |" for a, b, d, e in rows]
+    out += ["", "Доли в таблице считают разные вещи на разных наборах, поэтому они не равны и не складываются. Все другие "
+                "места документов ссылаются на эту таблицу и называют строку: «ответ сразу», «закрыто первым ответом», "
+                "«закрыто за два хода», «верный исход по оракулу» или «закрыто на eval»."]
     return "\n".join(out)
 
 
@@ -692,10 +767,11 @@ def replay_short(rp: dict | None, link: str = "docs/REPLAY.md") -> str:
            f"итог разбирает код. Ответ сразу, без менеджера: {rd.pct(rp['answered_without_manager'], n)} "
            f"({rp['answered_without_manager']} из {n}; уточняющий вопрос тоже считается ответом); закрыто первым "
            f"ответом (подбор с ценой, база знаний, не по теме): {rd.pct(rp['closed_first_turn'], n)}; передано "
-           f"менеджеру {rd.pct(rp['outcomes']['handoff'], n)}.")
+           f"менеджеру {rd.pct(rp['outcomes']['handoff'], n)}. Определения этих долей: таблица «Что значит „закрыто“» "
+           f"в [README]{closed_ref(link)}.")
     ts = rp.get("true_success")
     if ts and ts.get("judged"):
-        out += (f" Верный итог по правилам кода (оценка по правилам, не разметка людей): "
+        out += (f" Верный исход первого ответа по оракулу кода (оценка по правилам, не разметка людей): "
                 f"{rd.pct(ts['right'], ts['judged'])} ({ts['right']} из {ts['judged']} обращений, где правило знает верный "
                 f"итог; ещё {ts['unclear']} правило не оценивает).")
     cr = rp.get("cost_rub") or {}
@@ -871,7 +947,7 @@ def main(argv: list[str] | None = None) -> int:
            "FORM_COST": cs.form_section4(c, args), "ECON_TABLES": cs.economics_md(c, args),
            "PILOT_DATAMAP": pilot_datamap(run, c), "PILOT_CAPACITY": cs.capacity_md(c),
            "MODEL_BENCH": bench_md(True), "BENCH_SHORT": bench_md(False),
-           "SUITES_TABLE": suites_md(run, own.suite_run), "SPEED_TABLE": speed_md(run), "GIGA_RU": giga_md(), "FORM_OPEN": form_open(run), "GUARDS_ATTACKS": guards_attacks(),
+           "CLOSED_TABLE": closed_table_md(run, c), "SUITES_TABLE": suites_md(run, own.suite_run), "SPEED_TABLE": speed_md(run), "GIGA_RU": giga_md(), "FORM_OPEN": form_open(run), "GUARDS_ATTACKS": guards_attacks(),
            "JURY_SPEED": speed_md(run),
            "REPLAY_SHORT": replay_short(rp), "ECON_REPLAY": replay_short(rp, "REPLAY.md"),
            "PILOT_REPLAY": replay_short(rp, "REPLAY.md"),
