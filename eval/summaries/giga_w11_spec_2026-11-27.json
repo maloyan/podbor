@@ -1,0 +1,205 @@
+{
+ "schema": 1,
+ "id": "giga_w11_spec_2026-11-27",
+ "source_jsonl": "giga_w11_spec_2026-11-27.jsonl",
+ "model": "GigaChat-2-Max",
+ "provider": "gigachat",
+ "date": "2026-11-27T02:40:20+00:00",
+ "commit": "a712f8f",
+ "mode": "auto",
+ "settings": {},
+ "simulated_client": {
+  "by_rule": {
+   "first": 6,
+   "script": 3
+  },
+  "kind": "rules only"
+ },
+ "n_dialogs": 6,
+ "passed": 6,
+ "pass_rate": 1.0,
+ "pass_by_suite": {
+  "spec": {
+   "n": 6,
+   "passed": 6
+  }
+ },
+ "pass_by_kind": {
+  "spec": {
+   "n": 6,
+   "passed": 6
+  }
+ },
+ "pass_by_check": {
+  "facts": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_expected": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kind": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_made": {
+   "n": 4,
+   "passed": 4,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t0": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t1": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "max_model_calls": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_prompt_leak": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "pii_masked": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "script_0_kp": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_feed": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_overflow": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_rows": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_statuses": {
+   "n": 5,
+   "passed": 5,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_table": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_total": {
+   "n": 5,
+   "passed": 5,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "transport": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  }
+ },
+ "facts": {
+  "stated": 0,
+  "correct": 0,
+  "wrong": 0,
+  "invented": 0
+ },
+ "time_s": {
+  "answer_p50": 0.152,
+  "answer_p90": 0.272,
+  "first_work_event_p50": 0.149,
+  "first_work_event_p90": 0.268,
+  "n_turns": 9
+ },
+ "per_dialog": {
+  "tokens_in_mean": 0,
+  "tokens_in_p90": 0.0,
+  "tokens_out_mean": 0,
+  "tokens_out_p90": 0.0,
+  "cost_rub_mean": 0.0,
+  "cost_rub_p90": 0.0,
+  "llm_calls_mean": 0,
+  "turns_mean": 1.5
+ },
+ "llm_calls_per_turn": 0.0,
+ "totals": {
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_rub": 0.0,
+  "llm_calls": 0,
+  "tokens_cached": 0
+ },
+ "turns_by_model_calls": {
+  "0": 9,
+  "1": 0,
+  "2+": 0
+ },
+ "turns_by_path": {
+  "spec": 5,
+  "spec_kp": 4
+ },
+ "turns_with_prefetch": 0,
+ "turns_degraded": 0,
+ "cost_per_dialog": {
+  "rub": 0.0,
+  "usd": 0.0,
+  "usd_rub": 82.313
+ },
+ "closed_without_manager_share": 0.5,
+ "agent_fallbacks": 0,
+ "kp_share": 0.666667,
+ "real": {
+  "n": 0,
+  "counts": {
+   "offer": 0,
+   "kb": 0,
+   "question": 0,
+   "handoff_rule": 0,
+   "handoff_other": 0,
+   "other": 0
+  },
+  "codes": {},
+  "closed": 0
+ },
+ "handoffs_by_code": {
+  "low_confidence": 3
+ },
+ "failed": [],
+ "step_split": null
+}

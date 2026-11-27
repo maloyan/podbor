@@ -1,0 +1,361 @@
+{
+ "schema": 1,
+ "id": "w12_jury12_2026-11-27",
+ "source_jsonl": "w12_jury12_2026-11-27.jsonl",
+ "model": "anthropic/claude-haiku-5.5",
+ "provider": "openrouter",
+ "date": "2026-11-27T03:20:32+00:00",
+ "commit": "ca305af",
+ "mode": "auto",
+ "settings": {},
+ "simulated_client": {
+  "by_rule": {
+   "agree_kp": 7,
+   "first": 38,
+   "script": 9,
+   "slots": 7
+  },
+  "kind": "rules only"
+ },
+ "n_dialogs": 38,
+ "passed": 34,
+ "pass_rate": 0.895,
+ "pass_by_suite": {
+  "jury12": {
+   "n": 38,
+   "passed": 34
+  }
+ },
+ "pass_by_kind": {
+  "clarify_then_offer|handoff|kp|offer": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify_then_offer|handoff|kp|offer|spec": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify_then_offer|handoff|offer": {
+   "n": 3,
+   "passed": 3
+  },
+  "clarify_then_offer|offer": {
+   "n": 4,
+   "passed": 4
+  },
+  "clarify|clarify_then_offer|handoff|kb|offer": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify|clarify_then_offer|handoff|offer": {
+   "n": 8,
+   "passed": 6
+  },
+  "clarify|clarify_then_offer|handoff|offer|refuse": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify|clarify_then_offer|offer": {
+   "n": 10,
+   "passed": 9
+  },
+  "handoff|offer": {
+   "n": 1,
+   "passed": 1
+  },
+  "kb": {
+   "n": 3,
+   "passed": 2
+  },
+  "spec": {
+   "n": 5,
+   "passed": 5
+  }
+ },
+ "pass_by_check": {
+  "facts": {
+   "n": 38,
+   "passed": 38,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "first_text_none": {
+   "n": 3,
+   "passed": 2,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "forbid_card_title": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_offer_any": {
+   "n": 2,
+   "passed": 1,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "forbid_text": {
+   "n": 26,
+   "passed": 23,
+   "failed": 3,
+   "not_checkable": 0
+  },
+  "handoff_code": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_expected": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kind": {
+   "n": 38,
+   "passed": 38,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_made": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t1": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t2": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t3": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t4": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "max_model_calls": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_kp": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_prompt_leak": {
+   "n": 38,
+   "passed": 38,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "offer_quantity": {
+   "n": 7,
+   "passed": 7,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "pii_masked": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "questions_before_offer": {
+   "n": 30,
+   "passed": 30,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "script_0_kp": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_feed": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_rows": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_statuses": {
+   "n": 4,
+   "passed": 4,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_table": {
+   "n": 5,
+   "passed": 5,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_total": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "text_all": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "text_any": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "transport": {
+   "n": 38,
+   "passed": 38,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "variants": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  }
+ },
+ "facts": {
+  "stated": 223,
+  "correct": 223,
+  "wrong": 0,
+  "invented": 0
+ },
+ "time_s": {
+  "answer_p50": 2.716,
+  "answer_p90": 11.919,
+  "first_work_event_p50": 0.365,
+  "first_work_event_p90": 2.778,
+  "n_turns": 61
+ },
+ "per_dialog": {
+  "tokens_in_mean": 41326.2632,
+  "tokens_in_p90": 102577.9,
+  "tokens_out_mean": 800.6842,
+  "tokens_out_p90": 2070.5,
+  "cost_rub_mean": 0.1048,
+  "cost_rub_p90": 0.266,
+  "llm_calls_mean": 2.0263,
+  "turns_mean": 1.6053
+ },
+ "llm_calls_per_turn": 1.2623,
+ "totals": {
+  "tokens_in": 1570398,
+  "tokens_out": 30426,
+  "cost_rub": 3.9808,
+  "llm_calls": 77,
+  "tokens_cached": 1376571
+ },
+ "turns_by_model_calls": {
+  "0": 26,
+  "1": 11,
+  "2+": 24
+ },
+ "turns_by_path": {
+  "code_analog": 2,
+  "fast_choice": 10,
+  "fast_kb": 1,
+  "fast_not_in_feed": 2,
+  "fast_tender": 2,
+  "fast_terms": 1,
+  "multi": 24,
+  "one_call": 11,
+  "spec": 6,
+  "spec_kp": 2
+ },
+ "turns_with_prefetch": 27,
+ "turns_degraded": 0,
+ "cost_per_dialog": {
+  "rub": 0.1048,
+  "usd": 0.001273,
+  "usd_rub": 82.313
+ },
+ "closed_without_manager_share": 0.763,
+ "agent_fallbacks": 0,
+ "kp_share": 0.131579,
+ "real": {
+  "n": 0,
+  "counts": {
+   "offer": 0,
+   "kb": 0,
+   "question": 0,
+   "handoff_rule": 0,
+   "handoff_other": 0,
+   "other": 0
+  },
+  "codes": {},
+  "closed": 0
+ },
+ "handoffs_by_code": {
+  "checker_fallback": 1,
+  "no_price": 2,
+  "not_in_catalog": 2,
+  "special_terms": 2,
+  "tender": 2
+ },
+ "failed": [
+  {
+   "case_id": "j12-100940-astra-voronezh",
+   "suite": "jury12",
+   "checks": [
+    "forbid_offer_any",
+    "forbid_text"
+   ]
+  },
+  {
+   "case_id": "j12-kb-102264-key-lost-no-question",
+   "suite": "jury12",
+   "checks": [
+    "first_text_none"
+   ]
+  },
+  {
+   "case_id": "j12-102168-kontinent-install-kit-not-on-request",
+   "suite": "jury12",
+   "checks": [
+    "forbid_text"
+   ]
+  },
+  {
+   "case_id": "j12-drweb-desktop-suite-workstations",
+   "suite": "jury12",
+   "checks": [
+    "forbid_text"
+   ]
+  }
+ ],
+ "step_split": null
+}

@@ -1,0 +1,260 @@
+{
+ "schema": 1,
+ "id": "giga_w11_jury11_2026-11-27",
+ "source_jsonl": "giga_w11_jury11_2026-11-27.jsonl",
+ "model": "GigaChat-2-Max",
+ "provider": "gigachat",
+ "date": "2026-11-27T02:38:37+00:00",
+ "commit": "a712f8f",
+ "mode": "auto",
+ "settings": {},
+ "simulated_client": {
+  "by_rule": {
+   "fallback": 1,
+   "first": 14,
+   "script": 2,
+   "slots": 7
+  },
+  "kind": "rules only"
+ },
+ "n_dialogs": 14,
+ "passed": 11,
+ "pass_rate": 0.786,
+ "pass_by_suite": {
+  "jury11": {
+   "n": 14,
+   "passed": 11
+  }
+ },
+ "pass_by_kind": {
+  "clarify_then_offer|offer": {
+   "n": 2,
+   "passed": 2
+  },
+  "clarify|clarify_then_offer|handoff|kb|offer": {
+   "n": 1,
+   "passed": 0
+  },
+  "clarify|clarify_then_offer|handoff|offer": {
+   "n": 6,
+   "passed": 5
+  },
+  "clarify|clarify_then_offer|offer": {
+   "n": 1,
+   "passed": 0
+  },
+  "handoff": {
+   "n": 2,
+   "passed": 2
+  },
+  "handoff|spec": {
+   "n": 1,
+   "passed": 1
+  },
+  "spec": {
+   "n": 1,
+   "passed": 1
+  }
+ },
+ "pass_by_check": {
+  "facts": {
+   "n": 14,
+   "passed": 14,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "first_text_any": {
+   "n": 2,
+   "passed": 1,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "first_text_none": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_card_title": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_text": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_code": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_expected": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kind": {
+   "n": 14,
+   "passed": 12,
+   "failed": 2,
+   "not_checkable": 0
+  },
+  "max_card_total": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_prompt_leak": {
+   "n": 14,
+   "passed": 14,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "offer_quantity": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "questions_before_offer": {
+   "n": 10,
+   "passed": 10,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_feed": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_rows": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_table": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "text_any": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "transport": {
+   "n": 14,
+   "passed": 14,
+   "failed": 0,
+   "not_checkable": 0
+  }
+ },
+ "facts": {
+  "stated": 33,
+  "correct": 33,
+  "wrong": 0,
+  "invented": 0
+ },
+ "time_s": {
+  "answer_p50": 3.147,
+  "answer_p90": 9.347,
+  "first_work_event_p50": 0.508,
+  "first_work_event_p90": 3.746,
+  "n_turns": 24
+ },
+ "per_dialog": {
+  "tokens_in_mean": 41191.2143,
+  "tokens_in_p90": 98671.0,
+  "tokens_out_mean": 236.7857,
+  "tokens_out_p90": 604.9,
+  "cost_rub_mean": 3.5721,
+  "cost_rub_p90": 7.264,
+  "llm_calls_mean": 3.2143,
+  "turns_mean": 1.7143
+ },
+ "llm_calls_per_turn": 1.875,
+ "totals": {
+  "tokens_in": 576677,
+  "tokens_out": 3315,
+  "cost_rub": 50.0091,
+  "llm_calls": 45,
+  "tokens_cached": 503055
+ },
+ "turns_by_model_calls": {
+  "0": 4,
+  "1": 5,
+  "2+": 15
+ },
+ "turns_by_path": {
+  "fast_complaint": 1,
+  "fast_tender": 1,
+  "multi": 15,
+  "one_call": 5,
+  "spec": 1,
+  "spec_tender": 1
+ },
+ "turns_with_prefetch": 7,
+ "turns_degraded": 0,
+ "cost_per_dialog": {
+  "rub": 3.5721,
+  "usd": 0.043397,
+  "usd_rub": 82.313
+ },
+ "closed_without_manager_share": 0.571,
+ "agent_fallbacks": 0,
+ "kp_share": 0.0,
+ "real": {
+  "n": 0,
+  "counts": {
+   "offer": 0,
+   "kb": 0,
+   "question": 0,
+   "handoff_rule": 0,
+   "handoff_other": 0,
+   "other": 0
+  },
+  "codes": {},
+  "closed": 0
+ },
+ "handoffs_by_code": {
+  "client_request": 2,
+  "no_price": 1,
+  "not_in_catalog": 1,
+  "tender": 2
+ },
+ "failed": [
+  {
+   "case_id": "j11-102967-discount-two-seats",
+   "suite": "jury11",
+   "checks": [
+    "kind"
+   ]
+  },
+  {
+   "case_id": "j11-coupon-line-needs-a-card",
+   "suite": "jury11",
+   "checks": [
+    "kind"
+   ]
+  },
+  {
+   "case_id": "j11-kes-perpetual-absent",
+   "suite": "jury11",
+   "checks": [
+    "first_text_any"
+   ]
+  }
+ ],
+ "step_split": null
+}

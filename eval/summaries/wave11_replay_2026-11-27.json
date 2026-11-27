@@ -1,0 +1,284 @@
+{
+ "schema": 1,
+ "id": "wave11_replay_2026-11-27",
+ "source_jsonl": "wave11_replay_2026-11-27.jsonl",
+ "model": "anthropic/claude-haiku-5.5",
+ "provider": "openrouter",
+ "date": "2026-11-27T01:39:38+00:00",
+ "commit": "a712f8f515a9",
+ "mode": "auto",
+ "settings": {},
+ "simulated_client": {
+  "by_rule": {
+   "first": 31,
+   "slots": 16
+  },
+  "kind": "rules only"
+ },
+ "n_dialogs": 31,
+ "passed": 25,
+ "pass_rate": 0.806,
+ "pass_by_suite": {
+  "replay": {
+   "n": 31,
+   "passed": 25
+  }
+ },
+ "pass_by_kind": {
+  "clarify_then_offer|offer": {
+   "n": 1,
+   "passed": 0
+  },
+  "clarify|clarify_then_offer|handoff": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify|clarify_then_offer|handoff|kb|offer": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify|clarify_then_offer|handoff|offer": {
+   "n": 13,
+   "passed": 9
+  },
+  "clarify|clarify_then_offer|handoff|offer|spec": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify|clarify_then_offer|kb|offer": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify|clarify_then_offer|offer": {
+   "n": 6,
+   "passed": 5
+  },
+  "clarify|handoff": {
+   "n": 2,
+   "passed": 2
+  },
+  "clarify|handoff|kb": {
+   "n": 2,
+   "passed": 2
+  },
+  "handoff": {
+   "n": 3,
+   "passed": 3
+  }
+ },
+ "pass_by_check": {
+  "expected_line": {
+   "n": 4,
+   "passed": 3,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "facts": {
+   "n": 31,
+   "passed": 31,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "first_text_none": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_card_title": {
+   "n": 2,
+   "passed": 1,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "forbid_handoff_code": {
+   "n": 9,
+   "passed": 7,
+   "failed": 2,
+   "not_checkable": 0
+  },
+  "forbid_offer_any": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_text": {
+   "n": 16,
+   "passed": 16,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_code": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_expected": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kind": {
+   "n": 31,
+   "passed": 28,
+   "failed": 3,
+   "not_checkable": 0
+  },
+  "kp_pdf_t0": {
+   "n": 2,
+   "passed": 1,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "max_card_total": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_prompt_leak": {
+   "n": 31,
+   "passed": 31,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "questions_before_offer": {
+   "n": 24,
+   "passed": 23,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "transport": {
+   "n": 31,
+   "passed": 31,
+   "failed": 0,
+   "not_checkable": 0
+  }
+ },
+ "facts": {
+  "stated": 106,
+  "correct": 106,
+  "wrong": 0,
+  "invented": 0
+ },
+ "time_s": {
+  "answer_p50": 8.354,
+  "answer_p90": 11.839,
+  "first_work_event_p50": 0.588,
+  "first_work_event_p90": 3.222,
+  "n_turns": 47
+ },
+ "per_dialog": {
+  "tokens_in_mean": 73513.6129,
+  "tokens_in_p90": 132928.0,
+  "tokens_out_mean": 1480.2258,
+  "tokens_out_p90": 2663.0,
+  "cost_rub_mean": 0.1835,
+  "cost_rub_p90": 0.356,
+  "llm_calls_mean": 3.6774,
+  "turns_mean": 1.5161
+ },
+ "llm_calls_per_turn": 2.4255,
+ "totals": {
+  "tokens_in": 2278922,
+  "tokens_out": 45887,
+  "cost_rub": 5.6879,
+  "llm_calls": 114,
+  "tokens_cached": 2019279
+ },
+ "turns_by_model_calls": {
+  "0": 5,
+  "1": 3,
+  "2+": 39
+ },
+ "turns_by_path": {
+  "deadline_code": 2,
+  "fast_edition": 1,
+  "fast_kb": 1,
+  "fast_no_price_line": 1,
+  "fast_not_in_feed": 2,
+  "multi": 37,
+  "one_call": 3
+ },
+ "turns_with_prefetch": 28,
+ "turns_degraded": 0,
+ "cost_per_dialog": {
+  "rub": 0.1835,
+  "usd": 0.002229,
+  "usd_rub": 82.313
+ },
+ "closed_without_manager_share": 0.548,
+ "agent_fallbacks": 0,
+ "kp_share": 0.064516,
+ "real": {
+  "n": 0,
+  "counts": {
+   "offer": 0,
+   "kb": 0,
+   "question": 0,
+   "handoff_rule": 0,
+   "handoff_other": 0,
+   "other": 0
+  },
+  "codes": {},
+  "closed": 0
+ },
+ "handoffs_by_code": {
+  "client_request": 1,
+  "low_confidence": 2,
+  "no_price": 6,
+  "not_in_catalog": 3,
+  "not_in_feed": 2
+ },
+ "failed": [
+  {
+   "case_id": "rp-102883-office-2024-year-url",
+   "suite": "replay",
+   "checks": [
+    "expected_line",
+    "forbid_handoff_code",
+    "kind"
+   ]
+  },
+  {
+   "case_id": "rp-101045-continent-ap",
+   "suite": "replay",
+   "checks": [
+    "forbid_handoff_code",
+    "kind"
+   ]
+  },
+  {
+   "case_id": "rp-101836-drweb-academic-deadline",
+   "suite": "replay",
+   "checks": [
+    "kp_pdf_t0"
+   ]
+  },
+  {
+   "case_id": "rp-101074-ngate-client",
+   "suite": "replay",
+   "checks": [
+    "forbid_card_title"
+   ]
+  },
+  {
+   "case_id": "rp11-101153-contentreader-band",
+   "suite": "replay",
+   "checks": [
+    "kind"
+   ]
+  },
+  {
+   "case_id": "rp11-101607-masterpdf-band",
+   "suite": "replay",
+   "checks": [
+    "questions_before_offer"
+   ]
+  }
+ ],
+ "step_split": null
+}

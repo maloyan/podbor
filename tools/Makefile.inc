@@ -19,8 +19,21 @@
 # make docs ALLOW_SMALL=1         build from a partial run on purpose (never for the submit)
 # make summaries                  rebuild eval/summaries/*.json from the run JSONL (needs eval/runs/, not in git)
 USD_RUB ?= 82.3130
-SOURCE_RUN ?= wave8_2026-11-27
-SOURCE_META ?= eval/last_run.json
+SOURCE_RUN ?= w12_all_2026-11-27
+SOURCE_META ?= eval/runs/report_w12_all.md
+# Runs of the other suites, one stem each (table «Наборы проверок» of README.md reads them). Each stem has
+# eval/runs/<stem>.jsonl and eval/runs/report_<report name>.md. An empty value = no run of that suite.
+# The w12 runs ran on the working tree that became commit ca305af (their reports print the parent, fb4fa44).
+W12_COMMIT ?= ca305af
+SUITE_JURY ?=wave11_jury_2026-11-27
+SUITE_JURY10 ?= wave11_jury10_2026-11-27
+SUITE_JURY11 ?= wave11_jury11_2026-11-27
+SUITE_JURY12 ?= w12_jury12_2026-11-27
+SUITE_SPEC ?= wave11_spec_2026-11-27
+SUITE_REPLAY ?= wave11_replay_2026-11-27
+# GigaChat-2-Max on the code of commit a712f8f: one JSONL per suite, summary = eval/summaries/giga_w11_<suite>.json
+GIGA_COMMIT ?= a712f8f
+GIGA_SUITES ?= all jury jury10 jury11 spec attacks
 RUN ?= eval/summaries/$(SOURCE_RUN).json
 RUN_ARGS = --run $(RUN) $(if $(ALLOW_SMALL),--allow-small,)
 COST_ARGS ?= --skip-preset yandexgpt-lite --skip-preset gigachat-lite \
@@ -48,8 +61,17 @@ BENCH_SET1 = --setting simulated_client=rules --setting concurrency=3 --setting 
 BENCH_SET2 = --setting simulated_client=rules --setting concurrency=3 --setting LLM_CALL_TIMEOUT_S=40 \
 	--setting TURN_DEADLINE_S=80 --setting LLM_REASONING=off
 summaries:
-	uv run python tools/summarize_run.py eval/runs/$(SOURCE_RUN).jsonl --keep-meta --summary $(SOURCE_META) \
-		--eval-usd-rub $(USD_RUB) --out eval/summaries/$(SOURCE_RUN).json
+	uv run python tools/summarize_run.py eval/runs/$(SOURCE_RUN).jsonl --report $(SOURCE_META) \
+		--commit $(W12_COMMIT) --eval-usd-rub $(USD_RUB) --out eval/summaries/$(SOURCE_RUN).json
+	uv run python tools/summarize_run.py eval/runs/wave11_all_2026-11-27.jsonl --summary eval/last_run.json \
+		--eval-usd-rub $(USD_RUB) --out eval/summaries/wave11_all_2026-11-27.json
+	for s in $(SUITE_JURY) $(SUITE_JURY10) $(SUITE_JURY11) $(SUITE_JURY12) $(SUITE_SPEC) $(SUITE_REPLAY); do \
+		c=""; case $$s in w12_*) c="--commit $(W12_COMMIT)";; esac; \
+		uv run python tools/summarize_run.py eval/runs/$$s.jsonl --report eval/runs/report_$${s%_2026-11-27}.md $$c \
+		--eval-usd-rub $(USD_RUB) --out eval/summaries/$$s.json || exit 1; done
+	for t in $(GIGA_SUITES); do uv run python tools/summarize_run.py eval/runs/giga_w11_$${t}_2026-11-27.jsonl \
+		--report eval/runs/report_giga_w11_$$t.md --provider gigachat --commit $(GIGA_COMMIT) \
+		--eval-usd-rub $(USD_RUB) --out eval/summaries/giga_w11_$${t}_2026-11-27.json || exit 1; done
 	uv run python tools/summarize_run.py eval/runs/wave8_jury_haiku_2026-11-27.jsonl --keep-meta \
 		--report eval/runs/report_jury_haiku_w8.md --eval-usd-rub $(USD_RUB) \
 		--out eval/summaries/wave8_jury_haiku_2026-11-27.json

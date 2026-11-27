@@ -218,6 +218,8 @@ def turn_calls(recs: list[dict]) -> dict:
     logged = False  # runs before the code prefetch did not log `path` and `prefetch`: then both stay None
     for rec in recs:
         for t in rec.get("transcript") or []:
+            if t.get("t_answer_ms") is None and not t.get("done"):
+                continue  # a turn the server refused (for example HTTP 413): no answer time, no model call
             d = t.get("done") or {}
             u = d.get("usage") or {}
             k = int(u.get("calls") or 0)

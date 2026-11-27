@@ -1,0 +1,13 @@
+{
+ "what": "one run of python -m app.catalog.refresh on the live feed (download, ingest, checks, atomic swap)",
+ "measured": "2026-11-27",
+ "label": "измерено 27.11.2026",
+ "feed_url": "https://store.softline.ru/feeds/Mindbox.yml.gz",
+ "download_s": 1.6,
+ "download_mb": 291.6,
+ "ingest_and_checks_s": 43.6,
+ "peak_memory_mb": 242,
+ "peak_memory_approx": true,
+ "price_changes_one_day": 22362,
+ "source": "run log of the refresh on 2026-11-27 (the build of the scheduler); one run, not a series"
+}

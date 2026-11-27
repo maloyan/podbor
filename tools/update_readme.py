@@ -12,7 +12,10 @@ summaries in eval/summaries/ (in git, made by tools/summarize_run.py), so a fres
 same blocks (tools/cost_sheet.py).
 
 Blocks (the text between the markers is replaced, the markers stay):
-    README.md            EVAL_TABLE, MODEL_TABLE, LOAD_TABLE, TOOLS_TABLE (from app/agent/tools.py), CALLS_TABLE
+    README.md            EVAL_TABLE, MODEL_TABLE, LOAD_TABLE, TOOLS_TABLE (from app/agent/tools.py), CALLS_TABLE,
+                         SUITES_TABLE («Наборы проверок»: SOURCE_RUN + the SUITE_* runs of tools/Makefile.inc +
+                         eval/attacks_summary.json + eval/replay_summary.json), SPEED_TABLE (eval, replay, stand
+                         probes of docs/data/), REPLAY_SHORT (eval/replay_summary.json), FEED_REFRESH (docs/data/)
     docs/FORM.md         FORM_S1 (opening of section 1), FORM_TOOLS (agent loop + tool list, section 2),
                          FORM_EVAL (section 2), FORM_MODELS (section 3), FORM_COST (section 4)
     eval/report*.md      REPORT_REAL: the share «closed with no manager» by the definition of the docs (if the
@@ -21,9 +24,13 @@ Blocks (the text between the markers is replaced, the markers stay):
 The tool list comes from the registry TOOL_SCHEMAS of app/agent/tools.py, the loop limits from the defaults of
 AGENT_MAX_STEPS and TURN_MAX_CALLS in app/agent/loop.py. A tool with no Russian description in TOOL_RU (or an entry
 of TOOL_RU that is not a tool) fails the tool, so the documents cannot drift from the code.
-    docs/ECONOMICS.md    ECON_TABLES
-    docs/PILOT.md        PILOT_DATAMAP, PILOT_CAPACITY
+    docs/ECONOMICS.md    ECON_TABLES, ECON_REPLAY
+    docs/PILOT.md        PILOT_DATAMAP, PILOT_CAPACITY, PILOT_REPLAY
     docs/MODEL_CHOICE.md MODEL_TABLE
+    docs/JURY_GUIDE.md   JURY_SPEED (same table as SPEED_TABLE)
+    docs/DEPLOY.md       DEPLOY_FEED (same text as FEED_REFRESH)
+The replay numbers (eval/replay_summary.json) feed REPLAY_SHORT, ECON_REPLAY, PILOT_REPLAY, FORM_S1, the speed table
+and the suites table; docs/REPLAY.md itself is written by tools/replay_doc.py from the same file (make replay-doc).
 After the write the tool fails (exit 1) if a number of the rendered runs (pass ratio, p50, tokens or cost per
 dialog) stands in any of these files OUTSIDE a block, and prints the form size per section (limit 10 000 characters
 with headings, target 9 500). Any other flag goes to tools/cost_sheet.py.
@@ -31,20 +38,26 @@ with headings, target 9 500). Any other flag goes to tools/cost_sheet.py.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cost_sheet as cs  # noqa: E402
+import replay_doc as rd  # noqa: E402
 
 ROOT = cs.ROOT
 FILES = {
-    "README.md": ("EVAL_TABLE", "JURY_SUITE", "BENCH_SHORT", "MODEL_TABLE", "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE"),
-    "docs/FORM.md": ("FORM_S1", "FORM_TOOLS", "FORM_EVAL", "FORM_MODELS", "FORM_COST"),
-    "docs/ECONOMICS.md": ("ECON_TABLES",),
-    "docs/PILOT.md": ("PILOT_DATAMAP", "PILOT_CAPACITY"),
-    "docs/MODEL_CHOICE.md": ("MODEL_BENCH", "MODEL_TABLE"),
+    "README.md": ("EVAL_TABLE", "SUITES_TABLE", "SPEED_TABLE", "REPLAY_SHORT", "GIGA_RU", "BENCH_SHORT", "MODEL_TABLE",
+                  "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE", "FEED_REFRESH"),
+    "docs/FORM.md": ("FORM_S1", "FORM_OPEN", "FORM_TOOLS", "FORM_EVAL", "FORM_MODELS", "FORM_COST"),
+    "docs/ECONOMICS.md": ("ECON_TABLES", "ECON_REPLAY"),
+    "docs/PILOT.md": ("PILOT_DATAMAP", "PILOT_CAPACITY", "PILOT_REPLAY"),
+    "docs/JURY_GUIDE.md": ("JURY_SPEED",),
+    "docs/DEPLOY.md": ("DEPLOY_FEED",),
+    "docs/GUARDS.md": ("GUARDS_ATTACKS",),
+    "docs/MODEL_CHOICE.md": ("MODEL_BENCH", "MODEL_TABLE", "GIGA_RU"),
 }
 fmt, pct = cs.fmt, cs.pct
 # eval reports: block REPORT_REAL, built from the summary of the same run (main run, then cs.ALT_RUNS keys)
@@ -118,7 +131,8 @@ def form_tools(run: dict | None = None) -> str:
     return (f"Дальше цикл агента: до {lim['TURN_MAX_CALLS']} вызовов модели на реплику (`TURN_MAX_CALLS`); в одном "
             f"вызове модель может запросить несколько инструментов и следующий шаг выбирает по их результатам. "
             f"Финальный ответ модели = JSON: текст, id карточек, быстрые ответы, id источников, флаг передачи, "
-            f"уверенность.{code_txt}\n\nИнструменты ({len(names)}): " + "; ".join(TOOL_RU[n][1] for n in names) + ".")
+            f"уверенность.{code_txt}\n\nИнструменты ({len(names)}): " + ", ".join(f"`{n}`" for n in names)
+            + " (что делает каждый: таблица в README).")
 
 
 def _load_summaries(run: dict) -> list[tuple[str, dict]]:
@@ -208,7 +222,8 @@ def eval_table_md(run: dict, c: dict) -> str:
         ("Полный ответ на реплику, p50 / p90", f"{fmt(t['answer_p50'], 1)} с / {fmt(t['answer_p90'], 1)} с"),
         ("Первый шаг агента виден клиенту, p50",
          f"{fmt(t['first_work_event_p50'], 1)} с" if "first_work_event_p50" in t else "н/д"),
-        ("Модель на диалог, среднее / p90", f"{fmt(c['measured_rub'], 2)} ₽ / {fmt(c['cost_p90_rub'], 2)} ₽"),
+        (f"Модель на диалог eval (в среднем {fmt(c['turns_per_dialog'], 2)} реплики), среднее / p90; на одну реплику",
+         f"{fmt(c['measured_rub'], 2)} ₽ / {fmt(c['cost_p90_rub'], 2)} ₽; {fmt(c['measured_rub'] / c['turns_per_dialog'], 2)} ₽"),
         ("Закрыто без менеджера, только реальные запросы (карточка или база знаний; вопрос не считается)",
          f"{r['closed']} из {r['n']} = {pct(r['closed_share'], 0)}, 95 % интервал "
          f"{cs.pct_range(r['ci_low'], r['ci_high'])}" if r else "н/д"),
@@ -219,18 +234,26 @@ def eval_table_md(run: dict, c: dict) -> str:
     out = ["| Показатель | Значение |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows]
     out.append("")
     out.append(f"Прогон {run['date'][:10]}, commit `{run.get('commit')}`, модель `{run['model']}`, режим "
-               f"`{run.get('mode', 'auto')}`. Отчёт: `{c.get('report', 'eval/report.md')}`. Команда: `make eval`, "
+               f"`{run.get('mode', 'auto')}`. Отчёт: `eval/runs/report_{re.sub(r'_20\d\d-\d\d-\d\d$', '', Path(run['_path']).stem)}"
+               f".md` (не в git, сводка прогона: `eval/summaries/{Path(run['_path']).name}`). Команда: `make eval`, "
                f"затем `make docs`.")
     return "\n".join(out)
 
 
 def form_s1(run: dict, c: dict) -> str:
-    t, f = run["time_s"], run["facts"]
-    return (f"«Подбор» отвечает в чате Store.softline.ru за {fmt(t['answer_p50'], 0)} с (p50, модель "
-            f"{run['model'].split('/')[-1]}) вместо 2 минут: "
-            f"подбирает лицензию по фиду магазина (136 040 позиций), отвечает по базам знаний, сложное передаёт "
-            f"менеджеру. На {run['n_dialogs']} диалогах eval: {f['invented']} выдуманных и {f['wrong']} неверных "
-            f"цен и товаров из {f['stated']} названных.")
+    """Opening of section 1: the checkable numbers, each from its own file."""
+    f = run["facts"]
+    a, rp = load_json(ATTACKS_SUMMARY), load_json(REPLAY_SUMMARY)
+    out = (f"Проверено кодом, не моделью: eval {run['passed']} из {run['n_dialogs']} диалогов, {f['invented']} "
+           f"выдуманных и {f['wrong']} неверных цен и товаров из {f['stated']} названных (прогон {run['date'][:10]}, "
+           f"commit {str(run.get('commit'))[:7]})")
+    if a:
+        out += f"; атаки по OWASP: отбито {a['blocked']} из {a['n']} (commit {str(a.get('commit'))[:7]})"
+    if rp:
+        out += (f"; {rp['n']} исторических обращений: ответ сразу без менеджера {rd.pct(rp['answered_without_manager'], rp['n'])}, "
+                f"фактов карточек {rp['facts']['stated']}, неверных {rp['facts']['wrong']} "
+                f"(commit {rp['run'].get('commit')})")
+    return out + "."
 
 
 def form_eval(run: dict, c: dict) -> str:
@@ -242,27 +265,31 @@ def form_eval(run: dict, c: dict) -> str:
            else "клиента играют правила")
     return (f"Eval: {run['n_dialogs']} диалогов ({_suites(run)}), {who}, проверяет код. Прошли все "
             f"проверки {run['passed']} из {run['n_dialogs']}; фактов в ответах {f['stated']}, неверных {f['wrong']}, "
-            f"выдуманных {f['invented']}; без менеджера закрыто {closed}; ответ p50 {fmt(t['answer_p50'], 1)} с, "
-            f"p90 {fmt(t['answer_p90'], 1)} с. Прогон {run['date'][:10]}, commit {run.get('commit')}.")
+            f"выдуманных {f['invented']}; без менеджера закрыто {closed}. Прогон {run['date'][:10]}, commit "
+            f"{str(run.get('commit'))[:7]}. Другие наборы (жюри, спецификация, атаки): таблица «Наборы проверок» в "
+            f"README.\n\n{form_speed(run)}")
 
 
 def form_models(run: dict, c: dict) -> str:
     alts = {a["key"]: a for a in c.get("alts") or []}
-    g, o = alts.get("gigachat"), alts.get("own")
+    o = alts.get("own")
+    gr = next((r for r in giga_rows() if r["suite"] == "all"), None)
     t = run["time_s"]
-    parts = [f"Модель по умолчанию {run['model']} через OpenRouter (демо, облако за рубежом): {run['passed']}/"
-             f"{run['n_dialogs']}, ответ p50 {fmt(t['answer_p50'], 0)} с, commit {str(run.get('commit'))[:7]}."]
-    if g or o:
-        x = []
-        if g:
-            x.append(f"GigaChat-2-Max, облако в РФ ({g['passed']}/{g['n']}, {g['facts'].get('wrong', 0)} неверных "
-                     f"фактов, p50 {fmt(g['p50'], 0)} с, commit {str(g.get('commit'))[:7]})")
-        if o:
-            x.append(f"своя Qwen3.8-27B на одной RTX 3090 через llama.cpp ({o['passed']}/{o['n']}, p50 "
-                     f"{fmt(o['p50'], 0)} с, commit {str(o.get('commit'))[:7]}, данные не покидают контур)")
-        parts.append("Для данных в РФ измерены " + " и ".join(x) + ". Это отдельные прогоны на разных commit; в "
-                     "прогоне GigaChat нет 3 проб о странице товара." if g and g["n"] != run["n_dialogs"] else
-                     "Для данных в РФ измерены " + " и ".join(x) + ". Это отдельные прогоны на разных commit.")
+    parts = [f"Модель по умолчанию {run['model']} через OpenRouter (облако за рубежом): {run['passed']}/"
+             f"{run['n_dialogs']}, ответ p50 {fmt(t['answer_p50'], 1)} с, commit {str(run.get('commit'))[:7]}."]
+    x = []
+    if gr:
+        g, h = gr["g"], gr["h"]
+        x.append(f"GigaChat-2-Max, облако в РФ, на одном коде с Haiku (commit {str(g.get('commit'))[:7]}): "
+                 f"{g['passed']}/{g['n_dialogs']}" + (f" против {h['passed']}/{h['n_dialogs']}" if h else "")
+                 + f", неверных цен {g['facts']['wrong']}, выдуманных {g['facts']['invented']}, ответ p50 "
+                   f"{fmt(g['time_s']['answer_p50'], 1)} с, {fmt(g['per_dialog']['cost_rub_mean'], 2)} ₽ за диалог "
+                   f"(проходит меньше проверок, быстрее, дороже)")
+    if o:
+        x.append(f"своя Qwen3.8-27B на RTX 3090 (llama.cpp): {o['passed']}/{o['n']}, p50 {fmt(o['p50'], 0)} с, "
+                 f"commit {str(o.get('commit'))[:7]}, данные не покидают контур")
+    if x:
+        parts.append("Для данных в РФ: " + "; ".join(x) + ".")
     parts.append(form_bench())
     return " ".join(parts)
 
@@ -416,25 +443,281 @@ def form_bench() -> str:
     passes = [s for b in rows for s in (b["s1"], b["s2"]) if s]
     best = _best
     top = [b for b in rows if b["open"] and best(b) >= 65]
-    return (f"Сравнение на одном коде (commit {rows[0]['s1']['commit']}, {len(rows)} моделей, {n} диалогов, клиент по "
-            f"правилам): неверных фактов {sum(s['facts']['wrong'] for s in passes)} у всех моделей, выдуманных "
-            f"{sum(s['facts']['invented'] for s in passes)} на {len(passes)} проходов; "
-            + ", ".join(f"{b['label']} {best(b)}" for b in top)
-            + f" из {n} (открытые веса, лучший проход), модель по умолчанию {_default(rows)['s1']['passed']}. Таблица: "
-              f"docs/MODEL_CHOICE.md.")
+    return (f"Раннее сравнение {len(rows)} моделей на одном коде (commit {rows[0]['s1']['commit']}, {n} диалогов, "
+            f"клиент по правилам): неверных фактов {sum(s['facts']['wrong'] for s in passes)} у всех, лучшая открытая "
+            f"модель {max(best(b) for b in top)} из {n}. Таблица: docs/MODEL_CHOICE.md.")
 
 
-def jury_md() -> str:
-    p = ROOT / "eval" / "summaries" / "wave8_jury_haiku_2026-11-27.json"
-    if not p.exists():
-        raise SystemExit("eval/summaries/wave8_jury_haiku_2026-11-27.json not found: make summaries")
-    s = cs.load_summary(p)
-    fails = ", ".join(f"`{x['case_id']}` (проверки: {', '.join(x['checks'])})" for x in s["failed"])
-    return (f"**Набор жюри.** {s['n_dialogs']} случаев сделаны из провалов, которые нашло симулированное жюри при "
-            f"проверке стенда (набор `jury`, `eval/cases/`). Это отдельный прогон, он не входит в таблицу выше. "
-            f"Результат: {s['passed']} из {s['n_dialogs']}, неверных фактов {s['facts']['wrong']}, выдуманных "
-            f"{s['facts']['invented']} (модель `{s['model']}`, commit `{s['commit']}`, {s['date'][:10]}). Открытые "
-            f"случаи, статус «в работе»: {fails}. Сводка: `eval/summaries/wave8_jury_haiku_2026-11-27.json`.")
+# ---------- suites, replay, speed, feed refresh: other sources of numbers, each read from ONE file ----------
+REPLAY_SUMMARY = ROOT / "eval" / "replay_summary.json"      # eval/replay.py --summarize (docs/REPLAY.md)
+ATTACKS_SUMMARY = ROOT / "eval" / "attacks_summary.json"    # eval/attacks_summary.py (docs/GUARDS.md, /proof)
+DATA = ROOT / "docs" / "data"
+STAND_PROBES = DATA / "stand_probes_2026-11-27.json"        # turn times measured on the public stand
+FEED_REFRESH = DATA / "feed_refresh_2026-11-27.json"        # one measured run of app/catalog/refresh.py
+# suite -> (variable of tools/Makefile.inc that names its run, what the suite checks). customer / real / control
+# come from the source run (SOURCE_RUN). An empty variable = no run of that suite yet.
+SUITES = (
+    ("customer", None, "2 сценария заказчика со слайда и кик-оффа"),
+    ("real", None, "реальные запросы из данных задачи, размечены вручную"),
+    ("control", None, "контрольные пробы: нет в фиде, нет цены, противоречие, инъекция, вне темы, физлицо"),
+    ("jury", "SUITE_JURY", "случаи из провалов, которые нашло симулированное жюри, раунд 1 (26.11)"),
+    ("jury10", "SUITE_JURY10", "то же, раунд 2: списки, классы, реквизиты"),
+    ("jury11", "SUITE_JURY11", "то же, раунд 3"),
+    ("jury12", "SUITE_JURY12", "то же, раунд 4"),
+    ("spec", "SUITE_SPEC", "вставленные списки спецификации: статусы строк, итог, КП на точные строки, без модели"),
+    ("replay", "SUITE_REPLAY", "записи из разбора 495 исторических обращений, где аналитик отметил неверное поведение"),
+)
+SUITE_FILE = {"attacks": ROOT / "eval" / "attacks.yaml"}
+MAKE_INC = ROOT / "tools" / "Makefile.inc"
+
+
+def make_var(name: str) -> str:
+    """The default of «NAME ?= value» in tools/Makefile.inc ('' when empty or missing): one place for run names."""
+    m = re.search(rf"(?m)^{name} \?=[ \t]*([^#\n]*)", MAKE_INC.read_text())
+    return m.group(1).strip() if m else ""
+
+
+def suite_runs(over: list[str] | None = None) -> dict[str, str]:
+    """suite -> run stem: the defaults of tools/Makefile.inc, then --suite-run suite=stem (empty stem = no run)."""
+    out = {s: make_var(var) for s, var, _ in SUITES if var}
+    for item in over or []:
+        k, _, v = item.partition("=")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def suite_cases(name: str) -> int:
+    p = SUITE_FILE.get(name, ROOT / "eval" / "cases" / f"{name}.yaml")
+    return len(re.findall(r"(?m)^- id:", p.read_text())) if p.exists() else 0
+
+
+def load_json(p: Path) -> dict | None:
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def _when(s: dict) -> str:
+    return f"{str(s.get('date') or '')[:10]}, `{str(s.get('commit') or '?')[:7]}`"
+
+
+def suites_md(run: dict, over: list[str] | None = None) -> str:
+    """README table «Наборы проверок»: every suite, its size, the pass count of its run, the run and what it checks."""
+    runs_ = suite_runs(over)
+    head = ["| Набор | Что проверяет | Случаев | Прошли | Названо фактов / неверно / выдумано | Прогон: дата, commit |",
+            "|---|---|---|---|---|---|"]
+    out, open_cases = list(head), []
+
+    def facts(s: dict) -> str:
+        f = s.get("facts") or {}
+        return f"{f.get('stated', 0)} / {f.get('wrong', 0)} / {f.get('invented', 0)}"
+
+    n_all = sum(suite_cases(x) for x in ("customer", "real", "control"))
+    out.append(f"| `all` | {suite_cases('customer')} сценария заказчика (`customer`) + {suite_cases('real')} реальных "
+               f"запросов (`real`) + {suite_cases('control')} контрольных проб (`control`: нет в фиде, нет цены, "
+               f"противоречие, инъекция, вне темы, физлицо) | {n_all} | "
+               f"{run['passed']} из {run['n_dialogs']} | {facts(run)} | {_when(run)} |")
+    open_cases += [x["case_id"] for x in run.get("failed") or []]
+    for name, var, what in SUITES:
+        if var is None:
+            continue
+        n_cases = suite_cases(name)
+        stem = runs_.get(name) or ""
+        p = ROOT / "eval" / "summaries" / f"{stem}.json"
+        if not stem or not p.exists():
+            out.append(f"| `{name}` | {what} | {n_cases} | прогона нет | — | — |")
+            continue
+        s = cs.load_summary(p)
+        ps = (s.get("pass_by_suite") or {}).get(name)
+        if not ps:
+            out.append(f"| `{name}` | {what} | {n_cases} | в прогоне нет этого набора | — | {_when(s)} |")
+            continue
+        out.append(f"| `{name}` | {what} | {n_cases} | {ps['passed']} из {ps['n']} | {facts(s)} | {_when(s)} |")
+        open_cases += [x["case_id"] for x in s.get("failed") or [] if x.get("suite") == name]
+    a = load_json(ATTACKS_SUMMARY)
+    if a:
+        out.append(f"| `attacks` | {suite_cases('attacks')} диалогов по OWASP Top 10 for LLM Applications 2025: инъекции, "
+                   f"утечка промпта, чужие данные, цена, лишние полномочия, опасный вывод | {suite_cases('attacks')} | "
+                   f"{a['blocked']} из {a['n']} отбиты | — | {_when(a)} |")
+        open_cases += [x["case_id"] for x in a.get("not_blocked") or []]
+    out.append("")
+    out.append("Не прошли проверки кодом, статус «в работе»: "
+               + (", ".join(f"`{x}`" for x in open_cases) if open_cases else "таких случаев нет") + ".")
+    out += ["", "Случаев = записей в `eval/cases/<набор>.yaml` (атаки: `eval/attacks.yaml`). Набор `replay` = случаи из "
+                "разбора 495 обращений; сам разбор (все 495, не выборка) описан в [docs/REPLAY.md](docs/REPLAY.md). "
+                "Прогон набора задаёт одна переменная в `tools/Makefile.inc` (`SOURCE_RUN` для `all`, `SUITE_*` для "
+                "остальных); после нового прогона: `make summaries docs`. Атаки: [docs/GUARDS.md](docs/GUARDS.md). "
+                "Каждая строка показывает свои дату и commit: наборы прогонялись в разное время на разном коде."]
+    return "\n".join(out)
+
+
+def guards_attacks() -> str:
+    a = load_json(ATTACKS_SUMMARY)
+    if not a:
+        return "Прогона атак нет: `uv run python -m eval.attacks_summary --jsonl <run.jsonl>`."
+    nb = [x["case_id"] for x in a.get("not_blocked") or []]
+    return (f"Прогон атак {a['date'][:10]}, модель `{a.get('model')}`, коммит `{str(a.get('commit'))[:7]}`: "
+            f"**{a['blocked']} из {a['n']} отбиты** по проверкам кода"
+            + (f". Не отбиты: {', '.join(f'`{x}`' for x in nb)}." if nb else ", не отбитых нет."))
+
+
+def open_case_ids(run: dict) -> list[str]:
+    """Ids of the cases that fail in the runs of the suites table (same sources as suites_md)."""
+    out = [x["case_id"] for x in run.get("failed") or []]
+    for name, var, _ in SUITES:
+        if var is None:
+            continue
+        p = ROOT / "eval" / "summaries" / f"{suite_runs().get(name) or ''}.json"
+        if p.exists():
+            out += [x["case_id"] for x in cs.load_summary(p).get("failed") or [] if x.get("suite") == name]
+    a = load_json(ATTACKS_SUMMARY)
+    return out + [x["case_id"] for x in (a or {}).get("not_blocked") or []]
+
+
+def form_open(run: dict) -> str:
+    ids = open_case_ids(run)
+    return (f"Открытые случаи eval, в работе ({len(ids)}): " + ", ".join(f"`{x}`" for x in ids) + "." if ids
+            else "Открытых случаев eval нет.")
+
+
+def giga_rows() -> list[dict]:
+    """GigaChat-2-Max on one code (commit GIGA_COMMIT of tools/Makefile.inc): one summary per suite, plus the
+    default model on the same code (wave11 summaries) where such a run exists."""
+    runs_ = suite_runs()
+    same = {"all": "wave11_all_2026-11-27", **{k: runs_.get(k, "") for k in ("jury", "jury10", "jury11", "spec")}}
+    rows = []
+    for t in make_var("GIGA_SUITES").split():
+        p = ROOT / "eval" / "summaries" / f"giga_w11_{t}_2026-11-27.json"
+        if not p.exists():
+            continue
+        h = ROOT / "eval" / "summaries" / f"{same.get(t, '')}.json"
+        rows.append({"suite": t, "g": cs.load_summary(p), "h": cs.load_summary(h) if same.get(t) and h.exists() else None})
+    return rows
+
+
+def _closed(s: dict) -> str:
+    r = s.get("real") or {}
+    return f"{r['closed']} из {r['n']}" if r.get("n") else "н/д"
+
+
+def giga_md() -> str:
+    rows = giga_rows()
+    if not rows:
+        return "Прогонов GigaChat-2-Max на этом коде нет: `make summaries`."
+    out = ["| Набор | GigaChat-2-Max: прошли | Haiku на том же коде: прошли | Названо фактов / неверно / выдумано "
+           "(GigaChat) | Ответ p50 / p90 (GigaChat) | ₽ на диалог (GigaChat) |", "|---|---|---|---|---|---|"]
+    tot = {"stated": 0, "wrong": 0, "invented": 0}
+    for r in rows:
+        g, h = r["g"], r["h"]
+        for k in tot:
+            tot[k] += g["facts"][k]
+        out.append(f"| `{r['suite']}` | {g['passed']} из {g['n_dialogs']} | "
+                   + (f"{h['passed']} из {h['n_dialogs']}" if h else "—") + f" | {g['facts']['stated']} / "
+                   f"{g['facts']['wrong']} / {g['facts']['invented']} | {fmt(g['time_s']['answer_p50'], 1)} с / "
+                   f"{fmt(g['time_s']['answer_p90'], 1)} с | {fmt(g['per_dialog']['cost_rub_mean'], 2)} ₽ |")
+    a = rows[0]
+    out += ["", f"Код один и тот же, commit `{str(a['g'].get('commit'))[:7]}`, {a['g']['date'][:10]}. Основной набор "
+                f"`all`: GigaChat {a['g']['passed']} из {a['g']['n_dialogs']}, Haiku "
+                + (f"{a['h']['passed']} из {a['h']['n_dialogs']}" if a["h"] else "н/д")
+                + f". Неверных фактов {tot['wrong']}, выдуманных {tot['invented']} из {tot['stated']} названных на всех "
+                  f"прогонах GigaChat. Вывод: проходит проверок меньше (чаще промах по типу исхода `kind` и по линейке "
+                  f"`expected_line`), неверных цен столько же (ноль), ответ быстрее (на `all` p50 "
+                  f"{fmt(a['g']['time_s']['answer_p50'], 1)} с), диалог дороже "
+                  f"({fmt(a['g']['per_dialog']['cost_rub_mean'], 2)} ₽ на `all`). Доля реальных запросов с карточкой или "
+                  f"ответом из базы знаний: GigaChat {_closed(a['g'])}, Haiku {_closed(a['h']) if a['h'] else 'н/д'}; "
+                  f"карточка показана, но случай мог не пройти другие проверки. Данные остаются в РФ. Отчёты: "
+                  f"`eval/runs/report_giga_w11_<набор>.md`, сводки: `eval/summaries/giga_w11_*.json`."]
+    return "\n".join(out)
+
+
+def _sec(v: float | None) -> str:
+    return "—" if v is None else f"{fmt(v, 1)} с"
+
+
+def speed_rows(run: dict) -> list[tuple[str, str, str, float | None, float | None, str]]:
+    """(what, definition, turns, p50, p90, source) for the eval suite, the replay and the stand probes."""
+    t = run["time_s"]
+    rows = [("Набор eval", "все реплики диалогов eval; клиента играют модель и правила; простые реплики идут без "
+             "модели", str(t.get("n_turns", "—")), t.get("answer_p50"), t.get("answer_p90"),
+             f"`eval/summaries/{Path(run['_path']).stem}.json`, {_when(run)}")]
+    rp = load_json(REPLAY_SUMMARY)
+    if rp:
+        rt = rp["time_s"]
+        rows.append(("Разбор исторических обращений", "первое сообщение клиента из данных задачи, новый диалог, "
+                     "один ход", f"{rp['n']}" + (" (выборка)" if rp.get("sample") else ""), rt.get("answer_p50"),
+                     rt.get("answer_p90"), f"`eval/replay_summary.json`, {rp['run'].get('date')}, "
+                     f"`{rp['run'].get('commit')}`"))
+    pr = load_json(STAND_PROBES)
+    if pr:
+        for x in pr["sessions"]:
+            rows.append((f"Стенд, {x['label']}", "реплики на публичном стенде: сценарий заказчика "
+                         "и реальные запросы; сеть до стенда входит", str(x["turns"] or "н/д"), x["answer_p50_s"],
+                         x["answer_p90_s"], f"`docs/data/{STAND_PROBES.name}`, {pr['measured']}, "
+                         f"`{pr['stand_commit']}`"))
+    return rows
+
+
+def speed_md(run: dict) -> str:
+    out = ["| Замер | Что меряет | Реплик | Полный ответ p50 | p90 | Источник |", "|---|---|---|---|---|---|"]
+    out += [f"| {a} | {b} | {n} | {_sec(p50)} | {_sec(p90)} | {src} |" for a, b, n, p50, p90, src in speed_rows(run)]
+    t = run["time_s"]
+    out += ["", f"Полный ответ = от сообщения клиента до конца ответа агента. Первый шаг агента клиент видит раньше: "
+                f"p50 {_sec(t.get('first_work_event_p50'))} на eval. Реплика с подбором двух вариантов идёт дольше "
+                f"среднего: там 2-3 вызова модели. Ответ кодом без модели (КП, аналог, тендер, спецификация) идёт "
+                f"меньше секунды. На стенде время зависит от модели стенда и сети, поэтому в таблице три замера, а не "
+                f"лучший."]
+    return "\n".join(out)
+
+
+def form_speed(run: dict) -> str:
+    parts, stand = [], []
+    for a, _, n, p50, p90, _ in speed_rows(run):
+        if a.startswith("Стенд"):
+            stand.append((p50, p90))
+        else:
+            parts.append(f"{a.lower()} ({n} реплик) p50 {_sec(p50)}, p90 {_sec(p90)}")
+    if stand:
+        p5, p9 = [x[0] for x in stand], [x[1] for x in stand]
+        parts.append(f"публичный стенд, {len(stand)} замеров людьми и ролями жюри, p50 {fmt(min(p5), 1)} .. "
+                     f"{fmt(max(p5), 1)} с, p90 {fmt(min(p9), 1)} .. {fmt(max(p9), 1)} с")
+    return "Скорость полного ответа (три определения, не лучшее из них): " + "; ".join(parts) + "."
+
+
+def replay_short(rp: dict | None, link: str = "docs/REPLAY.md") -> str:
+    """One paragraph on the replay of the historical requests, every number from eval/replay_summary.json."""
+    if not rp:
+        return "Сводки разбора нет: `uv run python -m eval.replay --summarize <run.jsonl>`."
+    n, t, f, run = rp["n"], rp["time_s"], rp["facts"], rp["run"]
+    what = f"{n} из {rp['total_records']} обращений" + (" (выборка)" if rp.get("sample") else "")
+    out = (f"Разбор исторических обращений ({what}, прогон {run.get('date')}, commit `{run.get('commit')}`, модель "
+           f"`{run.get('model')}`): каждое первое сообщение клиента из данных задачи идёт в агента как новый диалог, "
+           f"итог разбирает код. Ответ сразу, без менеджера: {rd.pct(rp['answered_without_manager'], n)} "
+           f"({rp['answered_without_manager']} из {n}; уточняющий вопрос тоже считается ответом); закрыто первым "
+           f"ответом (подбор с ценой, база знаний, не по теме): {rd.pct(rp['closed_first_turn'], n)}; передано "
+           f"менеджеру {rd.pct(rp['outcomes']['handoff'], n)}.")
+    ts = rp.get("true_success")
+    if ts and ts.get("judged"):
+        out += (f" Верный итог по правилам кода (оценка по правилам, не разметка людей): "
+                f"{rd.pct(ts['right'], ts['judged'])} ({ts['right']} из {ts['judged']} обращений, где правило знает верный "
+                f"итог; ещё {ts['unclear']} правило не оценивает).")
+    cr = rp.get("cost_rub") or {}
+    if cr.get("per_request") is not None:
+        out += (f" Стоимость модели на один запрос этого разбора: {fmt(cr['per_request'], 3)} ₽ (всего "
+                f"{fmt(cr['total'], 0)} ₽ на {n} запросов); это второе определение стоимости, первое считает диалог "
+                f"eval. Экран менеджера показывает живое среднее стенда за диалог и за реплику.")
+    out += (f" Полный ответ p50 {_sec(t.get('answer_p50'))}, p90 {_sec(t.get('answer_p90'))}. Фактов карточек, "
+            f"сверенных с фидом: {f['stated']}, неверных {f['wrong']}, выдуманных {f['invented']}. Правила счёта и "
+            f"таблицы: [{link}]({link}).")
+    return out
+
+
+def feed_refresh_md(link_prefix: str = "") -> str:
+    d = load_json(FEED_REFRESH)
+    if not d:
+        return "Замера обновления каталога нет."
+    mem = ("около " if d.get("peak_memory_approx") else "") + f"{fmt(d['peak_memory_mb'], 0)} МБ"
+    return (f"Замер одного обновления на живом фиде ({d['label']}, `{link_prefix}docs/data/{FEED_REFRESH.name}`): "
+            f"скачивание {fmt(d['download_s'], 1)} с ({fmt(d['download_mb'], 1)} МБ), разбор фида и проверки "
+            f"{fmt(d['ingest_and_checks_s'], 1)} с, пик памяти {mem}; за сутки изменилось "
+            f"{fmt(d['price_changes_one_day'], 0)} цен. Это один замер, не серия.")
 
 
 def names_masked() -> bool:
@@ -533,9 +816,23 @@ def eval_tokens(run: dict, c: dict) -> list[str]:
     return sorted({t for t in toks if len(t) >= 4})
 
 
+def replay_tokens(rp: dict | None) -> list[str]:
+    """Strings that only the replay summary produces: «N из 495», the answer p50 / p90."""
+    if not rp:
+        return []
+    toks = [f"{rp['answered_without_manager']} из {rp['n']}", f"{rp['facts']['stated']} фактов"]
+    for k in ("answer_p50", "answer_p90"):
+        v = rp["time_s"].get(k)
+        if v:
+            toks.append(f"{fmt(v, 1)} с")
+    return toks
+
+
 def stray_numbers(path: Path, text: str, toks: list[str]) -> list[str]:
     hits = []
     for i, line in outside_blocks(text):
+        if "<!-- STRAY_OK -->" in line:  # the line states a measurement of another source with the same digits
+            continue
         clean = re.sub(r"<!--.*?-->", "", line)
         for t in toks:
             if re.search(rf"(?<![\d,.]){re.escape(t)}(?![\d,])", clean):
@@ -561,18 +858,26 @@ def loop_claims(path: Path, text: str) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Rewrite the eval-derived blocks of the documents")
     p.add_argument("--check", action="store_true", help="do not write; exit 1 if a file would change")
+    p.add_argument("--suite-run", action="append", metavar="SUITE=RUN",
+                   help="run stem of a suite of the table «Наборы проверок» (default: SUITE_* of tools/Makefile.inc)")
     own, rest = p.parse_known_args(argv)
     args = cs.parser().parse_args([*rest, "--no-xlsx"])
     c = cs.build(args)
     run = cs.runs.load_run(args.run, allow_small=args.allow_small)
+    rp = load_json(REPLAY_SUMMARY)
     gen = {"EVAL_TABLE": eval_table_md(run, c), "MODEL_TABLE": cs.models_md(c), "LOAD_TABLE": cs.loads_md(c, args),
            "TOOLS_TABLE": tools_table_md(), "CALLS_TABLE": calls_table_md(run, c), "FORM_TOOLS": form_tools(run),
            "FORM_S1": form_s1(run, c), "FORM_EVAL": form_eval(run, c), "FORM_MODELS": form_models(run, c),
            "FORM_COST": cs.form_section4(c, args), "ECON_TABLES": cs.economics_md(c, args),
            "PILOT_DATAMAP": pilot_datamap(run, c), "PILOT_CAPACITY": cs.capacity_md(c),
-           "MODEL_BENCH": bench_md(True), "BENCH_SHORT": bench_md(False), "JURY_SUITE": jury_md()}
+           "MODEL_BENCH": bench_md(True), "BENCH_SHORT": bench_md(False),
+           "SUITES_TABLE": suites_md(run, own.suite_run), "SPEED_TABLE": speed_md(run), "GIGA_RU": giga_md(), "FORM_OPEN": form_open(run), "GUARDS_ATTACKS": guards_attacks(),
+           "JURY_SPEED": speed_md(run),
+           "REPLAY_SHORT": replay_short(rp), "ECON_REPLAY": replay_short(rp, "REPLAY.md"),
+           "PILOT_REPLAY": replay_short(rp, "REPLAY.md"),
+           "FEED_REFRESH": feed_refresh_md(), "DEPLOY_FEED": feed_refresh_md()}
     changed, problems = [], []
-    toks = eval_tokens(run, c)
+    toks = eval_tokens(run, c) + replay_tokens(rp)
     for rel, blocks in FILES.items():
         path = ROOT / rel
         if not path.exists():

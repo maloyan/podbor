@@ -111,7 +111,7 @@ RHO_TARGET = 0.5         # target GPU load in the busiest hour; at 0.5 the mean 
 
 ALT_RUNS = (
     {"key": "gigachat", "label": "GigaChat-2-Max", "contour": "облако в РФ (Сбер)",
-     "report": "eval/runs/report_w7_gigachat.md", "summary": "eval/summaries/wave7_gigachat_2026-11-27.json",
+     "report": "eval/runs/report_giga_w11_all.md", "summary": "eval/summaries/giga_w11_all_2026-11-27.json",
      "price": "прайс 650 ₽ за 1 млн токенов с НДС, кэш не оплачивается", "cost": "tokens"},
     {"key": "own", "label": "Qwen3.8-27B Q4, 1 × RTX 3090", "contour": "свой контур (llama.cpp)",
      "report": "eval/report_selfhosted.md", "summary": "eval/summaries/selfhosted_2026-11-26.json",
@@ -1127,12 +1127,13 @@ def form_section4(c: dict, args) -> str:
     h = human(c, **_hkw(args))
     hy = half_year(c)
     r = c.get("real")
-    t = c.get("time_s") or {}
     model = c["model"].split("/")[-1]
     p1 = (f"Основной случай: {OWNER_REQUESTS} обращений за полгода ({ORG_SRC}), около {fmt(A, 0)} в месяц. Единица: "
-          f"1 диалог клиента. Модель {model}: {fmt(c['measured_rub'], 2)} ₽ за диалог по счётчику usage провайдера, "
-          f"с кэшем промпта (по прайсу {fmt(c['list_rub'], 2)} ₽), за полгода {rub(hy['default'])}; организатор назвал "
-          f"допустимыми «5-7 тыс на полгода».")
+          f"1 диалог клиента. Модель {model}: {fmt(c['measured_rub'], 2)} ₽ за диалог eval (в среднем "
+          f"{fmt(c['turns_per_dialog'], 1)} реплики, {fmt(c['measured_rub'] / c['turns_per_dialog'], 2)} ₽ за реплику) "
+          f"по счётчику usage провайдера, с кэшем промпта (по прайсу {fmt(c['list_rub'], 2)} ₽), за полгода "
+          f"{rub(hy['default'])}; организатор назвал допустимыми «5-7 тыс на полгода». Экран менеджера показывает "
+          f"живое среднее стенда за диалог и за реплику: там диалоги длиннее, поэтому за диалог больше.")
     rf = []
     if g:
         rf.append(f"GigaChat-2-Max {fmt(g['per_dialog'][A], 2)} ₽ за диалог ({rub(hy['gigachat'])} за полгода)")
@@ -1149,10 +1150,11 @@ def form_section4(c: dict, args) -> str:
            f"часов за полгода, агент освобождает {fmt(125 * c['closed_share'], 0)}-{fmt(250 * c['closed_share'], 0)} "
            f"из них. Деньгами при A "
            f"он почти не окупается ({rub(d['low'][A]['net'])} / {rub(d['high'][A]['net'])} в месяц); его ценность — "
-           f"ответ за {fmt(t.get('answer_p50', 0), 0)} с ({model}, p50) вместо 2 минут и круглосуточно. При B "
-           f"({fmt(B, 0)} в месяц, карточка) окупаются все контуры, при C ({fmt(C, 0)}, слайд) эффект "
-           f"{rub(min(x['low'][C]['net'] for x in cs_.values()))} .. {rub(max(x['high'][C]['net'] for x in cs_.values()))} "
-           f"в месяц.")
+           f"ответ за секунды вместо 2 минут (три замера скорости: раздел 2) и круглосуточно. При B "
+           f"({fmt(B, 0)} в месяц, карточка) окупаются все контуры, при C ({fmt(C, 0)}, слайд) эффект модели по "
+           f"умолчанию {rub(d['low'][C]['net'])} .. {rub(d['high'][C]['net'])} в месяц"
+           + (f", контура GigaChat {rub(g['low'][C]['net'])} .. {rub(g['high'][C]['net'])}" if g else "")
+           + " (те же числа: README и docs/ECONOMICS.md).")
     p3 = (f"Токены в день A / B / C: {' / '.join(tok(k[L]['tin_day']) for L in Ls)}. Час человека "
           f"{fmt(h['low']['hourly'], 0)}-{fmt(h['high']['hourly'], 0)} ₽: наше допущение по вакансиям, заказчик "
           f"подставит свою ставку (tools/cost_sheet.py --rate). Формулы и источники цен: docs/ECONOMICS.md.")

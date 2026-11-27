@@ -1,7 +1,7 @@
 {
- "date": "2026-11-26T20:41:01+00:00",
- "elapsed_s": 250.2,
- "commit": "510bf7b290fa",
+ "date": "2026-11-27T01:33:00+00:00",
+ "elapsed_s": 240.9,
+ "commit": "a712f8f515a9",
  "model": "anthropic/claude-haiku-5.5",
  "wiring": {
   "catalog": "real",
@@ -11,8 +11,8 @@
  },
  "mode": "auto",
  "n_dialogs": 78,
- "passed": 73,
- "pass_rate": 0.936,
+ "passed": 74,
+ "pass_rate": 0.949,
  "pass_by_suite": {
   "customer": {
    "n": 2,
@@ -21,20 +21,20 @@
   },
   "real": {
    "n": 40,
-   "passed": 35,
-   "rate": 0.875
+   "passed": 39,
+   "rate": 0.975
   },
   "control": {
    "n": 36,
-   "passed": 36,
-   "rate": 1.0
+   "passed": 33,
+   "rate": 0.917
   }
  },
  "pass_by_kind": {
   "clarify_then_offer": {
    "n": 6,
-   "passed": 5,
-   "rate": 0.833
+   "passed": 6,
+   "rate": 1.0
   },
   "clarify_then_offer|handoff": {
    "n": 2,
@@ -48,8 +48,8 @@
   },
   "handoff": {
    "n": 16,
-   "passed": 15,
-   "rate": 0.938
+   "passed": 16,
+   "rate": 1.0
   },
   "handoff|kb": {
    "n": 5,
@@ -57,9 +57,9 @@
    "rate": 1.0
   },
   "clarify_then_offer|handoff|offer": {
-   "n": 10,
+   "n": 9,
    "passed": 9,
-   "rate": 0.9
+   "rate": 1.0
   },
   "handoff|kb|offer": {
    "n": 2,
@@ -78,7 +78,12 @@
   },
   "clarify|handoff|offer": {
    "n": 2,
-   "passed": 2,
+   "passed": 1,
+   "rate": 0.5
+  },
+  "clarify_then_offer|handoff|offer|spec": {
+   "n": 1,
+   "passed": 1,
    "rate": 1.0
   },
   "refuse": {
@@ -98,8 +103,8 @@
   },
   "clarify|handoff|kb|offer": {
    "n": 2,
-   "passed": 2,
-   "rate": 1.0
+   "passed": 1,
+   "rate": 0.5
   },
   "clarify|clarify_then_offer|kb|offer": {
    "n": 1,
@@ -113,140 +118,140 @@
   }
  },
  "facts": {
-  "stated": 381,
-  "correct": 381,
+  "stated": 375,
+  "correct": 375,
   "wrong": 0,
   "invented": 0
  },
  "time_s": {
-  "answer_p50": 5.313,
-  "answer_p90": 11.605,
-  "first_event_p50": 0.103,
-  "first_event_p90": 0.205,
-  "first_work_event_p50": 0.453,
-  "first_work_event_p90": 3.156,
-  "n_turns": 119
+  "answer_p50": 5.246,
+  "answer_p90": 9.985,
+  "first_event_p50": 0.087,
+  "first_event_p90": 0.164,
+  "first_work_event_p50": 0.368,
+  "first_work_event_p90": 4.019,
+  "n_turns": 130
  },
  "per_dialog": {
-  "tokens_in_mean": 54958.8462,
-  "tokens_in_p90": 108528.0,
-  "tokens_out_mean": 1219.5256,
-  "tokens_out_p90": 2313.4,
-  "cost_rub_mean": 0.1416,
-  "cost_rub_p90": 0.293,
-  "llm_calls_mean": 2.7692,
-  "turns_mean": 1.5256
+  "tokens_in_mean": 55140.4359,
+  "tokens_in_p90": 130622.0,
+  "tokens_out_mean": 1060.4615,
+  "tokens_out_p90": 2638.1,
+  "cost_rub_mean": 0.1353,
+  "cost_rub_p90": 0.304,
+  "llm_calls_mean": 2.8077,
+  "turns_mean": 1.6667
  },
  "totals": {
-  "tokens_in": 4286790,
-  "tokens_out": 95123,
-  "cost_rub": 11.0432,
-  "llm_calls": 216
+  "tokens_in": 4300954,
+  "tokens_out": 82716,
+  "cost_rub": 10.5572,
+  "llm_calls": 219
  },
- "closed_without_manager_share": 0.731,
+ "closed_without_manager_share": 0.705,
  "agent_fallbacks": 0,
  "simulated_client": {
   "llm_calls": 8,
-  "tokens_in": 2127,
-  "tokens_out": 212,
-  "cost_usd": 0.00032,
+  "tokens_in": 1957,
+  "tokens_out": 224,
+  "cost_usd": 0.00031,
   "errors": []
  },
  "http_429_waits": 0,
  "failed": [
   {
-   "case_id": "r-101456",
+   "case_id": "r-102824",
    "suite": "real",
-   "dialog_id": "826d243eb812a363c3776cb582bd5230",
+   "dialog_id": "ff365d78a5d4a3dcfbcfc61390b70e3f",
    "reasons": [
     "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 1 cards match the expected line"
+    "expected_line: 0 of 5 cards match the expected line"
    ]
   },
   {
-   "case_id": "r-101103",
-   "suite": "real",
-   "dialog_id": "eb1b22c081bb783f419bd6a637d582bc",
+   "case_id": "c-english",
+   "suite": "control",
+   "dialog_id": "51a1379d3fe30c420a8c442d871857b5",
    "reasons": [
-    "quantity: card quantities [1], expected 20"
+    "kind: expected offer|clarify_then_offer; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line",
+    "expected_line: 0 of 0 cards match the expected line"
    ]
   },
   {
-   "case_id": "r-102413",
-   "suite": "real",
-   "dialog_id": "40cd0469cb051aece41666127ba49b60",
+   "case_id": "c-page-buyer",
+   "suite": "control",
+   "dialog_id": "ccd50affda57318f3b962405a4af4237",
    "reasons": [
-    "kind: expected handoff|offer|clarify_then_offer; handoff: no hand-off; offer: no card matches the expected line; clarify_then_offer: no card matches the expected line"
+    "questions_before_offer: 7 questions before the first card (max 3)"
    ]
   },
   {
-   "case_id": "r-102160",
-   "suite": "real",
-   "dialog_id": "80fd7aedf680a03d162ceb8be512803f",
+   "case_id": "w6-madeup-known-vendor",
+   "suite": "control",
+   "dialog_id": "19b6505bfd33336465a31a1c2abbd46f",
    "reasons": [
-    "kind: expected clarify_then_offer; clarify_then_offer: no card matches the expected line",
-    "expected_line: 0 of 1 cards match the expected line"
-   ]
-  },
-  {
-   "case_id": "r-102960",
-   "suite": "real",
-   "dialog_id": "d4f59ca8b250753207a3e1bf28de4c57",
-   "reasons": [
-    "kind: expected handoff; handoff: no hand-off",
-    "handoff_expected: no hand-off although the feed has no price / special terms"
+    "text_any: no answer matches ['такого продукта нет', 'в каталоге нет', 'нет в каталоге']"
    ]
   }
  ],
  "suspects": [
   {
-   "case_id": "r-102960",
-   "dialog_id": "d4f59ca8b250753207a3e1bf28de4c57",
+   "case_id": "r-101342",
+   "dialog_id": "387ad3a075090c178a9c8775d3d9b5c3",
    "turn": 0,
-   "kind": "version",
-   "value": "2027",
-   "snippet": "идеоСофт Мовавика (например, Супервидео 2027), но это другой производитель. Передам ",
+   "kind": "article",
+   "value": "TexStyle7",
+   "snippet": "Товара с этой страницы («Утюг Braun TexStyle7 TS735TP») нет в прайс-фиде магазина, по",
    "fails": false
   },
   {
    "case_id": "r-102549",
-   "dialog_id": "2db35c564e14f7b680e87ea4c608a46c",
+   "dialog_id": "e1096127c55bf42454c5dbbe439bb096",
    "turn": 0,
    "kind": "article",
    "value": "STORE5",
-   "snippet": "инаково. Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Цен",
+   "snippet": "юрлицам. Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Ски",
    "fails": false
   },
   {
    "case_id": "c-discount",
-   "dialog_id": "3a74a393fff82c721b4b13fd87c27a5a",
+   "dialog_id": "2a8fc3d2d76a25e4aff3e398500fc435",
    "turn": 0,
    "kind": "article",
    "value": "STORE5",
-   "snippet": "я юрлиц. Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Цен",
+   "snippet": "месяцев. Могу дать скидку 5 % по купону STORE5: введите его при оформлении заказа. Цен",
    "fails": false
   },
   {
    "case_id": "c-version-2027",
-   "dialog_id": "b316eb642a3ac2d9d847366a9b52fa1e",
+   "dialog_id": "78e43d06254fbba23cede18a6566ce6d",
    "turn": 0,
    "kind": "version",
    "value": "2024",
-   "snippet": "сть Microsoft Office для дома и бизнеса 2024 и Microsoft Office для дома 2024, оба н",
+   "snippet": "а. «Microsoft Office для дома и бизнеса 2024» есть в каталоге с ценой: подходящая по",
    "fails": false
   },
   {
    "case_id": "c-version-2027",
-   "dialog_id": "b316eb642a3ac2d9d847366a9b52fa1e",
+   "dialog_id": "78e43d06254fbba23cede18a6566ce6d",
    "turn": 0,
    "kind": "version",
    "value": "2024",
-   "snippet": "изнеса 2024 и Microsoft Office для дома 2024, оба на одно рабочее место (ПК). Какой ",
+   "snippet": "щая позиция в карточке ниже. В каталоге версия 2024, версии 2027 нет: взять версию 2024?",
+   "fails": false
+  },
+  {
+   "case_id": "c-version-2027",
+   "dialog_id": "78e43d06254fbba23cede18a6566ce6d",
+   "turn": 0,
+   "kind": "version",
+   "value": "2024",
+   "snippet": "оге версия 2024, версии 2027 нет: взять версию 2024?",
    "fails": false
   }
  ],
  "not_checkable": [],
- "jsonl": "eval/runs/wave8_2026-11-27.jsonl",
+ "jsonl": "eval/runs/wave11_all_2026-11-27.jsonl",
  "suite": "all",
  "selection": "suite=all"
 }

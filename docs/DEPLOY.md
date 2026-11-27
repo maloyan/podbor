@@ -164,6 +164,10 @@ cp var/catalog.prev.sqlite var/catalog.sqlite.tmp && mv var/catalog.sqlite.tmp v
 
 Без Docker: `make refresh`.
 
+<!-- DEPLOY_FEED -->
+Замер одного обновления на живом фиде (измерено 27.11.2026, `docs/data/feed_refresh_2026-11-27.json`): скачивание 1,6 с (291,6 МБ), разбор фида и проверки 43,6 с, пик памяти около 242 МБ; за сутки изменилось 22 362 цен. Это один замер, не серия.
+<!-- /DEPLOY_FEED -->
+
 Стенд хакатона работает на фиде задачи от 25.11.2026, чтобы жюри видело данные задачи. Строку cron туда не добавляйте до итогов.
 
 ## 5. Оповещения
@@ -309,3 +313,28 @@ docker compose stop
 cp backup/dialogs-YYYY-MM-DD.sqlite var/dialogs.sqlite
 docker compose start
 ```
+
+## 10. Режимы и переменные окружения (значения по умолчанию из кода)
+
+Все переменные читает приложение при старте; после правки `.env` выполните `docker compose up -d`.
+
+| Переменная | По умолчанию | Что задаёт | Где в коде |
+|---|---|---|---|
+| `REVIEW_MODE` | `off` | режим «ответ проверяет менеджер»: `off`, `selective`, `all`; переключается и на экране менеджера | `app/api/review.py` |
+| `REVIEW_SLA_MIN` | 2 | сколько минут клиент видит «ответ проверяется» | `app/api/review.py` |
+| `REVIEW_AUTO_SEND_MIN` | 0 | черновик старше N минут уходит клиенту с пометкой; 0 = никогда | `app/api/review.py` |
+| `COPILOT_DRAFT` | `on` | черновик ответа менеджеру | `app/api/copilot.py` |
+| `COPILOT_EAGER` | `0` | `1` = черновик сразу при передаче | `app/api/copilot.py` |
+| `COPILOT_TIMEOUT_S` | 25 | срок черновика | `app/api/copilot.py` |
+| `CLAIM_TTL_MIN` | 30 | через сколько минут без действий «взят в работу» сгорает | `app/api/manager.py` |
+| `EVAL_CANDIDATES_DIR` | `var/eval_candidates` | куда экран менеджера кладёт случаи из «проблемных» диалогов | `app/api/mgr_tools.py` |
+| `FEED_REFRESH_EVERY_H` | 0 | обновлять каталог каждые N часов внутри приложения; 0 = выключено (cron из раздела 4 работает отдельно) | `app/api/catalog_ops.py` |
+| `FEED_URL` | `https://store.softline.ru/feeds/Mindbox.yml.gz` | адрес живого фида | `app/api/catalog_ops.py`, `app/catalog/refresh.py` |
+| `FEED_MIN_OFFERS`, `FEED_MIN_PRICED` | 50000, 20000 | проверка нового каталога: меньше = обновление отклонено | `app/api/catalog_ops.py` |
+| `FEED_TIMEOUT_S`, `FEED_REFRESH_TIMEOUT_S` | 300, 1800 | срок скачивания; срок всей команды обновления | `app/api/catalog_ops.py` |
+| `DEMO_DIALOGS_PATH`, `DEMO_AUTOSEED`, `DEMO_RESEED_MIN` | `var/demo_dialogs.sqlite`, 1, 30 | база демонстрационных диалогов для `/manager.html?demo=1`; автозаполнение; пересев через N минут | `app/api/demo.py`, `python -m app.api.seed_demo` |
+| `DAILY_BUDGET_RUB` | 0 | дневной предел расхода на модель в ₽ (день по Москве); 0 = выключено; сверх предела агент отвечает кодом | `app/api/budget.py` |
+| `MAX_MESSAGE_CHARS`, `SPEC_MESSAGE_CHARS` | 2000, 12000 | предел сообщения; предел для вставленного списка спецификации | `app/agent/spec.py` |
+| `DIALOG_RETENTION_DAYS` | 0 | срок хранения диалогов; 0 = не удалять | `app/api/purge.py` |
+
+Архив старых диалогов (скрыть из очередей и статистики, ничего не удаляя): `python -m app.api.archive_dialogs --before 2026-11-27T12:00 --dry-run`, затем без `--dry-run`; `--list` и `--undo` описаны в начале файла `app/api/archive_dialogs.py`. Демо-диалоги: `python -m app.api.seed_demo`.

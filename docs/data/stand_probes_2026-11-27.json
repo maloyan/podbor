@@ -1,0 +1,14 @@
+{
+ "what": "full answer time per chat turn, measured on the public stand by simulated jurors and check sessions of the team (scripted roles, the owner's scenario plus real requests from the task data)",
+ "measured": "2026-11-27",
+ "stand_commit": "6074010",
+ "stand_model": "anthropic/claude-haiku-5.5",
+ "sessions": [
+  {"label": "проверочная сессия 1", "turns": 37, "answer_p50_s": 5.9, "answer_p90_s": 13.5},
+  {"label": "проверочная сессия 2", "turns": 43, "answer_p50_s": 7.7, "answer_p90_s": 15.8},
+  {"label": "тестировщик жюри 1", "turns": null, "answer_p50_s": 4.3, "answer_p90_s": 11.8},
+  {"label": "тестировщик жюри 2", "turns": null, "answer_p50_s": 6.1, "answer_p90_s": 13.2},
+  {"label": "тестировщик жюри 3", "turns": null, "answer_p50_s": 7.4, "answer_p90_s": 13.6}
+ ],
+ "note": "times taken from the SSE stream at the client; network to the stand included; small samples; the number of turns of the three simulated-juror testers was not recorded (turns = null)"
+}
