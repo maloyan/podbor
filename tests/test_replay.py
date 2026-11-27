@@ -162,7 +162,7 @@ def test_summarize_numbers_without_catalog():
 def test_manager_tab_and_doc_blocks():
     h = (ROOT / "web" / "manager.html").read_text(encoding="utf-8")
     j = (ROOT / "web" / "manager.js").read_text(encoding="utf-8")
-    assert 'data-tab="replay"' in h and "Спрос и разбор 495 обращений" in h
+    assert 'data-tab="replay"' in h and "Спрос: 495 обращений" in h and "Спрос и разбор 495 обращений" in j
     assert "/api/manager/replay" in j and "выборка " in j and "текст обращений на стенде не хранится" in j
     for t in ("Спрашивают, а цены нет", "Спрашивают, а в каталоге нет", "Частые вопросы без ответа в базе знаний"):
         assert t in j
@@ -175,3 +175,105 @@ def test_manager_tab_and_doc_blocks():
     if rp.SUMMARY_PATH.exists():
         s = json.loads(rp.SUMMARY_PATH.read_text(encoding="utf-8"))
         assert replay_doc.render(doc, s) == doc, "docs/REPLAY.md is out of date: make replay-doc"
+
+
+# ---------------------------------------------------------------- 2026-11-27: honest classes, demand, reruns
+PARTIAL = "Точный ответ на этот вопрос даст оператор: нажмите «Позвать оператора», он ответит здесь. Или уточните."
+
+
+@pytest.mark.parametrize("r, want", [
+    (_r({"text": "Счёт придёт на почту. Вы оформляете на организацию?", "cards": [],
+         "sources": [{"id": "kb:get_invoice"}]}), ("question", None)),
+    (_r({"text": "Есть ли НДС? Да, цены с НДС.", "cards": [], "sources": [{"id": "kb:price_vat"}]}), ("kb", None)),
+    (_r({"text": PARTIAL, "cards": [], "quick_replies": ["Позвать оператора"], "confidence": "low"}),
+     ("timeout_fallback", None)),
+    (_r({"text": "Какой продукт нужен?", "cards": [], "confidence": "low"}, {"path": "multi", "usage": {"calls": 4}})
+     | {"t_answer_ms": 16010}, ("timeout_fallback", None)),
+    (_r({"text": "Какой срок нужен?", "cards": [], "confidence": "low"}, {"path": "deadline_code",
+                                                                       "usage": {"calls": 3}}) | {"t_answer_ms": 16010},
+     ("question", None)),
+    (_r({"text": "Сколько мест?", "cards": [], "confidence": "medium"}) | {"t_answer_ms": 16010}, ("question", None)),
+])
+def test_classify_honest_classes(r, want):
+    assert rp.classify(r) == want
+
+
+def test_row_outcome_reclassifies_old_rows():
+    base = {"cards": [], "path": "multi", "confidence": "medium", "t_answer_ms": 3000}
+    assert rp.row_outcome({**base, "outcome": "kb", "answer_text": "Ответ. Нужна помощь?"}) == "question"
+    assert rp.row_outcome({**base, "outcome": "kb", "answer_text": "Ответ."}) == "kb"
+    assert rp.row_outcome({**base, "outcome": "kb", "answer_text": "x" * 599 + "?", "ends_question": False}) == "kb"
+    assert rp.row_outcome({**base, "outcome": "kb", "answer_text": "x" * 600 + "?"}) == "kb"  # cut: end unknown
+    assert rp.row_outcome({**base, "outcome": "question", "answer_text": PARTIAL}) == "timeout_fallback"
+    assert rp.row_outcome({**base, "outcome": "question", "answer_text": "Сколько?", "confidence": "low",
+                           "t_answer_ms": 16011}) == "timeout_fallback"
+    assert rp.row_outcome({**base, "outcome": "handoff", "answer_text": PARTIAL}) == "handoff"
+    assert rp.row_outcome({**base, "outcome": "offer", "answer_text": PARTIAL}) == "offer"
+
+
+def test_step_args_keep_ids_only():
+    s = {"tool": "pick_offer", "args": {"line_id": "kaspersky/kes-std", "quantity": 20, "slots": {"x": 1}}}
+    assert rp.step_args(s) == {"line_id": "kaspersky/kes-std"}
+    assert rp.step_args({"tool": "catalog_search", "args": {"query": "ms power bi", "_by": "code"}}) == \
+        {"query": "ms power bi"}
+    assert rp.step_args({"tool": "catalog_search", "args": {"query": "что-то от модели"}}) == {}
+    assert rp.step_args({"tool": "handoff", "args": {"code": "no_price", "reason": "длинный текст"}}) == \
+        {"code": "no_price"}
+    row = {"steps": [{"tool": "catalog_search", "args": {"query": "power bi"}},
+                     {"tool": "line_variants", "args": {"line_id": "microsoft/power-bi: Power BI"}},
+                     {"tool": "price_offer", "args": {"offer_id": "42"}}], "cards": [{"offer_id": "7"}]}
+    assert rp.agent_ids(row) == {"lines": ["microsoft/power-bi"], "offers": ["42", "7"], "query": "power bi"}
+
+
+def _mini_catalog(path):
+    import sqlite3
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE lines (line_id TEXT, title TEXT, vendor TEXT, vendor_slug TEXT, n_offers INT, "
+                "n_priced INT)")
+    con.execute("CREATE TABLE offers (id TEXT, line_id TEXT, vendor TEXT, vendor_slug TEXT, price_num REAL, url TEXT)")
+    con.execute("INSERT INTO lines VALUES ('microsoft/sql-2017', 'SQL Server 2017', 'Microsoft', 'microsoft', 1, 1)")
+    con.execute("INSERT INTO lines VALUES ('microsoft/office-hb-2024', 'Office 2024', 'Microsoft', 'microsoft', 1, 1)")
+    con.execute("INSERT INTO offers VALUES ('2024', 'microsoft/sql-2017', 'Microsoft', 'microsoft', 100, "
+                "'https://store.softline.ru/microsoft/sql-server-2017-2024/')")
+    con.execute("INSERT INTO offers VALUES ('473582', 'microsoft/office-hb-2024', 'Microsoft', 'microsoft', 36584, "
+                "'https://store.softline.ru/microsoft/ep2-1-473582/')")
+    con.commit()
+    con.close()
+
+
+def test_page_url_year_is_not_an_offer_id(tmp_path):
+    db = tmp_path / "c.sqlite"
+    _mini_catalog(db)
+    cv = rp.CatalogView(db)
+    assert cv.offer_by_url("https://store.softline.ru/microsoft/microsoft-office-dlya-doma-i-biznesa-2024/") is None
+    assert cv.offer_by_url("https://store.softline.ru/microsoft/ep2-1-473582/")["offer_id"] == "473582"
+    assert cv.offer_by_url("https://store.softline.ru/microsoft/sql-server-2017-2024/")["offer_id"] == "2024"
+
+
+def test_ids_filter_and_compare(tmp_path):
+    f = tmp_path / "ids.txt"
+    f.write_text("101838\n102883, 100628", encoding="utf-8")
+    assert rp.parse_ids("1,2 3", None) == {"1", "2", "3"}
+    assert rp.parse_ids(None, str(f)) == {"101838", "102883", "100628"}
+    assert rp.parse_ids(None, None) == set()
+    old, new = tmp_path / "old.jsonl", tmp_path / "new.jsonl"
+    row = {"kind": "turn1", "cards": [], "path": "multi", "confidence": "medium", "t_answer_ms": 2000,
+           "answer_text": "Ответ."}
+    old.write_text("\n".join(json.dumps({**row, "record": k, "outcome": o}) for k, o in
+                             [("1", "question"), ("2", "handoff"), ("3", "kb"), ("4", "offer")]), encoding="utf-8")
+    new.write_text("\n".join(json.dumps({**row, "record": k, "outcome": o}) for k, o in
+                             [("1", "offer"), ("2", "handoff"), ("3", "offer"), ("4", "offer"), ("5", "kb")]),
+                   encoding="utf-8")
+    c = rp.compare_runs(old, new)
+    assert c["common"] == 4 and c["changed"] == 2
+    assert c["moves"] == {"question -> offer": 1, "kb -> offer": 1}
+    assert rp.compare_runs(old, new, {"1"})["changed"] == 1
+
+
+def test_summary_classes_and_no_oracle_without_catalog():
+    rows = _rows() + [{**_rows()[1], "record": "4", "outcome": "question", "answer_text": PARTIAL}]
+    recs = [rp.Record(i, "x", "", "вопрос") for i in ("1", "2", "3", "4")]
+    s = rp.summarize(rows, None, None, recs)
+    assert s["outcomes"]["timeout_fallback"] == 1
+    assert s["answered_without_manager"] == 2  # 4 records - 1 hand-off - 1 turn-cap fallback
+    assert s["true_success"] is None and s["classes"]["turn_cap_fallback"] == "timeout_fallback"

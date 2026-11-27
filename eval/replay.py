@@ -7,7 +7,11 @@ second client turn, and a summary with numbers and catalog names only.
     # 2. optional: one more client turn for the records that got a clarifying question (rule-based client, no model)
     uv run python -m eval.replay --base-url http://127.0.0.1:8096 --out eval/runs/replay_2026-11-27.jsonl --followup
     # 3. summary for git (numbers, record ids, codes, catalog names; never the request text)
-    uv run python -m eval.replay --summarize eval/runs/replay_2026-11-27.jsonl --out eval/replay_summary.json
+    uv run python -m eval.replay --summarize eval/runs/replay_2026-11-27.jsonl --out eval/replay_summary.json \
+        [--dialogs var/dialogs_replay.sqlite]   # tool args of an older run file (before args were kept)
+    # partial rerun of some records (appends rows; the last row of a record wins), then compare two runs
+    uv run python -m eval.replay --base-url ... --out eval/runs/replay_w10.jsonl --ids 101838,102883 [--ids-file f]
+    uv run python -m eval.replay --compare eval/runs/replay_w9.jsonl eval/runs/replay_w10.jsonl
 
 The run file holds dialog text and dialog keys: keep it under eval/runs/ or var/ (both gitignored).
 The summary is checked before the write (leak_problems): a string longer than 80 characters must be a catalog name,
@@ -39,7 +43,8 @@ SUMMARY_PATH = ROOT / "eval" / "replay_summary.json"
 CATALOG_DB = os.getenv("CATALOG_PATH", "var/catalog.sqlite")
 KB_ENTRIES = ROOT / "app" / "kb" / "entries.yaml"
 TOTAL_RECORDS = 495
-OUTCOMES = ("offer", "question", "kb", "handoff", "refusal", "unpriced_card", "degraded", "error", "other")
+OUTCOMES = ("offer", "question", "kb", "handoff", "refusal", "unpriced_card", "timeout_fallback", "degraded", "error",
+            "other")
 # answered in turn 1 with no person: the dialog is closed (offer, kb answer, refusal of an off-topic request)
 CLOSED = ("offer", "kb", "refusal")
 # rule-based second client turn (no model): the four slots a clarifying question usually asks for
@@ -48,6 +53,13 @@ FOLLOWUP_TEXT = "10 лицензий, новая покупка, срок 1 го
 MINUTES_PER_REQUEST = 30
 FIRST_ANSWER_WAIT_MIN = 2
 BIG_TOTAL = Decimal(1_000_000)
+# the turn deadline of the agent (app/agent/loop.py TURN_DEADLINE_S); an answer this close to it with no card and low
+# confidence is the generic fallback of the turn cap, not a clarifying question
+TURN_DEADLINE_MS = int(float(os.getenv("TURN_DEADLINE_S", "16")) * 1000)
+DEADLINE_MARGIN_MS = 300
+ANSWER_CUT = 600  # turn_row keeps this many characters of the answer text
+# step args kept in the run file: catalog ids and the product phrase of the code prefetch, nothing else
+STEP_ARG_KEYS = ("line_id", "offer_id", "code")
 LONG_STR = 80
 CHAT_RUN = 25
 
@@ -60,6 +72,34 @@ def _dec(x: Any) -> Decimal | None:
         return None
 
 
+def ends_with_question(text: str | None) -> bool:
+    """The answer ends with a question (its last sentence asks the client): the dialog stays open."""
+    return bool(re.search(r"\?[\s)»\"'.]*$", (text or "").strip()))
+
+
+def _partial_texts() -> tuple[str, ...]:
+    """The generic texts of the turn cap (app/agent/prompts.py), as the agent writes them."""
+    try:
+        from app.agent import prompts  # noqa: PLC0415
+        return tuple(t[:40] for t in (prompts.PARTIAL_TEXT_OPERATOR, prompts.PARTIAL_TEXT_OPERATOR_EN))
+    except Exception:  # noqa: BLE001  the summary works without the agent package
+        return ("Точный ответ на этот вопрос даст оператор",)
+
+
+def is_timeout_fallback(text: str | None, cards: list, path: str | None, confidence: str | None,
+                        t_answer_ms: int | None, deadline: bool = False) -> bool:
+    """The old generic fallback after the turn deadline or the step cap: no card, and either a «deadline» step or flag,
+    the generic operator text of the turn cap, or a low-confidence answer at the deadline. The new code answer of the
+    deadline (path `deadline_code`) is a real answer and is classified as usual."""
+    if cards or path == "deadline_code":
+        return False
+    if deadline or (path or "").startswith("deadline"):
+        return True
+    if (text or "").strip().startswith(_partial_texts()):
+        return True
+    return confidence == "low" and (t_answer_ms or 0) >= TURN_DEADLINE_MS - DEADLINE_MARGIN_MS
+
+
 def classify(r: dict) -> tuple[str, str | None]:
     """(outcome, hand-off code) of one turn from the SSE answer and done events; no text heuristics beyond «?»."""
     a = r.get("answer")
@@ -67,21 +107,54 @@ def classify(r: dict) -> tuple[str, str | None]:
         return "error", None
     if a.get("handoff"):
         return "handoff", a.get("handoff_code") or "unknown"
-    if (r.get("done") or {}).get("degraded"):
+    done = r.get("done") or {}
+    if done.get("degraded"):
         return "degraded", None
     cards = a.get("cards") or []
     if any((_dec(c.get("price")) or 0) > 0 for c in cards):
         return "offer", None
     if cards:
         return "unpriced_card", None
-    if any(str(s.get("id", "")).startswith(("kb:", "kbm:")) for s in a.get("sources") or []):
-        return "kb", None
     text = a.get("text") or ""
+    deadline = any(s.get("tool") == "deadline" for s in r.get("steps") or [])
+    if is_timeout_fallback(text, cards, done.get("path") or a.get("path"), a.get("confidence"), r.get("t_answer_ms"),
+                           deadline):
+        return "timeout_fallback", None
+    if any(str(s.get("id", "")).startswith(("kb:", "kbm:")) for s in a.get("sources") or []):
+        # a knowledge base answer that ends with a question is a clarifying question: the dialog is not closed
+        return ("question" if ends_with_question(text) else "kb"), None
     if "?" in text or a.get("quick_replies"):  # same order as eval/first_turn.py: a question keeps the dialog open
         return "question", None
     if REFUSAL_RE.search(text):
         return "refusal", None
     return "other", None
+
+
+def row_outcome(row: dict) -> str:
+    """The outcome of a run-file row under the rules of today: rows written before 2026-11-27 carry the old classes
+    (a kb answer ending with a question counted as «kb», the deadline fallback as «question»)."""
+    o = row.get("outcome")
+    if o in ("error", "handoff", "degraded", "offer", "unpriced_card", "timeout_fallback"):
+        return o
+    text = row.get("answer_text") or ""
+    if is_timeout_fallback(text, row.get("cards") or [], row.get("path"), row.get("confidence"),
+                           row.get("t_answer_ms"), bool(row.get("deadline"))):
+        return "timeout_fallback"
+    if o == "kb":
+        ends = row.get("ends_question")
+        if ends is None:  # older row: the text is cut at ANSWER_CUT characters, its end is known only when shorter
+            ends = len(text) < ANSWER_CUT and ends_with_question(text)
+        return "question" if ends else "kb"
+    return o or "other"
+
+
+def step_args(s: dict) -> dict:
+    """The catalog ids of a tool call (line_id, offer_id, a hand-off code) and the product phrase of a code search."""
+    a = s.get("args") if isinstance(s.get("args"), dict) else {}
+    out = {k: str(a[k])[:120] for k in STEP_ARG_KEYS if a.get(k) not in (None, "")}
+    if s.get("tool") == "catalog_search" and (a.get("_by") == "code" or s.get("by") == "code") and a.get("query"):
+        out["query"] = str(a["query"])[:120]
+    return out
 
 
 def path_class(done: dict | None) -> str:
@@ -99,9 +172,12 @@ def turn_row(rec: Record, r: dict, kind: str, sent: str) -> dict:
         "outcome": outcome, "handoff_code": code, "dialog_id": r.get("dialog_id"), "dialog_key": r.get("dialog_key"),
         "cards": a.get("cards") or [], "kp": bool(a.get("kp_url")),
         "sources": [{"id": s.get("id"), "title": s.get("title")} for s in a.get("sources") or []],
-        "steps": [{"tool": s.get("tool"), "by": s.get("by"), "result": str(s.get("result_summary") or "")[:120]}
+        "steps": [{"tool": s.get("tool"), "by": s.get("by"), "result": str(s.get("result_summary") or "")[:120],
+                   **({"args": step_args(s)} if step_args(s) else {})}
                   for s in r.get("steps") or []],
-        "answer_text": (a.get("text") or "")[:600], "confidence": a.get("confidence"),
+        "answer_text": (a.get("text") or "")[:ANSWER_CUT], "confidence": a.get("confidence"),
+        "ends_question": ends_with_question(a.get("text")),
+        "deadline": any(s.get("tool") == "deadline" for s in r.get("steps") or []),
         "t_first_ms": r.get("t_first_ms"), "t_first_step_ms": r.get("t_first_work_ms"),
         "t_answer_ms": r.get("t_answer_ms"), "t_total_ms": r.get("t_total_ms"),
         "calls": int(usage.get("calls") or 0), "tokens_in": int(usage.get("tokens_in") or 0),
@@ -178,7 +254,7 @@ async def run_replay(a: argparse.Namespace) -> int:
     from eval.client import ApiClient  # noqa: PLC0415
 
     out = Path(a.out)
-    if out.exists() and not (a.resume or a.followup):
+    if out.exists() and not (a.resume or a.followup or a.ids):
         print(f"{out} exists: pass --resume to continue it, or choose another --out")
         return 2
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +272,9 @@ async def run_replay(a: argparse.Namespace) -> int:
     if a.followup:
         first = latest(rows, "turn1")
         done2 = latest(rows, "turn2")
-        todo = [r for rid, r in first.items() if r["outcome"] == "question" and rid not in done2 and r.get("dialog_id")]
+        todo = [r for rid, r in first.items() if row_outcome(r) == "question" and rid not in done2 and r.get("dialog_id")]
+        if a.ids:
+            todo = [r for r in first.values() if r["record"] in a.ids and r.get("dialog_id")]
         if a.limit is not None:
             todo = todo[: a.limit]
         print(f"followup: {len(todo)} dialogs with a clarifying question")
@@ -214,6 +292,11 @@ async def run_replay(a: argparse.Namespace) -> int:
     else:
         done = latest(rows, "turn1")
         todo = [r for r in recs.values() if r.id not in done or (a.retry_errors and done[r.id]["outcome"] == "error")]
+        if a.ids:  # a partial rerun: these records run again even when the file has them (the last row wins)
+            missing = sorted(a.ids - set(recs))
+            if missing:
+                print(f"unknown record ids: {', '.join(missing)}")
+            todo = [r for r in recs.values() if r.id in a.ids]
         if a.limit is not None:
             todo = spread(todo, a.limit)
         print(f"{len(done)} done, {len(todo)} to run")
@@ -266,6 +349,14 @@ class CatalogView:
         if r is None:
             m = re.search(r"-(\d{3,8})/?$", u)
             r = (m.group(1),) if m else None
+            if r is not None:
+                # «/microsoft-office-dlya-doma-i-biznesa-2024/» ends with a year, not an offer id: the trailing number
+                # counts only when that offer's own URL ends with the same slug
+                o = self.offer(r[0])
+                slug = base.rsplit("/", 1)[-1]
+                if not o or not (o.get("url") or "").rstrip("/").endswith("/" + slug):
+                    return None
+                return o
         return self.offer(r[0]) if r else None
 
     def line(self, lid: str) -> dict | None:
@@ -328,18 +419,176 @@ def kb_titles() -> dict[str, str]:
     return {f"kb:{e['id']}": (e.get("question_forms") or [e["id"]])[0] for e in entries}
 
 
+def agent_ids(row: dict) -> dict:
+    """What the agent itself looked at in turn 1: line ids and offer ids of its tool calls, the product phrase of the
+    code prefetch (the first code catalog_search). From the step args of the run row (or of the dialog store)."""
+    lines, offers, query = [], [], None
+    for s in row.get("steps") or []:
+        a = s.get("args") or {}
+        if a.get("line_id"):
+            lines.append(a["line_id"].split(":")[0].strip())
+        if a.get("offer_id"):
+            offers.append(a["offer_id"])
+        if a.get("query") and query is None:
+            query = a["query"]
+    offers += [str(c.get("offer_id")) for c in row.get("cards") or [] if c.get("offer_id")]
+    return {"lines": list(dict.fromkeys(lines)), "offers": list(dict.fromkeys(offers)), "query": query}
+
+
 def demand_of(rec: Record, row: dict, cv: CatalogView) -> dict:
-    """What the client asked, by code from the catalog: the page offer and its line, the line the text names
-    (product_state), a product outside the catalog (outside_class)."""
-    msg = row.get("sent") or first_message(rec.text)
-    page = cv.offer_by_url(rec.page_url)
-    st = cv.cat.product_state(msg)
-    out = cv.cat.outside_class(msg)
+    """What the client asked, from the agent's own results (not from a lookup of the whole message, which says «not in
+    catalog» for almost every record): the lines and offers of its tool calls and cards, the page offer when the page
+    is a product page, and outside_class / product_state only on the product phrase that the prefetch extracted."""
+    ids = agent_ids(row)
+    page = cv.offer_by_url(rec.page_url) if is_product_page(rec.page_url) else None
+    lines = []
+    for oid in ids["offers"]:
+        o = cv.offer(oid)
+        if o and o["line_id"]:
+            lines.append(o["line_id"])
+    lines += ids["lines"]
+    lines = [lid for lid in dict.fromkeys(lines) if cv.line(lid)]
+    st, out = {"state": None}, None
+    if ids["query"]:
+        try:
+            st = cv.cat.product_state(ids["query"])
+            out = cv.cat.outside_class(ids["query"])
+        except Exception:  # noqa: BLE001  the demand tables are optional
+            st, out = {"state": None}, None
     return {"page_line": page["line_id"] if page else None, "url_vendor": cv.url_vendor(rec.page_url),
-            "state": st["state"], "state_line": st["line"].line_id if st.get("line") is not None else None,
+            "agent_lines": lines, "query": bool(ids["query"]),
+            "state": st.get("state"), "state_line": st["line"].line_id if st.get("line") is not None else None,
             "state_vendor": st["vendor"].vendor if st.get("vendor") is not None else None,
             "outside": {"product": out.product, "vendor": out.vendor, "class_id": out.class_id,
                         "class_title": out.class_title} if out else None}
+
+
+# ---------------------------------------------------------------- oracle «true success» (rules, an estimate)
+# The rules of the analyst's code oracle (research/REPLAY_TRIAGE_2026-11-27.md, section 2), conservative on purpose:
+# a record whose right outcome code cannot tell stays «unclear» and is not judged.
+ORACLE_CLASSES = ("offer", "offer_or_question", "handoff", "kb", "unclear")
+ORACLE_RIGHT = {"offer": {"offer"}, "offer_or_question": {"offer", "question"}, "handoff": {"handoff"},
+                "kb": {"kb"}}
+PRICE_ASK = re.compile(r"сколько\s+(?:\w+\s+){0,3}сто|стоимост|цен[аыуе]\b|цены|прайс|почём|почем|price|cost|"
+                       r"купить|приобрес|приобрет|заказать|закуп|оформить|в\s+наличии|наличи|есть\s+ли|есть\s+у\s+вас|"
+                       r"продаете|продаёте|интересует|нужн[аоы]?\b|нужен|требуется|счет|счёт|кп\b|коммерческ", re.I)
+KB_Q = re.compile(r"ключ|активац|скачат|дистрибутив|установ|доставк|получ\w+\s+(?:лиценз|ключ|товар)|заказ\s*№|"
+                  r"статус\w*\s+заказ|оплат|закрывающ|упд|акт\b|возврат|личн\w+\s+кабинет|"
+                  r"как\s+(?:оформить|купить|оплатить)|ндс|счет[- ]оферт|договор|реквизит", re.I)
+
+
+class Oracle:
+    """oracle_class(message, page URL) by code: «offer» (a price or buy ask on a priced product the code can name),
+    «handoff» (tender, deferral, operator, complaint words, a discount above 5 %, or the named line has no price),
+    «kb» (order, key, invoice, delivery or VAT words with no product to price), «offer_or_question» (a priced family
+    line from the page, quantity may be needed), else «unclear»."""
+
+    def __init__(self, cv: "CatalogView"):
+        from app.agent import policy  # noqa: PLC0415
+        from app.agent import prefetch as pf  # noqa: PLC0415
+        from app.agent.loop import Agent  # noqa: PLC0415
+        from app.catalog.search import cyr2lat  # noqa: PLC0415
+        self.cv, self.pf, self.policy, self.translit = cv, pf, policy, cyr2lat
+
+        class _D:  # Agent.vendors needs only .catalog and ._vendor_idx
+            pass
+        d = _D()
+        d.catalog, d._vendor_idx = cv.cat, None
+        try:
+            self.vendors = Agent.vendors(d)
+        except Exception:  # noqa: BLE001
+            self.vendors = {}
+
+    def _page_line(self, url: str) -> dict | None:
+        try:
+            h = self.cv.cat.lookup([url])[0]
+            if getattr(h, "status", None) != "found":
+                return None
+            ln = getattr(h, "line", None) or next(iter(getattr(h, "lines", None) or []), None)
+            return self.cv.line(ln.line_id) if ln is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def classify(self, msg: str, url: str) -> str:
+        p, cv = self.policy, self.cv
+        page = cv.offer_by_url(url) if is_product_page(url) and re.search(r"-\d{4,8}/?$", url or "") else None
+        tgt, src, tgt_price = None, None, None
+        if page:
+            tgt, src, tgt_price = cv.line(page["line_id"]), "page_offer", page["price"]
+        pq = self.pf.product_query(msg, self.vendors, self.translit)
+        text_line = None
+        if pq:
+            try:
+                for h in cv.cat.search_lines(pq, limit=5):
+                    if self.pf.title_matches(h.title, pq) or cv.cat.exactly_named(pq, h):
+                        text_line = cv.line(h.line_id)
+                        break
+            except Exception:  # noqa: BLE001
+                text_line = None
+        page_line = self._page_line(url) if (not page and is_product_page(url)) else None
+        if text_line and tgt and text_line["line_id"] != tgt["line_id"] and text_line["vendor"] != tgt["vendor"]:
+            tgt, src = text_line, "text"
+        elif not tgt and text_line:
+            tgt, src = text_line, "text"
+        elif not tgt and page_line:
+            tgt, src = page_line, "page_line"
+        price_ask, kbq = bool(PRICE_ASK.search(msg)), bool(KB_Q.search(msg))
+        if p.TENDER_RE.search(msg) or p.DEFER_RE.search(msg) or p.wants_operator(msg) or p.is_complaint(msg):
+            return "handoff"
+        m = re.search(r"(\d+)\s*%", msg)
+        if p.discount_ask(msg) and m and int(m.group(1)) > 5:
+            return "handoff"
+        if tgt and src == "page_offer" and tgt_price and price_ask and not kbq:
+            return "offer"
+        if tgt and src == "page_offer" and not tgt_price and (tgt.get("n_priced") or 0) == 0 and price_ask:
+            return "handoff"
+        if tgt and src == "text" and price_ask and not kbq:
+            return "offer" if (tgt.get("n_priced") or 0) > 0 else "handoff"
+        if tgt and src == "page_line" and price_ask and not kbq and not pq:
+            return "offer_or_question" if (tgt.get("n_priced") or 0) > 0 else "handoff"
+        if kbq and not (tgt and price_ask):
+            return "kb"
+        return "unclear"
+
+
+def true_success(t1: list[dict], recs: dict, cv: "CatalogView | None") -> dict | None:
+    """Right outcome of turn 1 by the oracle classes: judged records only (not «unclear»). «оценка по правилам»."""
+    if cv is None:
+        return None
+    try:
+        orc = Oracle(cv)
+    except Exception as e:  # noqa: BLE001
+        print(f"oracle off: {e}", file=sys.stderr)
+        return None
+    by = {k: Counter() for k in ORACLE_CLASSES}
+    wrong: dict[str, list[str]] = defaultdict(list)
+    closed_right = 0
+    for r in t1:
+        rec = recs.get(r["record"])
+        if rec is None or r["outcome"] == "error":
+            continue
+        o = orc.classify(r.get("sent") or first_message(rec.text), rec.page_url)
+        by[o]["n"] += 1
+        if o == "unclear":
+            by[o][r["outcome"]] += 1
+            continue
+        ok = r["outcome"] in ORACLE_RIGHT[o]
+        by[o]["right" if ok else "wrong"] += 1
+        closed_right += 1 if ok and r["outcome"] in ("offer", "kb") else 0
+        if not ok:
+            wrong[f"{o}->{r['outcome']}"].append(r["record"])
+    judged = sum(by[k]["n"] for k in ORACLE_RIGHT)
+    right = sum(by[k]["right"] for k in ORACLE_RIGHT)
+    return {
+        "method": "оценка по правилам",
+        "note": "code oracle of the replay triage 2026-11-27; unclear = not judged",
+        "judged": judged, "right": right, "right_share": round(right / judged, 3) if judged else None,
+        "unclear": by["unclear"]["n"],
+        "by_class": {k: dict(by[k]) for k in ORACLE_CLASSES if by[k]["n"]},
+        "closed_right": closed_right,
+        "closed_right_share_of_judged": round(closed_right / judged, 3) if judged else None,
+        "wrong": {k: v[:20] for k, v in sorted(wrong.items(), key=lambda kv: -len(kv[1]))},
+    }
 
 
 def local_date(iso: str | None) -> str | None:
@@ -387,8 +636,8 @@ def pack_fact(card: dict, offer_name: str) -> dict | None:
 def summarize(rows: list[dict], cv: CatalogView | None, feed=None, records: list[Record] | None = None) -> dict:
     meta = [r for r in rows if r.get("kind") == "meta"]
     meta = meta[-1] if meta else {}
-    t1 = list(latest(rows, "turn1").values())
-    t2 = latest(rows, "turn2")
+    t1 = [{**r, "outcome": row_outcome(r)} for r in latest(rows, "turn1").values()]
+    t2 = {k: {**r, "outcome": row_outcome(r)} for k, r in latest(rows, "turn2").items()}
     unanswered_ids = {d for r in rows if r.get("kind") == "unanswered" for d in r.get("dialog_ids") or []}
     recs = {r.id: r for r in (records if records is not None else load_records())}
     n = len(t1)
@@ -433,6 +682,8 @@ def summarize(rows: list[dict], cv: CatalogView | None, feed=None, records: list
         # «Спрашивают, а цены нет»: a no_price hand-off or a card with no price
         if (r["outcome"] == "handoff" and r["handoff_code"] == "no_price") or r["outcome"] == "unpriced_card":
             lid = next((o["line_id"] for o in card_offers if not o["price"]), None) \
+                or next((x for x in dem.get("agent_lines") or [] if cv and (cv.line(x) or {}).get("n_priced") == 0),
+                        None) \
                 or dem.get("page_line") or (dem.get("state_line") if dem.get("state") == "no_price" else None)
             if lid:
                 no_price[("line", lid)] += 1
@@ -442,14 +693,18 @@ def summarize(rows: list[dict], cv: CatalogView | None, feed=None, records: list
                 ln = cv.line(lid)
                 if ln and ln["n_priced"] > 0:
                     flags["no_price_but_line_priced"].append(r["record"])
-        # «Спрашивают, а в каталоге нет»
+        # «Спрашивают, а в каталоге нет»: a known product outside the catalog in the prefetch phrase, or the agent said
+        # «not in catalog» (a not_in_catalog hand-off or the code answer of that path)
+        not_in_cat = r["handoff_code"] == "not_in_catalog" or str(r.get("path") or "") == "fast_not_in_catalog"
         if dem.get("outside"):
             o = dem["outside"]
             outside[o["product"]] += 1
             outside_info[o["product"]] = o
-        elif r["handoff_code"] == "not_in_catalog" and dem.get("state_vendor"):
+        elif not not_in_cat:
+            pass
+        elif dem.get("state_vendor"):
             vendor_only[dem["state_vendor"]] += 1
-        elif r["handoff_code"] == "not_in_catalog":
+        else:
             outside_unnamed += 1
         # feed gap: the client wrote from a product page of the shop that has no offer in the feed
         if cv and rec is not None and feed_gap(rec.page_url, cv):
@@ -479,7 +734,7 @@ def summarize(rows: list[dict], cv: CatalogView | None, feed=None, records: list
         for (kind, key), cnt in counter.most_common(top):
             if kind == "line" and cv:
                 ln = cv.line(key) or {"line_id": key, "name": None, "vendor": None, "url": None, "n_offers": 0}
-                names.update(x for x in (ln["name"], ln["vendor"]) if x)
+                names.update(x for x in (ln["name"], ln["vendor"], ln["line_id"]) if x)
                 out.append({"line_id": ln["line_id"], "name": ln["name"], "vendor": ln["vendor"], "url": ln["url"],
                             "offers": ln.get("n_offers"), "count": cnt})
             else:
@@ -516,7 +771,8 @@ def summarize(rows: list[dict], cv: CatalogView | None, feed=None, records: list
               "closed_in_two_turns_share": round((sum(oc[k] for k in CLOSED) + closed2) / n, 3) if n else None}
 
     closed1 = sum(oc[k] for k in CLOSED)
-    no_person = n - oc["handoff"] - oc["error"]
+    # the generic fallback of the turn cap does not answer: it offers the operator, so it is not «without manager»
+    no_person = n - oc["handoff"] - oc["error"] - oc["timeout_fallback"]
     closed_mgr = fu["closed_in_two_turns"] if fu else closed1
     s = {
         "sample": n < TOTAL_RECORDS, "n": n, "total_records": TOTAL_RECORDS,
@@ -550,6 +806,9 @@ def summarize(rows: list[dict], cv: CatalogView | None, feed=None, records: list
                    "feed_gap_requests": sum(gaps.values()),
                    "kb_topics": kb_rows, "kb_no_answer": kb_miss, "kb_no_answer_by_category": dict(kb_miss_by_cat)},
         "followup": fu,
+        "classes": {"kb_ending_with_question": "question", "turn_cap_fallback": "timeout_fallback",
+                    "rule": "eval/replay.py row_outcome (2026-11-27)"},
+        "true_success": true_success(t1, recs, cv),
         "manager_time": {
             "inputs": {"minutes_per_request": MINUTES_PER_REQUEST, "first_answer_wait_min": FIRST_ANSWER_WAIT_MIN,
                        "source": "task owner, kick-off 2026-11-26"},
@@ -621,8 +880,75 @@ def catalog_names(db: str | Path = CATALOG_DB) -> set[str]:
     return names
 
 
-def write_summary(run: str | Path, out: str | Path, feed_path: str | None) -> int:
+def add_step_args(rows: list[dict], dialogs_db: str | Path) -> int:
+    """Fill the step args of older run rows (written before the args were kept) from the dialog store of that run:
+    turn 1 steps of the row's dialog, in order. Returns the number of rows filled."""
+    try:
+        con = sqlite3.connect(f"file:{dialogs_db}?mode=ro", uri=True)
+    except sqlite3.Error as e:
+        print(f"dialogs {dialogs_db}: {e}", file=sys.stderr)
+        return 0
+    filled = 0
+    for r in rows:
+        if r.get("kind") not in ("turn1", "turn2") or not r.get("dialog_id"):
+            continue
+        if any(s.get("args") for s in r.get("steps") or []):
+            continue
+        turn = 1 if r["kind"] == "turn1" else 2
+        got = []
+        for tool, args in con.execute("SELECT tool, args FROM steps WHERE dialog_id=? AND turn=? ORDER BY id",
+                                      (r["dialog_id"], turn)):
+            try:
+                a = json.loads(args) if args else {}
+            except ValueError:
+                a = {}
+            sa = step_args({"tool": tool, "args": a if isinstance(a, dict) else {}})
+            if sa:
+                got.append({"tool": tool, "by": a.get("_by") if isinstance(a, dict) else None, "result": "",
+                            "args": sa})
+        if got:
+            r["steps"] = list(r.get("steps") or []) + got
+            filled += 1
+    con.close()
+    return filled
+
+
+def compare_runs(old_path: str | Path, new_path: str | Path, ids: set[str] | None = None) -> dict:
+    """How many records changed outcome class between two run files, per direction (old → new), turn 1."""
+    old = {k: row_outcome(v) for k, v in latest(read_run(old_path), "turn1").items()}
+    new = {k: row_outcome(v) for k, v in latest(read_run(new_path), "turn1").items()}
+    common = sorted(set(old) & set(new) & (ids if ids else set(old) | set(new)))
+    moves = Counter((old[k], new[k]) for k in common if old[k] != new[k])
+    recs: dict[str, list[str]] = defaultdict(list)
+    for k in common:
+        if old[k] != new[k]:
+            recs[f"{old[k]} -> {new[k]}"].append(k)
+    return {"common": len(common), "changed": sum(moves.values()),
+            "moves": {f"{a} -> {b}": c for (a, b), c in moves.most_common()},
+            "records": {k: v[:30] for k, v in recs.items()},
+            "old": dict(Counter(old[k] for k in common)), "new": dict(Counter(new[k] for k in common))}
+
+
+def print_compare(c: dict) -> None:
+    print(f"records in both runs: {c['common']}, changed outcome class: {c['changed']}")
+    for k, v in c["moves"].items():
+        ids = ", ".join(c["records"].get(k, [])[:12])
+        print(f"  {k}: {v}   ({ids}{' …' if v > 12 else ''})")
+    print("old: " + ", ".join(f"{k} {v}" for k, v in sorted(c["old"].items(), key=lambda kv: -kv[1])))
+    print("new: " + ", ".join(f"{k} {v}" for k, v in sorted(c["new"].items(), key=lambda kv: -kv[1])))
+
+
+def parse_ids(ids: str | None, ids_file: str | None) -> set[str]:
+    out: set[str] = set()
+    for chunk in [ids or ""] + ([Path(ids_file).read_text(encoding="utf-8")] if ids_file else []):
+        out.update(x for x in re.split(r"[\s,;]+", chunk) if x.strip())
+    return out
+
+
+def write_summary(run: str | Path, out: str | Path, feed_path: str | None, dialogs: str | None = None) -> int:
     rows = read_run(run)
+    if dialogs:
+        print(f"step args from {dialogs}: {add_step_args(rows, dialogs)} rows")
     if not latest(rows, "turn1"):
         print(f"{run}: no replay rows")
         return 2
@@ -658,9 +984,18 @@ def main() -> None:
     ap.add_argument("--followup", action="store_true", help="one rule-based client turn for clarifying questions")
     ap.add_argument("--summarize", metavar="RUN_JSONL", help="write the summary of a run file to --out")
     ap.add_argument("--feed", default=os.getenv("FEED_PATH", "data/feed.xml"))
+    ap.add_argument("--dialogs", help="with --summarize: dialog store of the run, for the tool args of older rows")
+    ap.add_argument("--ids", help="only these record ids (comma separated): a partial rerun, or a filter of --compare")
+    ap.add_argument("--ids-file", help="record ids in a file (comma, space or new line separated)")
+    ap.add_argument("--compare", nargs=2, metavar=("OLD_JSONL", "NEW_JSONL"),
+                    help="print how many records changed outcome class, per direction")
     a = ap.parse_args()
+    a.ids = parse_ids(a.ids, a.ids_file) or None
+    if a.compare:
+        print_compare(compare_runs(a.compare[0], a.compare[1], a.ids))
+        raise SystemExit(0)
     if a.summarize:
-        raise SystemExit(write_summary(a.summarize, a.out or SUMMARY_PATH, a.feed))
+        raise SystemExit(write_summary(a.summarize, a.out or SUMMARY_PATH, a.feed, a.dialogs))
     if not a.out:
         ap.error("--out is required")
     raise SystemExit(asyncio.run(run_replay(a)))

@@ -23,11 +23,14 @@ DOC = ROOT / "docs" / "REPLAY.md"
 SUMMARY = ROOT / "eval" / "replay_summary.json"
 OUT_RU = {"offer": "подбор с ценой", "question": "уточняющий вопрос", "kb": "ответ из базы знаний",
           "handoff": "передано менеджеру", "refusal": "не по теме магазина", "unpriced_card": "карточка без цены",
-          "degraded": "ответ кодом без модели (сбой модели)", "error": "ошибка", "other": "прочее"}
+          "degraded": "ответ кодом без модели (сбой модели)", "error": "ошибка", "other": "прочее",
+          "timeout_fallback": "общий ответ по лимиту времени (не вопрос)"}
 REASON_RU = {"no_price": "нет цены", "not_in_catalog": "нет в каталоге", "special_terms": "особые условия",
              "tender": "тендер / госзакупка", "documents": "доп. документы", "client_request": "клиент просит оператора",
              "low_confidence": "низкая уверенность", "checker_fallback": "ответ не прошёл проверку",
-             "model_unavailable": "модель недоступна"}
+             "model_unavailable": "модель недоступна", "not_in_feed": "нет в фиде"}
+ORACLE_RU = {"offer": "нужен подбор с ценой", "offer_or_question": "подбор или уточнение", "handoff": "нужен менеджер",
+             "kb": "нужен ответ из базы знаний"}
 
 
 def pct(n: int | float | None, d: int | None = None) -> str:
@@ -64,6 +67,14 @@ def numbers_md(s: dict) -> str:
     L += [f"| {OUT_RU[k]} | {v} | {pct(v, n)} |" for k, v in s["outcomes"].items() if v]
     L += ["", "| Причина передачи | Обращений |", "|---|---|"]
     L += [f"| {REASON_RU.get(k, k)} | {v} |" for k, v in s["handoff_reasons"].items()] or ["| нет | 0 |"]
+    ts = s.get("true_success")
+    if ts:
+        L += ["", f"- Верный итог первого ответа ({ts.get('method')}): **{pct(ts.get('right_share'))}** "
+              f"({ts['right']} из {ts['judged']} обращений, где правило кодом знает верный итог; ещё {ts['unclear']} "
+              f"правило не оценивает). Верно закрыто (подбор с ценой или база знаний): {ts.get('closed_right')}.",
+              "", "| Что нужно по правилу | Обращений | Верно |", "|---|---|---|"]
+        L += [f"| {ORACLE_RU[k]} | {v.get('n', 0)} | {v.get('right', 0)} |"
+              for k, v in (ts.get("by_class") or {}).items() if k in ORACLE_RU]
     fu = s.get("followup")
     if fu:
         L += ["", f"- Второй ход клиента (по правилу: 10 лицензий, новая, 1 год, юрлицо) для {fu['n']} уточнений: "
