@@ -29,7 +29,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ("README.md", "docs/FORM.md", "docs/ECONOMICS.md", "docs/PILOT.md", "docs/MODEL_CHOICE.md",
         "docs/DEPLOY.md", "docs/WEBIM.md", "docs/OPEN_MODELS.md", "docs/JURY_GUIDE.md")
 # Placeholders that stay until the submit day (links that exist only then). Everything else in {{...}} is a miss.
-ALLOWED_PLACEHOLDERS = {"COST_SHEET_URL", "REPO_URL", "STAND_URL", "MANAGER_TOKEN_FOR_JURY", "VIDEO_URL", "STAND_MODEL"}
+ALLOWED_PLACEHOLDERS = {"COST_SHEET_URL", "REPO_URL", "STAND_URL", "MANAGER_TOKEN_FOR_JURY", "VIDEO_URL", "STAND_MODEL",
+                        "COST_SHEET_CLOUD_URL"}
 
 # (pattern, why). Numbers of old runs and notes that must not reach a juror.
 STALE = [

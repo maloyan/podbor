@@ -91,6 +91,7 @@ async def test_procedural_question_keeps_the_handoff(cat, tmp_path):
     assert "handoff_refused" not in steps
 
 
+@real
 def test_unpriced_product_keeps_the_handoff(cat, tmp_path):
     """No priced line of the named product in the turn's tool results: nothing to serve, the hand-off stays."""
     import asyncio

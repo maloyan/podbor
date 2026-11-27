@@ -324,10 +324,14 @@ def compute(run: dict, models: dict, usd_rub: float, *, eval_usd_rub: float | No
     cache_rows = bool(tokens_cached) and len(rows) == 1 and 0 < tokens_cached <= tot["tokens_in"]
     if cache_rows:
         calls = tot["llm_calls"]
-        sheet = [{"step": "Все вызовы модели: новые токены входа и выход (прайс)", "model": run["model"],
+        # The agent steps of one call are not measured apart (no step_split), so one row holds both steps by name.
+        sheet = [{"step": (f"Цикл агента: выбор инструментов (поиск, варианты, цена, КП, передача) и финальный "
+                           f"ответ JSON для проверки кодом; {fmt(calls / n, 2)} вызова на диалог; новые токены входа "
+                           f"и выход (прайс)"), "model": run["model"],
                   "calls": calls / n, "tokens_in": (tot["tokens_in"] - tokens_cached) / calls,
                   "tokens_out": tot["tokens_out"] / calls, "price_in": pin, "price_out": pout, "currency": cur},
-                 {"step": f"Те же вызовы: вход из кэша промпта (цена = {fmt(cf, 4).rstrip('0').rstrip(',')} × прайс)",
+                 {"step": (f"Те же вызовы цикла агента: вход из кэша промпта, {fmt(tokens_cached / tot['tokens_in'] * 100, 0)} % "
+                           f"токенов входа (цена = {fmt(cf, 4).rstrip('0').rstrip(',')} × прайс)"),
                   "model": run["model"], "calls": calls / n, "tokens_in": tokens_cached / calls, "tokens_out": 0,
                   "price_in": pin * cf, "price_out": pout, "currency": cur,
                   "price_in_formula": f"=F9*{cf}"}]
@@ -521,6 +525,10 @@ def comment_lines(c: dict) -> list[str]:
                f"{own['commit']}), около {fmt(own['month'][c['loads'][0]], 0)} ₽/мес (оборудование + электричество, "
                f"оценка), данные не покидают контур." if own else "Свой сервер: docs/MODEL_CHOICE.md.")
     lic = (f", открытые веса, {c['licence']}" if c.get("licence") else "")
+    tday = " / ".join(tok(load_costs(c, L)["tin_day"] + load_costs(c, L)["tout_day"]) for L in c["loads"])
+    own_txt = (f"Итог I13 {fmt(c['sheet_rub'], 3)} ₽ = прайс × токены; провайдер по счётчику usage списал "
+               f"{fmt(c['measured_rub'], 3)} ₽ за диалог. Токены в день (вход + выход) при "
+               f"{' / '.join(fmt(L, 0) for L in c['loads'])} диалогах в месяц: {tday}. " + own_txt)
     return [
         (f"Запрос = 1 диалог клиента (от 1-го сообщения до подбора или передачи менеджеру). Основная нагрузка: "
          f"{OWNER_REQUESTS} обращений за полгода ({ORG_SRC}), модель {rub(c['measured_rub'] * OWNER_REQUESTS)} за "
@@ -529,7 +537,8 @@ def comment_lines(c: dict) -> list[str]:
         (f"Цены в F и G: прайс OpenRouter {fmt(c['price_in_list'], 2)} $ вход и {fmt(c['price_out_list'], 2)} $ выход "
          f"за 1 млн ({c['price_source']}). Строка 10: вход из кэша промпта, {pct(c['cached_share'], 0)} "
          f"токенов входа, цена F10 = F9 × {fmt(c['cache_factor'], 4).rstrip('0').rstrip(',')}. Токены и кэш: счётчик "
-         f"usage, который API провайдера возвращает на каждый вызов, сумма по прогону. Курс: ЦБ РФ на 26.11.2026. "
+         f"usage, который API провайдера возвращает на каждый вызов, сумма по прогону. Курс: ЦБ РФ на 26.11.2026 "
+         f"(cbr.ru/scripts/XML_daily.asp?date_req=26/11/2026). "
          f"Сервер 2 vCPU/4 ГБ {fmt(c['server_rub_month'], 0)} ₽/мес отдельно.") if c.get("cache_rows") else
         (f"Цена входа эффективная: {fmt(c['price_in_effective'], 4)} $ за 1 млн при замеренной доле кэша промпта "
          f"≈{c['implied_cache_share'] * 100:.0f} % (счётчик usage провайдера); по прайсу без кэша "
@@ -1248,8 +1257,10 @@ def form_section4(c: dict, args) -> str:
     p1 = (f"Основной случай: {OWNER_REQUESTS} обращений за полгода ({ORG_SRC}), около {fmt(A, 0)} в месяц. Единица: "
           f"1 диалог клиента. Модель стенда {model} через облачный API: {fmt(c['measured_rub'], 2)} ₽ за диалог eval "
           f"(в среднем {fmt(c['turns_per_dialog'], 1)} реплики, {fmt(c['measured_rub'] / c['turns_per_dialog'], 2)} ₽ "
-          f"за реплику) по счётчику usage провайдера (по прайсу без кэша {fmt(c['list_rub'], 2)} ₽), за полгода "
-          f"{rub(hy['default'])}; организатор назвал допустимыми «5-7 тыс на полгода».")
+          f"за реплику) по счётчику usage провайдера, за полгода "
+          f"{rub(hy['default'])}; организатор назвал допустимыми «5-7 тыс на полгода». Шаблон считает прайс × "
+          f"токены и даёт {fmt(c['sheet_rub'], 2)} ₽ (ячейка I13): провайдер списал на "
+          f"{fmt((1 - c['measured_rub'] / c['sheet_rub']) * 100, 0)} % меньше прайса.")
     if oh and orent:
         p1 += (f" Те же веса на своей RTX 3090: {rub(oh['month'][A])} в месяц (амортизация) или "
                f"{rub(orent['month'][A])} (аренда GPU в РФ).")
@@ -1268,10 +1279,12 @@ def form_section4(c: dict, args) -> str:
            f"часов за полгода, агент освобождает {fmt(125 * c['closed_share'], 0)}-{fmt(250 * c['closed_share'], 0)} "
            f"из них. Это время и скорость, не деньги бюджета: менеджеры ведут и почту. При A условный эффект "
            f"около нуля ({rub(d['low'][A]['net'])} / {rub(d['high'][A]['net'])} в месяц), ценность — "
-           f"ответ за секунды вместо 2 минут (три замера скорости: раздел 2) и круглосуточно. При B "
+           f"ответ за секунды вместо 2 минут (скорость: раздел 2) и круглосуточно. При B "
            f"({fmt(B, 0)} в месяц, карточка) окупаются все варианты, при C ({fmt(C, 0)}, слайд) эффект модели "
            f"стенда {rub(d['low'][C]['net'])} .. {rub(d['high'][C]['net'])} в месяц.")
-    p3 = (f"Токены в день A / B / C: {' / '.join(tok(k[L]['tin_day']) for L in Ls)}. Час человека "
+    p3 = (f"Токены в день (вход + выход) A / B / C: "
+          f"{' / '.join(tok(k[L]['tin_day'] + k[L]['tout_day']) for L in Ls)}; модель "
+          f"{' / '.join(fmt(k[L]['model_day'], 2 if k[L]['model_day'] < 10 else 0) for L in Ls)} ₽ в день. Час человека "
           f"{fmt(h['low']['hourly'], 0)}-{fmt(h['high']['hourly'], 0)} ₽: наше допущение, заказчик подставит свою "
           f"(tools/cost_sheet.py --rate). Формулы, источники цен и сравнение с порогом окупаемости: docs/ECONOMICS.md.")
     return f"{p1}\n\n{p2}\n\n{p3}"

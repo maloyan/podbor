@@ -95,6 +95,7 @@ async def test_operator_ask_handoff_stays(cat, tmp_path):
     assert _ans(evs[-1])["handoff"] is True and "handoff_dropped" not in _steps(evs[-1])
 
 
+@real
 def test_code_decided_or_cardless_handoff_is_untouched(cat, tmp_path):
     """The rule itself: an unpriced asked row (code hand-off no_price, a specification table) and a hand-off with no
     priced card are never dropped; a model hand-off next to a priced card is."""
