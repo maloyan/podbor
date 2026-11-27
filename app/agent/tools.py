@@ -466,6 +466,8 @@ class ToolContext:
     tools_used: list = field(default_factory=list)
     # confidence signals of this turn
     search_empty: int = 0                             # catalog_search calls that returned no line
+    second_lines: list | None = None                  # wave 16: priced lines of the client's other product words
+    search_queries: list = field(default_factory=list)  # wave 16: catalog_search queries of this turn
     kb_miss: bool = False                             # kb_search found nothing
     kb_found: bool = False                            # kb_search found an entry or a page quote
     pages: Any = None                                 # app.agent.pagetool.PageReader, or None
@@ -680,8 +682,32 @@ def _covers_query(title: str, query: str) -> bool:
     return all(re.search(r"(?<![\d.,])" + re.escape(n) + r"(?![\d])", title or "") for n in nums)
 
 
+SEARCH_CAP_HINT = ("Этот продукт уже искали двумя запросами: в каталоге его нет. Не ищи снова: скажи клиенту, что "
+                   "такого продукта в каталоге нет, и передай менеджеру (handoff, code not_in_catalog).")
+
+
+_TRANSLIT = str.maketrans({"а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z", "и": "i",
+                           "й": "i", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s",
+                           "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "c", "ч": "ch", "ш": "sh", "щ": "sh", "ъ": "",
+                           "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya"})
+
+
+def _search_loop(prev: list, query: str) -> bool:
+    """Two searches of this turn already shared a product word with this query (a rewording loop)."""
+    def words(q: str) -> set:  # in Latin letters, so «ИТмен» and «ITмен» are one word
+        q = q.lower().replace("ё", "е").translate(_TRANSLIT)
+        return {w[:4] for w in re.findall(r"[a-z0-9]{3,}", q)}
+    now = words(query)
+    return sum(1 for p in prev if words(p) & now) >= 2 or len(prev) >= 3
+
+
 def _catalog_search(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     query = (a.get("query") or "").strip() or None
+    if query and _search_loop(ctx.search_queries, query):
+        # wave 16 (R06 R7): a third rewording of the same product word (ИТмен, ITмен): the catalog does not hold it
+        raise ToolArgError(SEARCH_CAP_HINT)
+    if query:
+        ctx.search_queries.append(query)
     cats = [int(c) for c in a.get("category_ids") or [] if str(c).lstrip("-").isdigit()] or None
     qty = _qty_arg(a)
     kw = dict(category_ids=cats, vendor=a.get("vendor") or None, russian_only=bool(a.get("russian_only")),
@@ -1015,17 +1041,33 @@ _CLIENT_TERM_RE = re.compile(r"на\s+(\d+|два|три|пять)\s+(год\w*|
 _WORD_N = {"два": 2, "три": 3, "пять": 5}
 
 
-def _term_article(code: str, ctx: ToolContext) -> str:
+def _term_article(code: str, ctx: ToolContext, slot_term: Any = None) -> str:
     """The article of the client's term when the client names another term than the article's («LBS-AC-12M-25-A3 …
     на 2 года» → LBS-AC-24M-25-A3, wave 9 r-101456), when such an article exists; else the code as given."""
     m = _ART_TERM_RE.search(code or "")
-    if not m:
-        return code
     terms = []
     for t in _CLIENT_TERM_RE.finditer(ctx.client_text or ""):
         n = (t.group(3) or t.group(1)).lower()
         v = int(n) if n.isdigit() else _WORD_N[n]
         terms.append(v if t.group(3) else 12 * v)
+    if not m:
+        try:
+            if slot_term not in (None, "") and int(slot_term) > 0:
+                terms.append(int(slot_term))  # the term the model read from the client's words («1 год в составе»)
+        except (TypeError, ValueError):
+            pass
+        # wave 16 (R06 R1): an article with no term («PPT-86-LIC», a perpetual licence) and a client term in whole
+        # years: the feed's term article of the same code («PPT-86-LIC-1Y», 66759) when it exists
+        for months in reversed([x for x in terms if x and x % 12 == 0 and x <= 60]):
+            alt = f"{code}-{months // 12}Y"
+            try:
+                hit = as_dict((ctx.catalog.lookup([alt]) or [None])[0])
+            except Exception:  # noqa: BLE001  optional catalog method
+                return code
+            if g(hit, "status") == "found" and g(hit, "method") in (None, "exact", "article"):
+                ctx.seen.add_words(alt)
+                return alt
+        return code
     # the client quotes the article's own term («… на 1 год») and asks another one («на 2 года»): the other one
     other = [x for x in terms if x != int(m.group(1)) and 0 < x <= 60]
     if not other:
@@ -1059,7 +1101,7 @@ def _lookup_list(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     items = [i for i in items if i[0]]
     if not items:
         raise ToolArgError("items: нужен непустой список позиций")
-    items = [(_term_article(code, ctx), q, sl) for code, q, sl in items]
+    items = [(_term_article(code, ctx, (sl or {}).get("term_months")), q, sl) for code, q, sl in items]
     res = []
     hits = ctx.catalog.lookup([c for c, _, _ in items])
     for (code, qty, slots), raw in zip(items, hits):
@@ -2241,6 +2283,8 @@ def _handoff(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     if NEG_REASON_RE.search(reason):
         raise ToolArgError("причина говорит, что менеджер не нужен: не передавай диалог, ответь клиенту сам")
     code = a.get("code") if a.get("code") in HANDOFF_CODES else reason_code(reason, ctx.client_text)
+    if code == "not_in_catalog" and reason_code("not_in_catalog нет в каталоге", ctx.client_text) != code:
+        code = "low_confidence"  # wave 16: a shop-procedure question with no answer is no «нет в каталоге»
     bad = handoff_rejected(ctx, code)
     if bad:
         raise ToolArgError(bad)

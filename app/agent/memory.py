@@ -38,6 +38,7 @@ MIGRATIONS = [
     ("kb_added", "scope", "TEXT"),        # wave 15: JSON list of the vendors of the entry's dialog ([] = general)
     ("kb_added", "uses", "INTEGER DEFAULT 0"),  # wave 15: how many times the agent gave the entry to a client
     ("kb_added", "updated", "REAL"),      # wave 15: last edit on the manager screen
+    ("kb_added", "conflict", "TEXT"),     # wave 16: JSON of the official entry the answer contradicts (app/kb/conflict.py)
 ]
 
 
@@ -345,24 +346,34 @@ class DialogStore:
 
     # learning loop: knowledge base answers written by managers
     def kb_add(self, question: str, answer: str, author: str | None, dialog_id: str | None = None,
-               scope: list[str] | None = None) -> int:
+               scope: list[str] | None = None, conflict: dict | None = None) -> int:
         """Store a manager's answer. Phones, e-mails, names, ИНН / КПП and addresses are masked in the stored text
         (app/agent/pii.py); the entry is used by the search at once (a draft only with KB_MANAGER_REVIEW=1).
-        scope: the vendors of the entry's dialog; a question about another vendor does not get the entry."""
+        scope: the vendors of the entry's dialog; a question about another vendor does not get the entry.
+        conflict (wave 16): the official entry the answer contradicts (app/kb/conflict.find_conflict); a flagged
+        entry is never given to a client in the manager's words."""
         from app.agent.pii import mask_pii  # noqa: PLC0415
         question, answer = mask_pii(question or "").strip(), mask_pii(answer or "").strip()
         draft = 1 if kb_review_on() and kb_needs_review(f"{question} {answer}") else 0
-        cur = self._exec("INSERT INTO kb_added(question, answer, author, created, dialog_id, draft, scope, uses) "
-                         "VALUES (?,?,?,?,?,?,?,0)",
+        cur = self._exec("INSERT INTO kb_added(question, answer, author, created, dialog_id, draft, scope, uses, "
+                         "conflict) VALUES (?,?,?,?,?,?,?,0,?)",
                          (question, answer, author, time.time(), dialog_id, draft,
-                          _j([s for s in (scope or []) if s])))
+                          _j([s for s in (scope or []) if s]), _j(conflict) if conflict else None))
         return int(cur.lastrowid)
 
-    def kb_update(self, entry_id: int, question: str, answer: str) -> bool:
-        """The manager edits an entry on the manager screen; the new text is masked the same way."""
+    _KEEP = object()
+
+    def kb_update(self, entry_id: int, question: str, answer: str, conflict: Any = _KEEP) -> bool:
+        """The manager edits an entry on the manager screen; the new text is masked the same way. conflict: the new
+        result of the check (None clears the flag); not passed = the flag stays as it was."""
         from app.agent.pii import mask_pii  # noqa: PLC0415
-        cur = self._exec("UPDATE kb_added SET question=?, answer=?, updated=? WHERE id=?",
-                         (mask_pii(question).strip(), mask_pii(answer).strip(), time.time(), int(entry_id)))
+        if conflict is self._KEEP:
+            cur = self._exec("UPDATE kb_added SET question=?, answer=?, updated=? WHERE id=?",
+                             (mask_pii(question).strip(), mask_pii(answer).strip(), time.time(), int(entry_id)))
+        else:
+            cur = self._exec("UPDATE kb_added SET question=?, answer=?, updated=?, conflict=? WHERE id=?",
+                             (mask_pii(question).strip(), mask_pii(answer).strip(), time.time(),
+                              _j(conflict) if conflict else None, int(entry_id)))
         return cur.rowcount > 0
 
     def kb_used(self, entry_id: int) -> None:
@@ -372,7 +383,7 @@ class DialogStore:
         """Entries written by managers, newest first; each has «draft» (True = «черновик знания»). drafts=False:
         the entries that the search may use."""
         rows = self._rows("SELECT id, question, answer, author, created, dialog_id, COALESCE(draft, 0) AS draft, "
-                          "scope, COALESCE(uses, 0) AS uses, updated "
+                          "scope, COALESCE(uses, 0) AS uses, updated, conflict "
                           "FROM kb_added " + ("" if drafts else "WHERE COALESCE(draft, 0)=0 ") +
                           "ORDER BY id DESC LIMIT ?", (limit,))
         for r in rows:
@@ -385,6 +396,12 @@ class DialogStore:
                 r["scope"] = [str(x) for x in json.loads(r["scope"] or "[]")]
             except (TypeError, ValueError):
                 r["scope"] = []
+            try:
+                r["conflict"] = json.loads(r["conflict"]) if r.get("conflict") else None
+            except (TypeError, ValueError):
+                r["conflict"] = None
+            r["flag"] = (f"расходится с базой знаний: {r['conflict'].get('title') or r['conflict'].get('id')}"
+                         if isinstance(r["conflict"], dict) else "")
         return rows
 
     def kb_approve(self, entry_id: int) -> bool:
@@ -397,16 +414,20 @@ class DialogStore:
         return cur.rowcount > 0
 
     def kb_added_search(self, query: str, k: int = 2, threshold: float = 0.55,
-                        vendor: str | None = None) -> list[dict]:
+                        vendor: str | None = None, include_flagged: bool = False) -> list[dict]:
         """Manager entries for a client question, best first. Score = mean of two coverages of content terms
         (kbm_terms): the share of the query found in the entry question (a term only in the answer counts 0.4) and
         the share of the entry question found in the query; 2+ shared question terms. An entry with a scope (vendors
-        of its dialog) answers only a query that names one of them (vendor = the vendor the query names)."""
+        of its dialog) answers only a query that names one of them (vendor = the vendor the query names).
+        include_flagged (wave 16): entries that contradict the official knowledge base are left out unless asked;
+        only the fast path asks for them, to answer from the official entry and hand off."""
         q = kbm_terms(query)
         if not q:
             return []
         hits = []
         for e in self.kb_added(drafts=False):  # a draft is never replayed to a client
+            if e["conflict"] and not include_flagged:
+                continue
             if e["scope"] and (not vendor or vendor.lower() not in {s.lower() for s in e["scope"]}):
                 continue
             eq = kbm_terms(e["question"])

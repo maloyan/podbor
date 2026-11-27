@@ -78,9 +78,20 @@ needs:
       - "Сколько почтовых ящиков нужно?"
       - "Нужен ли российский продукт из реестра?"
       - "Сервер у вас свой или нужна облачная почта?"
+  # wave 16 (R06 R11): «офис для дома» is a home office suite, not a home antivirus (both needs had one word each)
+  - id: home_office
+    title: Офисный пакет для дома
+    words: [офис, оффис, office, word, excel, дом, домашн, семь, личн]
+    category_ids: [1145]
+    keywords: [office, офис, дома, семьи, персональный]
+    preferred_lines: [microsoft/microsoft-office-для-дома-2024, microsoft/microsoft-365-персональный, microsoft/microsoft-365-для-семьи]
+    count: seats
+    questions:
+      - "На сколько компьютеров нужен офис?"
+      - "Бессрочная лицензия или подписка на год?"
   - id: office_suite
     title: Офисный пакет
-    words: [офис, office, word, excel, документ, таблиц, текстов]
+    words: [офис, оффис, office, word, excel, документ, таблиц, текстов]
     category_ids: [1145, 222323, 870]
     keywords: [офис, office, р7, мойофис]
     preferred_lines: [microsoft/microsoft-office-для-дома-и-бизнеса-2024, yandex/360-для-бизнеса, vkworkspace/тариф-базовый, vkworkspace/тариф-расширенный]

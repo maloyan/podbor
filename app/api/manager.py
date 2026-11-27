@@ -598,9 +598,25 @@ def reply(request: Request, dialog_id: str, body: Reply, x_manager_name: str | N
         answer = body.text or (d["draft"] or {}).get("text")
         if not answer or not question:
             raise HTTPException(422, "для базы знаний нужны вопрос и ответ")
+        conflict = kb_conflict(_agent(request), question, answer)
         out["kb_id"] = st.kb_add(question, answer, (body.author or x_manager_name or "менеджер").strip()[:80], dialog_id,
-                                 scope=kb_scope(_agent(request), question, st.messages(dialog_id)))
+                                 scope=kb_scope(_agent(request), question, st.messages(dialog_id)), conflict=conflict)
+        if conflict:
+            from app.kb.conflict import flag_label  # noqa: PLC0415
+            out["kb_flag"] = flag_label(conflict)
     return out
+
+
+def kb_conflict(agent, question: str, answer: str) -> dict | None:
+    """Wave 16: the official knowledge base entry that a manager's answer contradicts (app/kb/conflict.py), or None.
+    The entry is saved either way (organizer, 27.11: no senior approval); a flagged one is never given to a client in
+    the manager's words."""
+    from app.kb.conflict import find_conflict  # noqa: PLC0415
+    try:
+        return find_conflict(getattr(agent, "kb", None), question, answer)
+    except Exception:  # noqa: BLE001  the check never blocks a save
+        log.warning("kb conflict check failed", exc_info=True)
+        return None
 
 
 def kb_scope(agent, question: str, messages: list[dict]) -> list[str]:
@@ -631,9 +647,11 @@ def kb_edit(request: Request, entry_id: int, body: KBEdit):
     q, a = " ".join(body.question.split()), body.answer.strip()
     if len(q) < MIN_KB_QUESTION or len(a) < 2:
         raise HTTPException(422, f"вопрос для базы знаний: не короче {MIN_KB_QUESTION} знаков, ответ не пустой")
-    if not _agent(request).store.kb_update(entry_id, q, a):
+    from app.kb.conflict import flag_label  # noqa: PLC0415
+    conflict = kb_conflict(_agent(request), q, a)
+    if not _agent(request).store.kb_update(entry_id, q, a, conflict=conflict):
         raise HTTPException(404, "нет такой записи")
-    return {"ok": True}
+    return {"ok": True, "flag": flag_label(conflict)}
 
 
 @router.delete("/kb/{entry_id}", dependencies=[Depends(require_token)])

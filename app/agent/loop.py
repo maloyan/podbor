@@ -322,6 +322,8 @@ SIDE_HW_ASK_RE = re.compile(r"аппарат|платформ|\bпак\b|жел�
 SIDE_SVC_RE = re.compile(r"сертификат\w*\s+на\s+(?:установку|настройку|внедрени)|услуг\w*\s+(?:по\s+)?(?:установк|настройк|внедрени)",
                          re.IGNORECASE)
 SIDE_SVC_ASK_RE = re.compile(r"установ|настро|внедр|услуг|монтаж|интеграц", re.IGNORECASE)
+KP_OFFER_ASK_RE = re.compile(r"(?:оформ\w+|подготов\w+|сдела\w+|собра\w+)\s+(?:\w+\s+){0,2}(?:черновик\w*\s+)?КП\b[^.!]*\?|"
+                             r"^\W*сделать\s+КП", re.IGNORECASE)
 ONE_CARD_CHOICE_RE = re.compile(r"Какой\s+(?:из\s+)?вариант\w*\s+(?:вам\s+)?(?:подходит|выбираете|выберете|берём|берем|"
                                 r"рассмотрим|ближе)(?:\s+\w+){0,3}\?", re.IGNORECASE)
 NONE_OPTION_RE = re.compile(r"(?:не\s+указан\w*|не\s+определен\w*|unknown|другое\s+или\s+отсутствует|нет\s+данных|—|-|)",
@@ -1054,10 +1056,27 @@ class Agent:
         added = getattr(self.store, "kb_added_search", None)
         if not callable(added):
             return None
-        mh = added(masked, k=1, vendor=aftersale.vendor_of(self.catalog, masked)) or []
+        try:
+            mh = added(masked, k=1, vendor=aftersale.vendor_of(self.catalog, masked), include_flagged=True) or []
+        except TypeError:  # a store with the old signature (fakes)
+            mh = added(masked, k=1, vendor=aftersale.vendor_of(self.catalog, masked)) or []
         if not mh or not 20 <= len(str(mh[0].get("answer") or "")) <= 1200:
             return None
         e = mh[0]
+        conflict = e.get("conflict")
+        if isinstance(conflict, dict) and conflict.get("text"):
+            # wave 16: the entry contradicts the official knowledge base (app/kb/conflict.py, checked at save time):
+            # the client gets the official text with its source, never the manager's words, and a manager checks it
+            off_id = str(conflict.get("id") or "")
+            sid = f"kb:{off_id}" if off_id else "kb:official"
+            ctx.seen.add_source(sid, str(conflict.get("title") or "база знаний"), conflict.get("url"))
+            ctx.seen.add_words(str(conflict["text"]))
+            ctx.seen.add_known_money(str(conflict["text"]))
+            ctx.kb_found = True
+            return {"text": " ".join(str(conflict["text"]).split()), "cards": [], "quick_replies": [],
+                    "sources": [sid], "handoff": False, "confidence": "low", "_kbm_id": e["id"],
+                    "_kbm_flag": f"ответ менеджера kbm:{e['id']} расходится с базой знаний "
+                                 f"({conflict.get('title') or off_id}): {conflict.get('why') or ''}".strip()}
         sid = f"kbm:{e['id']}"
         ctx.seen.add_source(sid, aftersale.kbm_title(e), None)
         ctx.seen.add_words(e["answer"])
@@ -1363,18 +1382,31 @@ class Agent:
             kbm = None
         if kbm is not None:
             kid = kbm.pop("_kbm_id")
+            kflag = kbm.pop("_kbm_flag", None)
             check = check_answer(kbm, ctx.seen, client_text=masked, base_vocab=self._base_vocab, picks=ctx.picks,
                                  lang=lang)
             if check.ok:
-                self.store.kb_used(kid)
                 n = state.get("steps", 0) + 1
                 state["steps"] = n
                 state["path"] = "fast_kbm"
-                self.store.add_step(dialog_id, turn_no, n, "fast_kbm", {"_by": "code", "entry": f"kbm:{kid}"},
-                                    "ответ менеджера из базы знаний, без модели")
-                yield Event("step", {"n": n, "tool": "fast_kbm", "args": {}, "by": "code", "ms": 0,
-                                     "result_summary": "ответ менеджера из базы знаний", "label": "Ищу в базе знаний"})
-                async for ev in self._finish(dialog_id, ctx, {**check.answer, "confidence": "high"}, usage, t0,
+                final = {**check.answer, "confidence": "high"}
+                if kflag:  # wave 16: the official answer + a hand-off; the manager entry is not counted as used
+                    final.update({"handoff": True, "confidence": "low", "_code": "low_confidence",
+                                  "_reason": kflag, "_kbm_conflict": True})
+                    self.store.add_step(dialog_id, turn_no, n, "fast_kbm", {"_by": "code", "entry": f"kbm:{kid}",
+                                                                            "flag": kflag},
+                                        "ответ менеджера расходится с базой знаний: ответ по справке, передача")
+                    yield Event("step", {"n": n, "tool": "fast_kbm", "args": {}, "by": "code", "ms": 0,
+                                         "result_summary": "ответ по справке магазина, вопрос передан менеджеру",
+                                         "label": "Ищу в базе знаний"})
+                else:
+                    self.store.kb_used(kid)
+                    self.store.add_step(dialog_id, turn_no, n, "fast_kbm", {"_by": "code", "entry": f"kbm:{kid}"},
+                                        "ответ менеджера из базы знаний, без модели")
+                    yield Event("step", {"n": n, "tool": "fast_kbm", "args": {}, "by": "code", "ms": 0,
+                                         "result_summary": "ответ менеджера из базы знаний",
+                                         "label": "Ищу в базе знаний"})
+                async for ev in self._finish(dialog_id, ctx, final, usage, t0,
                                              dialog, masked, state):
                     yield ev
                 return
@@ -2695,6 +2727,7 @@ class Agent:
         errors: list[str] = []
         fix: dict = {}
         now_ok: list[str] = []  # errors whose fix needs no model
+        self._second_product_scan(masked, ctx)  # wave 16: the feed holds the client's other product words?
         slots = dialog["slots"]
         text = ans["text"]
         cards = ans["cards"]
@@ -3497,6 +3530,13 @@ class Agent:
         if head:
             text = head + " " + text
         ans = {"text": text, "quick_replies": specmod.quick_replies(rows), "_spec": st, "_path": path, "_table": True}
+        if rows and specmod.handoff_code(rows, st.get("overflow")) == "no_price":
+            # wave 16 (R06 R6): every row is «цена по запросу» (Adobe): the table + ONE hand-off with the rows
+            names = "; ".join(f"{r.get('name') or r.get('client')} × {r.get('quantity') or 1}" for r in rows)[:600]
+            ans["text"] = text + " " + prompts.SPEC_NO_PRICE_TEXT
+            ans["quick_replies"] = []
+            ans["_handoff"] = ("no_price", f"цена по запросу: {names}")
+            return ans
         if handoff_overflow and st.get("overflow"):
             ans["_handoff"] = ("low_confidence", f"список больше {specmod.MAX_ROWS} позиций: "
                                                  f"{len(st['overflow'])} не разобраны")
@@ -3797,7 +3837,7 @@ class Agent:
                 handoff, code = True, "special_terms"
                 answer.setdefault("_reason", "скидка больше 5 % или цена за объём")
             else:
-                if (handoff and not was_handoff and ctx.handoff is None
+                if (handoff and not was_handoff and ctx.handoff is None and not answer.get("_kbm_conflict")
                         and code not in ("tender", "documents", "no_price", "not_in_catalog")):
                     # the model's JSON flag only (no tool queued the dialog): a plain discount or deferral ask is
                     # served here, so no hand-off and no manager promise in the text
@@ -3995,16 +4035,19 @@ class Agent:
                     text = prompts.NO_PRICE_LINE_TEXT.format(title=title)
         if handoff:
             code = code if code in policy.HANDOFF_CODES else reason_code(reason or text, masked)
-            if code == "not_in_catalog" and not ctx.list_items and not product_named(masked, self.vendors()):
+            if (code == "not_in_catalog" and not ctx.list_items and not product_named(masked, self.vendors())
+                    and not (policy._PRODUCT_ASK_RE.search(masked) and not policy.PROCEDURE_RE.search(masked))):
                 # batch 2, D: a question with no product in it («как долго счёт будете выставлять?») never gets
-                # «такого продукта нет»: the operator answers the question
-                code, reason = "client_request", reason or "вопрос без продукта"
+                # «такого продукта нет»: the operator answers the question. Wave 16 (R06): the code is the real
+                # reason (a question with no answer = low_confidence), never «client_request» the client did not ask;
+                # a price question about an unknown name («сколько стоит инферит итмен») stays not_in_catalog
+                code, reason = "low_confidence", reason or "вопрос без продукта"
                 text = compose.drop_sentences(text, lambda x: bool(NOT_FOUND_RE.search(x) or SUPPLY_RE.search(x)),
                                               keep_if_empty=False)
                 state["closing"] = prompts.QUESTION_HANDOFF_TEXT
             if state.get("degraded") and code in (None, "low_confidence", "checker_fallback"):
                 code, reason = "model_unavailable", "модель недоступна"
-            if (not cards and ctx.handoff is None and not was_handoff
+            if (not cards and ctx.handoff is None and not was_handoff and not answer.get("_kbm_conflict")
                     and code in ("model_unavailable", "checker_fallback", "low_confidence", "not_in_catalog")):
                 # the three states of a named line (wave 8, item 4): no price → the honest no-price hand-off with the
                 # line's name; not in the catalog → the same-class products below; never «не могу подобрать ответ»
@@ -4191,6 +4234,10 @@ class Agent:
         # Shield» answered with KES cards and no word that Quantum Shield is absent): the plain fact first
         if (not handoff and not refuse and cards and not NOT_FOUND_RE.search(text) and not ctx.list_items
                 and not self._unknown_brand(masked, ctx)):
+            self._second_product_scan(masked, ctx, cards)  # wave 16: the feed scan runs before any absence sentence
+            second = self._second_product_line(ctx, cards)
+            if second:
+                text = compose.compose(text, [second])
             miss = self._missing_words(masked, ctx)
             if miss and len(miss) < len(self._latin_words(masked)):  # the vendor word is known, the product word not
                 text = compose.compose(prompts.PRODUCT_ABSENT_CLOSE_TEXT.format(what=" ".join(miss)), [text])
@@ -4220,8 +4267,30 @@ class Agent:
         if len(cards) == 1 and not handoff and not refuse:
             # wave 11: one card is not a choice between variants («Какой вариант вам подходит?» next to one card)
             text = ONE_CARD_CHOICE_RE.sub(prompts.CODE_VARIANT_ONE_ASK, text)
+        made = self._kp_made(dialog_id) if not refuse else None
+        if not refuse and (ctx.kp_url or (made is not None and {c["offer_id"] for c in cards} <= made)):
+            # wave 16 (R06 A3): the КП of this dialog exists: no «Оформить черновик КП?» after it
+            text = compose.drop_sentences(text, lambda x: bool(KP_OFFER_ASK_RE.search(x)), keep_if_empty=True)
+            quick = [q for q in quick if not KP_OFFER_ASK_RE.search(str(q))]
         for c in cards:  # one plain line per card on why it fits, by code (wave 8, item 10)
             c["why"] = self._card_why(ctx, c, cards)
+        # wave 16 (R06 R3, R4): a substitute card for a product the catalog does not hold needs a reason line and the
+        # client's licence kind (a renewal is never a new purchase); else no card: the plain absence + the manager
+        if cards and not handoff and not refuse and not ctx.list_items and not ANALOG_RE.search(masked):
+            bad = self._bad_substitutes(masked, ctx, cards, dialog_id)
+            if bad:
+                cards = [c for c in cards if c["offer_id"] not in bad]
+                card_ids = [c for c in card_ids if c not in bad]
+                self._log({"dialog_id": dialog_id, "turn": state.get("turn_no"), "tool": "substitute_guard",
+                           "dropped": sorted(bad)})
+                if not cards:
+                    what = " ".join(self._missing_words(masked, ctx)) or "этого продукта"
+                    text = compose.compose(prompts.PRODUCT_NOT_IN_CATALOG_TEXT.format(what=what),
+                                           [prompts.SUBSTITUTE_HANDOFF_TEXT])
+                    handoff, code, quick = True, "not_in_catalog", []
+                    answer["_reason"] = reason = f"нет в каталоге: {what}"
+                else:
+                    text = strip_priced_sentences(text, bad)
         if cards and ctx.bundles:
             slot_upd["bundles"] = [b["ids"] for b in ctx.bundles if all(x in {c["offer_id"] for c in cards}
                                                                          for x in b["ids"])] or \
@@ -4289,6 +4358,8 @@ class Agent:
         text = compose.drop_card_ref(text, has_cards=bool(cards))
         text = drop_card_failure(text)
         text = compose.scrub_fragments(text)  # wave 14: no stray greeting or numbered fragment inside the answer
+        if not refuse:  # wave 16 (R06 C2): «Два варианта: 1.» never ends with a cut list
+            text = compose.fix_variant_list(text, [str(c.get("name") or "") for c in cards if c.get("name")])
         text = self._cut_unsearched_absence(text, ctx, answer, state)
         merged_slots = self.store.update_slots(dialog_id, slot_upd)
         self.store.save_seen(dialog_id, ctx.seen)
@@ -4920,6 +4991,105 @@ class Agent:
         return [t for t in re.findall(r"[A-Za-z][A-Za-z0-9+]{3,}", text)
                 if t.lower() not in COMMON_LATIN and t.lower() not in EN_COMMON
                 and t.lower() not in GENERIC_LATIN and not any(ch.isdigit() for ch in t)]
+
+    def _second_product_scan(self, masked: str, ctx: ToolContext, cards: list | None = None) -> list:
+        """Wave 16 (R06 R5): before any absence claim, the client's product words that no tool result holds
+        («Password Manager» next to KES Cloud Plus) are searched over the whole feed with the client's vendor word.
+        A priced line whose title holds every such word is a real product: its words join the seen vocabulary (so no
+        rule calls them absent) and the line is kept for one code line with its price. Runs once per turn."""
+        if ctx.second_lines is not None and cards is None:
+            return ctx.second_lines
+        ctx.second_lines = []
+        vend_hit = None
+        try:
+            vend_hit = as_dict(self.catalog.vendor_known(masked)) if hasattr(self.catalog, "vendor_known") else None
+        except Exception:  # noqa: BLE001
+            vend_hit = None
+        vword = str(g(vend_hit, "matched", default="") or "") if vend_hit else ""
+        miss = self._missing_words(masked, ctx)
+        if cards and vword:
+            # the client's product words that no shown card holds (a page read may have put them in the vocabulary)
+            ctoks = {t for c in cards for t in norm_tokens(str(c.get("name") or ""))}
+            miss += [w for w in self._latin_words(masked) if w.lower() not in ctoks and w.lower() != vword.lower()
+                     and w not in miss]
+            miss = list(dict.fromkeys(miss))[:3]
+        if not miss or not hasattr(self.catalog, "search_lines"):
+            return ctx.second_lines
+        query = " ".join([vword, *miss]).strip()
+        try:
+            hits = self.catalog.search_lines(query, priced_only=True, limit=5, retry=False)
+        except Exception:  # noqa: BLE001
+            return ctx.second_lines
+        for h in (as_dict(x) for x in hits or []):
+            title = str(g(h, "title", default="") or "").lower()
+            toks = set(norm_tokens(title))
+            # every missing word is a whole word of the title («repairit» is not «iTunes Repair»)
+            if not title or not all(w.lower() in toks or _stem(w.lower()) in toks for w in miss):
+                continue
+            if vend_hit and str(g(h, "vendor", default="") or "") != str(g(vend_hit, "vendor", default="") or ""):
+                continue
+            ctx.second_lines.append(h)
+            for t in norm_tokens(title):
+                ctx.seen.vocab.add(t)
+            for w in miss:
+                ctx.seen.vocab.add(w.lower())
+            break
+        return ctx.second_lines
+
+    def _kp_made(self, dialog_id: str) -> set | None:
+        """The offer ids of the dialog's newest КП draft, or None when the dialog has no КП."""
+        fn, full = getattr(self.store, "kps", None), getattr(self.store, "get_kp", None)
+        if not callable(fn):
+            return None
+        try:
+            rows = [k for k in fn() if k.get("dialog_id") == dialog_id]
+            if not rows:
+                return None
+            items = (full(rows[0]["id"]) or {}).get("items") if callable(full) else rows[0].get("items")
+            items = json.loads(items) if isinstance(items, str) else (items or [])
+            return {str(i.get("offer_id")) for i in items if isinstance(i, dict)}
+        except Exception:  # noqa: BLE001
+            return None
+
+    RENEW_ASK_RE = re.compile(r"продл\w*|продолж\w*|renew\w*|подписк\w+\s+(?:закончил|истек)|истека\w*", re.I)
+
+    def _bad_substitutes(self, masked: str, ctx: ToolContext, cards: list, dialog_id: str) -> set:
+        """Wave 16 (R06): cards that stand in for a product word the catalog does not hold (no card name holds the
+        client's missing word) and break the substitute rule: an empty reason line, or a renewal offered when the
+        client did not ask to renew (new is the default). Cards of a line the client's words found are never cut."""
+        self._second_product_scan(masked, ctx)
+        miss = [w.lower() for w in self._missing_words(masked, ctx)]
+        own = [w.lower() for w in self._latin_words(masked)]
+        said = " ".join(self._client_msgs(dialog_id) + [masked])
+        renew_ok = bool(self.RENEW_ASK_RE.search(said)) or str(ctx.dialog_slots.get("license_kind") or "") == "renewal"
+        bad = set()
+        for c in cards:
+            toks = set(norm_tokens(str(c.get("name") or "")))
+            lid = str(g(self._offer(c["offer_id"]), "line_id", default="") or "")
+            if lid and lid in ctx.exact_lines:
+                continue
+            named = any(w in toks for w in own)  # the card holds a product word of the client
+            kind = str(g(self._offer(c["offer_id"]), "license_kind", default="") or "")
+            if kind == "renewal" and not renew_ok and not named:
+                bad.add(c["offer_id"])
+            elif miss and not any(w in toks for w in miss) and not str(c.get("why") or "").strip():
+                bad.add(c["offer_id"])
+        return bad
+
+    def _second_product_line(self, ctx: ToolContext, cards: list) -> str | None:
+        """One code line for a found second product that has no card: its title and the lowest price of the line."""
+        lines = ctx.second_lines or []
+        if not lines:
+            return None
+        h = lines[0]
+        card_lines = {str(g(self._offer(c if isinstance(c, str) else g(c, "offer_id")), "line_id", default=""))
+                      for c in cards or []}
+        if str(g(h, "line_id")) in card_lines:
+            return None
+        price = g(h, "price_min")
+        if price in (None, "", 0):
+            return None
+        return prompts.SECOND_PRODUCT_TEXT.format(title=g(h, "title"), price=_money(price))
 
     def _missing_words(self, masked: str, ctx: ToolContext) -> list[str]:
         """The client's Latin product words that no tool result of this dialog holds («Quantum Shield»)."""

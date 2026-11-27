@@ -564,3 +564,70 @@
   expect: {kind_any: [handoff], first_no_handoff: true, first_source_any: ["^kb:"], last_handoff: true,
            first_text_any: ["Если не помогло, напишите"]}
   why: "Observed 27.11: the first answer handed off at once (not_in_catalog); «не помогло» got a question, no hand-off."
+
+# ---- wave 16: juror round R06 (Qwen3.8-27B stand, R06_tech_product.md). Real requests by record id; synthetic cases are
+# paraphrases with real product names. Offer ids and prices: feed of 2026-11-25.
+- id: j16-home-office-cheaper
+  suite: jury12
+  first: "хочу офис для дома подешевле"
+  persona: {quantity: 1, term: "бессрочная", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "физлицо"}
+  script:
+    - say: "на 1 компьютер, бессрочная"
+  expect: {kind_any: [offer, clarify_then_offer], exact_offer_any: ["473568", "195981", "195982"],
+           forbid_text: ["STORE5", "[Нн]ет в каталоге", "Exchange"], forbid_handoff_code: [not_in_catalog, special_terms]}
+  why: "R06 R11: «подешевле» took the discount fast path (STORE5) or an Exchange question; Office для дома 2024 473568 is 16 547 ₽."
+
+- id: j16-103012-home-office-typo
+  suite: jury12
+  record: "103012"
+  persona: {quantity: 1, term: "бессрочная", license_kind: "новая лицензия", legal_form: "физлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], forbid_text: ["[Аа]нтивирус", "Exchange", "[Нн]ет в каталоге"],
+           forbid_handoff_code: [not_in_catalog]}
+  why: "R06 R11: «оффис» (typo) for home became «Антивирус для дома» and an Exchange question."
+
+- id: j16-101046-postgres-one-year
+  suite: jury12
+  record: "101046"
+  persona: {quantity: 1, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer], exact_offer_any: ["66759"],
+           forbid_text: ["1 год\\w*[^.]{0,40}нет", "[Лл]ицензии на 1 год[^.]{0,40}нет"]}
+  why: "R06 R1: «Лицензии на 1 год у этой линейки в каталоге нет» / the perpetual 66758; PPT-86-LIC-1Y = 66759, 71 635 ₽."
+
+- id: j16-100988-kes-plus-password-manager
+  suite: jury12
+  record: "100988"
+  persona: {quantity: 10, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer], exact_offer_any: ["222199"],
+           forbid_text: ["Password[»\"]? в каталоге нет", "Password Manager[^.]{0,30}нет в каталоге"],
+           text_any: ["Password Manager[^.]{0,80}(?:есть в каталоге|₽)"]}
+  why: "R06 R5: «Password в каталоге нет»; Kaspersky Password Manager для бизнеса (538293, 2 094,30 ₽) is in the feed."
+
+- id: j16-101489-repairit-no-wrong-class
+  suite: jury12
+  record: "101489"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "физлицо"}
+  expect: {kind_any: [handoff, clarify], forbid_offer_any: ["441082"], forbid_card_title: ["Dr.Fone"]}
+  why: "R06 R3: Repairit is absent; Dr.Fone iTunes Repair (441082) with an empty reason line was shown."
+
+- id: j16-102427-videocad-no-renewal-of-another-vendor
+  suite: jury12
+  record: "102427"
+  persona: {quantity: 1, license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [handoff, clarify, offer, clarify_then_offer], forbid_offer_any: ["539084"],
+           forbid_card_title: ["IPICA", "продление"]}
+  why: "R06 R4: VideoCAD 16 Professional → IPICA support renewal 539084 for a new purchase, empty reason."
+
+- id: j16-101811-adobe-list-price-on-request
+  suite: jury12
+  record: "101811"
+  persona: {quantity: 10, license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind: spec, spec_statuses: [no_price, no_price, no_price, no_price], must_handoff: true,
+           handoff_code_any: [no_price], max_model_calls: 0, forbid_text: ["проверьте 4", "[Нн]ет в каталоге"]}
+  why: "R06 R6: «точно 0, проверьте 4», renewals for a new purchase, no hand-off; all Adobe offers have price 0."
+
+- id: j16-102289-unknown-product-reason
+  suite: jury12
+  record: "102289"
+  persona: {quantity: 10, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [handoff], handoff_code_any: [not_in_catalog], forbid_handoff_code: [client_request]}
+  why: "R06 R7: ITMen (not in the feed) got the code client_request after 4 searches, 12 s."

@@ -1257,6 +1257,27 @@ def _search(catalog: Any, name: str) -> list[dict]:
         return [as_dict(h) for h in (catalog.search_lines(name) or [])]
 
 
+def _no_price_line(catalog: Any, row: dict, row_in: dict) -> None:
+    """Wave 16 (R06 R6): a «проверьте» row whose offer sits in a line with NO priced offer (all 1 571 Adobe offers)
+    is «цена по запросу»: no client answer can give it a price, only the manager. A renewal offer never stands for a
+    new purchase: the row then names the line, not the renewal."""
+    if row.get("status") != "check" or not row.get("offer_id") or not hasattr(catalog, "get_line"):
+        return
+    off = _offer(catalog, row["offer_id"])
+    lid = g(off, "line_id")
+    line = catalog.get_line(lid) if lid else None
+    if line is not None and hasattr(line, "model_dump"):
+        line = line.model_dump()
+    if line is None or int(g(line, "n_priced", default=0) or 0) > 0:
+        return
+    row.update(status="no_price", unit_price=None, total=None, ask=None, slot=None)
+    raw = " ".join(str(row_in.get(k) or "") for k in ("raw", "name"))
+    if g(off, "license_kind") == "renewal" and row_in.get("license_kind") != "renewal" and not re.search(
+            r"продл|renew", raw, re.I):
+        row.update(offer_id=None, article=None, name=str(g(line, "title") or row.get("name") or ""))
+    row["note"] = "цена по запросу: назовёт менеджер"
+
+
 def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
     """One row of the list against the catalog. The result holds exactly one status of STATUSES."""
     row = _base(n, row_in)
@@ -1367,6 +1388,7 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
             # a home offer of a line that also sells to organisations: never shown as the answer
             row.update(status="check", slot="variant", offer_id=None, unit_price=None, total=None,
                        ask="найдена домашняя редакция; для организации уточните позицию")
+        _no_price_line(catalog, row, row_in)
     except Exception as e:  # noqa: BLE001  one bad row never breaks the table
         row.update(status="check", ask="не удалось сверить строку: проверит менеджер", hint=str(e)[:120])
     row.pop("_catalog", None)

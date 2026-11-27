@@ -287,6 +287,41 @@ def scrub_fragments(text: str) -> str:
     return join(clean_sents(keep))
 
 
+_VARIANTS_HEAD_RE = re.compile(r"(?:два|три|2|3)\s+(?:\w+\s+){0,2}вариант\w*[^.?!\n]*:\s*$", re.IGNORECASE)
+_ITEM_RE = re.compile(r"^\s*(?:[•\-–—*]|\d+[.)])\s*(.*)$")
+_EMPTY_DASH_RE = re.compile(r"\s+[—–-]\s*([,.;:])")
+
+
+def fix_variant_list(text: str, names: list[str]) -> str:
+    """Wave 16 (R06 C2): a list header «Два варианта:» needs a full list. When the money guard cut an item (a price
+    sentence) or the model stopped after «1.», the list is rebuilt by code from the card names; a dash left in front
+    of a cut price («на 50 ПК —, закрывает») goes. With no cards a bare header becomes a plain sentence."""
+    text = _EMPTY_DASH_RE.sub(r"\1", text or "")
+    lines = text.split("\n")
+    for i, ln in enumerate(lines):
+        if not _VARIANTS_HEAD_RE.search(ln.strip()):
+            continue
+        j = i + 1
+        items = []
+        while j < len(lines) and _ITEM_RE.match(lines[j]):
+            items.append(_ITEM_RE.match(lines[j]).group(1).strip())
+            j += 1
+        full = [x for x in items if len(re.sub(r"\W", "", x)) >= 8]
+        if len(names) >= 2 and len(full) < len(names):
+            rebuilt = [f"{k}. {n}" for k, n in enumerate(names, 1)]
+            return "\n".join(lines[:i + 1] + rebuilt + lines[j:])
+        if not names and not full:
+            head = re.sub(r":\s*$", ".", lines[i].rstrip())
+            return "\n".join(lines[:i] + [head] + lines[j:])
+        break
+    # a header and its list on one line: «Два варианта: 1.» (the list stops after the number)
+    m = re.search(r"((?:два|три|2|3)\s+(?:\w+\s+){0,2}вариант\w*[^.?!\n]*):\s*(?:\d+[.)]\s*)?$", text.rstrip(),
+                  re.IGNORECASE)
+    if m and len(names) >= 2:
+        return text[:m.end(1)] + ":\n" + "\n".join(f"{k}. {n}" for k, n in enumerate(names, 1))
+    return text
+
+
 def clean(text: str) -> str:
     return join(clean_sents(split(text)))
 

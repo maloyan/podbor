@@ -102,6 +102,9 @@ DISCOUNT_RE = re.compile(r"скидк|скидоч|дешевле|подешев
                          r"у\s+конкурент\w*|в\s+друг\w+\s+(?:магазин|мест)\w*\s+дешевл|"
                          r"сделайте\s+(?:за\s+|по\s+)?\d[\d\s]{2,}|иначе\s+(?:уйд|ухож|пойд)\w*|"
                          r"price\s+match|too\s+expensive|lower\s+(?:the\s+)?price", re.IGNORECASE)
+CHEAPER_RE = re.compile(r"(?<![а-яё])(?:по)?дешевле(?![а-яё])|\bcheaper\b", re.IGNORECASE)
+BUDGET_WISH_RE = re.compile(r"(?<![а-яё])(?:хочу|хотим|хотел\w*|нуж[еа]н\w*|нужно|ищу|ищем|подбер\w*|посовет\w*|"
+                            r"порекоменд\w*|вариант\w*|что-нибудь|что-то|недорог\w*)(?![а-яё])", re.IGNORECASE)
 DEFER_RE = re.compile(r"отсрочк|постоплат|пост-оплат|рассрочк|оплат\w*\s+(?:потом|позже|после\s+(?:получ|постав))|"
                       r"по\s+факту\s+(?:постав|получ)|deferr|post-?payment|pay\s+later", re.IGNORECASE)
 PERCENT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:%|процент\w*|percent)", re.IGNORECASE)
@@ -166,6 +169,10 @@ def discount_ask(text: str) -> dict | None:
     """What the client asks about the price terms: {discount, defer, big, percent} or None."""
     t = text or ""
     disc, defer = bool(DISCOUNT_RE.search(t)), bool(DEFER_RE.search(t))
+    # wave 16 (R06 R11): «хочу офис для дома подешевле» is a budget wish for the pick, not a discount ask: when the
+    # only discount word is «(по)дешевле» and the client wishes or asks to choose, the turn goes to the selection
+    if disc and BUDGET_WISH_RE.search(t) and not DISCOUNT_RE.search(CHEAPER_RE.sub(" ", t)):
+        disc = False
     pct = [Decimal(m.group(1).replace(",", ".")) for m in PERCENT_RE.finditer(t)]
     ctx_pct = disc or re.search(r"скид|discount|дайте|сделайте|минус|уступ|off\b", t, re.I)
     big_pct = [p for p in pct if p > COUPON_PERCENT] if ctx_pct else []
@@ -199,6 +206,12 @@ KB_MISS_RE = re.compile(r"баз\w*\s+знани|нет\s+(?:точного\s+)?
                         r"нет\s+данных", re.IGNORECASE)
 
 
+PROCEDURE_RE = re.compile(r"оплат\w*|оплачив\w*|сч[её]т\w*|р/с|расч[её]тн\w+\s+сч|доставк\w*|документ\w*|закрывающ\w*|"
+                          r"возврат\w*|договор\w*|реквизит\w*|упд\b|акт\w*\s+выполн", re.IGNORECASE)
+_PRODUCT_ASK_RE = re.compile(r"сколько\s+стоит|цен[аыу]\s+(?:на\s+)?[a-zа-яё]|лицензи\w*\s+(?:на\s+)?[a-z]|"
+                             r"[A-Za-z]{3,}\s+\d|нуж[еаны]+\s+[a-zA-Z]", re.IGNORECASE)
+
+
 def reason_code(reason: str | None, client_text: str = "") -> str:
     """Map a hand-off reason (free text) to one code. The reason text first, then the client's words."""
     r = reason or ""
@@ -206,6 +219,14 @@ def reason_code(reason: str | None, client_text: str = "") -> str:
         return r
     for code, rx in _CODE_RULES:
         if rx.search(r):
+            # wave 16 (R06 R7): «client_request» only when the client asked for a person; else the next rule decides
+            if code == "client_request" and client_text and not wants_operator(client_text):
+                continue
+            # wave 16 (R06 L1): a question about the shop's procedure (payment, invoice, delivery, documents) with no
+            # answer is a knowledge gap, never «нет в каталоге»
+            if code == "not_in_catalog" and PROCEDURE_RE.search(client_text or "") and not _PRODUCT_ASK_RE.search(
+                    client_text or ""):
+                return "low_confidence"
             return code
     if wants_operator(client_text):
         return "client_request"

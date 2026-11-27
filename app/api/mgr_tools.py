@@ -36,7 +36,20 @@ RULES = {
     "repeat": "клиент повторил тот же вопрос",
     "complaint": "в сообщении клиента слово недовольства",
     "not_helpful": "клиент отметил: не помог",
+    "absence_answer": "ответ «нет в каталоге»",
+    "empty_why": "пустая строка «почему подходит»",
 }
+# wave 16 (R06 item 6): a false «нет в каталоге» and a card with no reason were invisible in the filter
+ABSENCE_RE = re.compile(r"нет\s+в\s+(?:нашем\s+)?каталоге|в\s+(?:нашем\s+)?каталоге\s+(?:магазина\s+)?нет|"
+                        r"такого\s+продукта[^.]{0,40}нет|нет\s+в\s+(?:прайс-)?фиде", re.IGNORECASE)
+
+
+def _card_without_why(meta: dict) -> str | None:
+    """The offer id of the first shown card whose «почему подходит» line is empty, or None."""
+    for c in ((meta.get("rendered") or {}).get("cards") or []):
+        if isinstance(c, dict) and "why" in c and not str(c.get("why") or "").strip():
+            return str(c.get("offer_id") or c.get("id") or "")
+    return None
 
 
 def _masked(m: dict) -> str:
@@ -65,6 +78,12 @@ def rules_for(st: Any, d: dict) -> list[dict]:
                 fired.append({"code": "degraded", "detail": ""})
             if int(meta.get("repaired") or 0) >= 2:
                 fired.append({"code": "repaired", "detail": f"{meta.get('repaired')} раза"})
+            ab = ABSENCE_RE.search(m.get("content") or "")
+            if ab:
+                fired.append({"code": "absence_answer", "detail": ab.group(0)})
+            nowhy = _card_without_why(meta)
+            if nowhy is not None:
+                fired.append({"code": "empty_why", "detail": nowhy})
     if d.get("status") == "handoff" and (d.get("confidence") == "low" or d.get("handoff_code") in LOW_CODES):
         fired.append({"code": "low_handoff", "detail": d.get("handoff_code") or ""})
     users = [_masked(m) for m in msgs if m["role"] == "user"]
