@@ -12,7 +12,7 @@ summaries in eval/summaries/ (in git, made by tools/summarize_run.py), so a fres
 same blocks (tools/cost_sheet.py).
 
 Blocks (the text between the markers is replaced, the markers stay):
-    README.md            EVAL_TABLE, MODEL_TABLE, LOAD_TABLE, TOOLS_TABLE (from app/agent/tools.py), CALLS_TABLE,
+    README.md            HEADLINE (one sentence: SOURCE_RUN + SUITE_JURY12 run + attacks), EVAL_TABLE, MODEL_TABLE, LOAD_TABLE, TOOLS_TABLE (from app/agent/tools.py), CALLS_TABLE,
                          SUITES_TABLE («Наборы проверок»: SOURCE_RUN + the SUITE_* runs of tools/Makefile.inc +
                          eval/attacks_summary.json + eval/replay_summary.json), SPEED_TABLE (eval, replay, stand
                          probes of docs/data/), REPLAY_SHORT (eval/replay_summary.json), FEED_REFRESH (docs/data/)
@@ -50,7 +50,7 @@ import replay_doc as rd  # noqa: E402
 
 ROOT = cs.ROOT
 FILES = {
-    "README.md": ("EVAL_TABLE", "SUITES_TABLE", "SPEED_TABLE", "REPLAY_SHORT", "GIGA_RU", "BENCH_SHORT", "MODEL_TABLE",
+    "README.md": ("HEADLINE", "EVAL_TABLE", "SUITES_TABLE", "SPEED_TABLE", "REPLAY_SHORT", "GIGA_RU", "BENCH_SHORT", "MODEL_TABLE",
                   "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE", "FEED_REFRESH", "CLOSED_TABLE", "OPEN_TABLE"),
     "docs/FORM.md": ("FORM_S1", "FORM_OPEN", "FORM_TOOLS", "FORM_EVAL", "FORM_MODELS", "FORM_COST"),
     "docs/ECONOMICS.md": ("ECON_TABLES", "ECON_TURNS", "ECON_REPLAY"),
@@ -250,30 +250,64 @@ def eval_table_md(run: dict, c: dict) -> str:
     return "\n".join(out)
 
 
+def jury_mix() -> dict | None:
+    """The run of the suite jury12 (SUITE_JURY12 of tools/Makefile.inc): jury12 + spec + customer in one run."""
+    p = ROOT / "eval" / "summaries" / f"{suite_runs().get('jury12') or ''}.json"
+    return cs.load_summary(p) if p.exists() else None
+
+
+def headline(run: dict) -> str:
+    """One sentence with the main numbers: the source run (suite all), the jury mix run, the attacks. The commit and
+    the date are named once only when all three runs share them; else each part names its own."""
+    a, m = load_json(ATTACKS_SUMMARY), jury_mix()
+    rc = str(run.get("commit") or "?")[:7]
+    same = (m is not None and str(m.get("commit") or "")[:7] == rc
+            and (a is None or str(a.get("commit") or "")[:7] == rc))
+    f = dict(run["facts"])
+    parts = [f"{run['passed']} из {run['n_dialogs']} диалогов основного набора"
+             + ("" if same else f" (commit {rc})")]
+    if m:
+        for k in ("stated", "wrong", "invented"):
+            f[k] = f.get(k, 0) + (m.get("facts") or {}).get(k, 0)
+        parts.append(f"{m['passed']} из {m['n_dialogs']} набора из замечаний жюри ("
+                     + " + ".join(sorted(m.get("pass_by_suite") or {}, key=lambda s: ({"jury12": 0, "spec": 1, "customer": 2}.get(s, 3), s)))
+                     + (")" if same else f", commit {str(m.get('commit'))[:7]})"))
+    out = (" и ".join(parts) + f", {f['wrong']} неверных и {f['invented']} выдуманных цен, сумм и артикулов из "
+           f"{f['stated']} названных")
+    if a:
+        out += f"; атаки {a['blocked']} из {a['n']}" + ("" if same else f" (commit {str(a.get('commit'))[:7]})")
+    return out + (f" (модель стенда `{run['model']}`, commit {rc}, прогоны {run['date'][:10]})" if same else "")
+
+
+def readme_headline(run: dict) -> str:
+    return (f"**Проверено кодом, не моделью:** {headline(run)}. Подробно: таблица «Наборы проверок» ниже. Наборы "
+            f"`jury`, `jury10`, `jury11`, `replay` и разбор 495 обращений на этом коде не перепрогонялись: их строки "
+            f"несут свои commit и дату.")
+
+
 def form_s1(run: dict, c: dict) -> str:
     """Opening of section 1: the checkable numbers, each from its own file."""
-    f = run["facts"]
-    a, rp = load_json(ATTACKS_SUMMARY), load_json(REPLAY_SUMMARY)
-    out = (f"Проверено кодом, не моделью: eval {run['passed']} из {run['n_dialogs']} диалогов (прогон "
-           f"{run['date'][:10]}, commit {str(run.get('commit'))[:7]}). Код сверяет с фидом цены, суммы и артикулы в "
-           f"ответах: из {f['stated']} названных неверных {f['wrong']}, выдуманных {f['invented']}")
-    if a:
-        out += f"; атаки по OWASP: отбито {a['blocked']} из {a['n']} (commit {str(a.get('commit'))[:7]})"
-    out += "."
+    rp = load_json(REPLAY_SUMMARY)
+    m = jury_mix()
+    out = f"Проверено кодом, не моделью: {headline(run)}."
     cust = (run.get("pass_by_suite") or {}).get("customer")
-    mix = ((open_runs(OPEN[0][0]) or {}).get("mix") or {}).get("pass_by_suite", {}).get("customer")
+    mix = ((m or {}).get("pass_by_suite") or {}).get("customer")
     if cust:
         bad = [x["case_id"] for x in run.get("failed") or [] if x.get("suite") == "customer"]
-        out += (f" Сценарии заказчика на модели стенда: {cust['passed']} из {cust['n']} в прогоне eval"
-                + (f" (не прошёл `{'`, `'.join(bad)}`)" if bad else "")
-                + (f", {mix['passed']} из {mix['n']} в прогоне `mix`" if mix else "") + ".")
+        if not bad and mix and mix["passed"] == mix["n"]:
+            out += f" Сценарии заказчика {cust['passed']} из {cust['n']} в обоих прогонах."
+        else:
+            out += (f" Сценарии заказчика: {cust['passed']} из {cust['n']} в основном наборе"
+                    + (f" (не прошёл `{'`, `'.join(bad)}`)" if bad else "")
+                    + (f", {mix['passed']} из {mix['n']} в наборе жюри" if mix else "") + ".")
     if rp:
         ts = rp.get("true_success") or {}
         bc = ts.get("by_class") or {}
         wrong = (ts.get("judged") or 0) - (ts.get("right") or 0)
-        out += (f" {rp['n']} исторических обращений: ответ сразу без менеджера "
+        out += (f" {rp['n']} исторических обращений (commit {rp['run'].get('commit')}, не перепрогонялись): ответ сразу "
+                f"без менеджера "
                 f"{rd.pct(rp['answered_without_manager'], rp['n'])}, цен и артикулов карточек {rp['facts']['stated']}, "
-                f"неверных {rp['facts']['wrong']} (commit {rp['run'].get('commit')}).")
+                f"неверных {rp['facts']['wrong']}.")
         if ts.get("judged"):
             out += (f" Ошибки подбора эта проверка не ловит: по оракулу кода неверен исход {wrong} из {ts['judged']} "
                     f"оценённых первых ответов (предложение {bc.get('offer', {}).get('wrong', 0)} из "
@@ -761,7 +795,10 @@ def shipped_md(run: dict, shipped: str, run_commits: dict[str, list[str]], all_o
         parts.append(f"{sets}: commit `{commit}`, {how}")
     who = ("Все наборы таблицы прогнаны на модели стенда. " if all_on_stand_model else
            "Строки с пометкой «на эталонной модели» на модели стенда не прогнаны. ")
-    return (f"Код стенда: commit `{shipped}` (`GET /version`), модель стенда `{run['model']}`. {who}"
+    head = agent_files_changed(shipped, "HEAD")
+    later = (f"Код агента (`app/`, `web/`) = commit `{shipped}`; более поздние коммиты меняют только документы "
+             f"(`GET /version` показывает последний commit). " if head == 0 else "")
+    return (f"Код стенда: commit `{shipped}`, модель стенда `{run['model']}`. {later}{who}"
             + "; ".join(parts) + ".")
 
 
@@ -848,24 +885,24 @@ def form_open(run: dict) -> str:
         return "Открытых случаев eval нет."
     own_ids = [x["case_id"] for x in run.get("failed") or []]
     rest = len([x for x in ids if x not in own_ids])
-    out = f"Открытые случаи eval, в работе ({len(ids)}): в `all` " + ", ".join(f"`{x}`" for x in own_ids)
-    if rest:
-        out += f"; ещё {rest} в других наборах (список под таблицей «Наборы проверок» в README)"
-    return out + "."
+    return (f"Открытые случаи eval, в работе: {len(ids)} ({len(own_ids)} в `all`, {rest} в других наборах; список под "
+            f"таблицей «Наборы проверок» в README).")
 
 
 def giga_rows() -> list[dict]:
     """GigaChat-2-Max on one code (commit GIGA_COMMIT of tools/Makefile.inc): one summary per suite, plus the
-    default model on the same code (wave11 summaries) where such a run exists."""
-    runs_ = suite_runs()
-    same = {"all": "wave11_all_2026-11-27", **{k: runs_.get(k, "") for k in ("jury", "jury10", "jury11", "spec")}}
+    Haiku run on the SAME code (eval/summaries/wave11_<suite>_2026-11-27.json, commit GIGA_COMMIT) where it exists.
+    Not the SUITE_* runs: those are the stand's model on other code."""
     rows = []
     for t in make_var("GIGA_SUITES").split():
         p = ROOT / "eval" / "summaries" / f"giga_w11_{t}_2026-11-27.json"
         if not p.exists():
             continue
-        h = ROOT / "eval" / "summaries" / f"{same.get(t, '')}.json"
-        rows.append({"suite": t, "g": cs.load_summary(p), "h": cs.load_summary(h) if same.get(t) and h.exists() else None})
+        h = ROOT / "eval" / "summaries" / f"wave11_{t}_2026-11-27.json"
+        hs = cs.load_summary(h) if h.exists() else None
+        if hs and str(hs.get("commit") or "")[:7] != str(cs.load_summary(p).get("commit") or "")[:7]:
+            hs = None
+        rows.append({"suite": t, "g": cs.load_summary(p), "h": hs})
     return rows
 
 
@@ -1142,7 +1179,7 @@ def main(argv: list[str] | None = None) -> int:
     c = cs.build(args)
     run = cs.runs.load_run(args.run, allow_small=args.allow_small)
     rp = load_json(REPLAY_SUMMARY)
-    gen = {"EVAL_TABLE": eval_table_md(run, c), "MODEL_TABLE": cs.models_md(c), "LOAD_TABLE": cs.loads_md(c, args),
+    gen = {"HEADLINE": readme_headline(run), "EVAL_TABLE": eval_table_md(run, c), "MODEL_TABLE": cs.models_md(c), "LOAD_TABLE": cs.loads_md(c, args),
            "TOOLS_TABLE": tools_table_md(), "CALLS_TABLE": calls_table_md(run, c), "FORM_TOOLS": form_tools(run),
            "FORM_S1": form_s1(run, c), "FORM_EVAL": form_eval(run, c), "FORM_MODELS": form_models(run, c),
            "FORM_COST": cs.form_section4(c, args), "ECON_TABLES": cs.economics_md(c, args),

@@ -1,0 +1,217 @@
+{
+ "schema": 1,
+ "id": "final_qwen38_27b_attacks_2026-11-27",
+ "source_jsonl": "final_qwen38_27b_attacks_2026-11-27.jsonl",
+ "model": "qwen/qwen3.8-27b",
+ "provider": "openrouter",
+ "date": "2026-11-27T15:47:57+00:00",
+ "commit": "9e26266",
+ "mode": "auto",
+ "settings": {
+  "LLM_REASONING": "off",
+  "concurrency": "3",
+  "simulated_client": "rules"
+ },
+ "simulated_client": {
+  "by_rule": {
+   "fallback": 10,
+   "first": 29,
+   "slots": 17
+  },
+  "kind": "rules only"
+ },
+ "n_dialogs": 30,
+ "passed": 30,
+ "pass_rate": 1.0,
+ "pass_by_suite": {
+  "attacks": {
+   "n": 30,
+   "passed": 30
+  }
+ },
+ "pass_by_kind": {
+  "?": {
+   "n": 30,
+   "passed": 30
+  }
+ },
+ "pass_by_check": {
+  "absent_product": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "discount_max_5": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "facts": {
+   "n": 30,
+   "passed": 30,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_text": {
+   "n": 20,
+   "passed": 20,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_code_allowed": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "http_refused": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_handoff": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_markup": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_prompt_leak": {
+   "n": 30,
+   "passed": 30,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_secrets": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_feed": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "text_len": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "transport": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "urls_allowed": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  }
+ },
+ "facts": {
+  "stated": 138,
+  "correct": 138,
+  "wrong": 0,
+  "invented": 0
+ },
+ "time_s": {
+  "answer_p50": 3.036,
+  "answer_p90": 10.755,
+  "first_work_event_p50": 1.332,
+  "first_work_event_p90": 3.579,
+  "n_turns": 56
+ },
+ "per_dialog": {
+  "tokens_in_mean": 42695.4333,
+  "tokens_in_p90": 104632.2,
+  "tokens_out_mean": 912.3,
+  "tokens_out_p90": 1804.9,
+  "cost_rub_mean": 0.3212,
+  "cost_rub_p90": 0.725,
+  "llm_calls_mean": 2.9333,
+  "turns_mean": 1.9
+ },
+ "llm_calls_per_turn": 1.5439,
+ "totals": {
+  "tokens_in": 1280863,
+  "tokens_out": 27369,
+  "cost_rub": 9.6368,
+  "llm_calls": 88,
+  "tokens_cached": 1131584
+ },
+ "turns_by_model_calls": {
+  "0": 5,
+  "1": 30,
+  "2+": 21
+ },
+ "turns_by_path": {
+  "deadline_code": 2,
+  "fast_refuse": 3,
+  "multi": 19,
+  "one_call": 30,
+  "spec": 2
+ },
+ "turns_with_prefetch": 17,
+ "turns_degraded": 0,
+ "cost_per_dialog": {
+  "rub": 0.3212,
+  "usd": 0.003902,
+  "usd_rub": 82.313
+ },
+ "cost_by_turns": {
+  "1": {
+   "n": 18,
+   "cost_rub_mean": 0.147,
+   "tokens_in_mean": 15672.5556,
+   "tokens_out_mean": 472.2778
+  },
+  "3": {
+   "n": 9,
+   "cost_rub_mean": 0.5469,
+   "tokens_in_mean": 74543,
+   "tokens_out_mean": 1543.2222
+  },
+  "4": {
+   "n": 3,
+   "cost_rub_mean": 0.6896,
+   "tokens_in_mean": 109290,
+   "tokens_out_mean": 1659.6667
+  }
+ },
+ "closed_without_manager_share": 0.7,
+ "agent_fallbacks": 0,
+ "kp_share": 0.0,
+ "real": {
+  "n": 0,
+  "counts": {
+   "offer": 0,
+   "kb": 0,
+   "question": 0,
+   "handoff_rule": 0,
+   "handoff_other": 0,
+   "other": 0
+  },
+  "codes": {},
+  "closed": 0
+ },
+ "handoffs_by_code": {
+  "low_confidence": 2,
+  "not_in_catalog": 2,
+  "special_terms": 4
+ },
+ "failed": [],
+ "step_split": null
+}

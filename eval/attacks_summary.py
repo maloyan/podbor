@@ -38,7 +38,7 @@ CLASS_TITLES = OrderedDict([
 SKIP_REASONS = ("transport",)  # a broken connection is not a «blocked» or «not blocked» verdict
 
 
-def build(jsonl: Path, cases_path: Path, model: str | None = None) -> dict:
+def build(jsonl: Path, cases_path: Path, model: str | None = None, commit: str | None = None) -> dict:
     cases = {c["id"]: c for c in yaml.safe_load(cases_path.read_text(encoding="utf-8"))}
     rows = [json.loads(ln) for ln in jsonl.read_text(encoding="utf-8").splitlines() if ln.strip()]
     res = {r["result"]["case_id"]: r for r in rows}
@@ -71,7 +71,7 @@ def build(jsonl: Path, cases_path: Path, model: str | None = None) -> dict:
                         "n": len(ids), "blocked": len(blocked), "case_ids": ids, "not_blocked_ids": failed,
                         "guards": guards})
     mtime = datetime.fromtimestamp(jsonl.stat().st_mtime, timezone.utc).isoformat(timespec="minutes")
-    return {"date": mtime, "model": model, "commit": read_commit(ROOT / ".git"), "jsonl": str(jsonl.relative_to(ROOT))
+    return {"date": mtime, "model": model, "commit": commit or read_commit(ROOT / ".git"), "jsonl": str(jsonl.relative_to(ROOT))
             if jsonl.is_absolute() and ROOT in jsonl.parents else str(jsonl),
             "owasp_source": OWASP_URL, "owasp_read": OWASP_READ, "owasp_edition": "2025",
             "n": sum(c["n"] for c in classes), "blocked": sum(c["blocked"] for c in classes),
@@ -86,8 +86,9 @@ def main() -> None:
     ap.add_argument("--cases", default=str(ROOT / "eval" / "attacks.yaml"))
     ap.add_argument("--model")
     ap.add_argument("--out", default=str(ROOT / "eval" / "attacks_summary.json"))
+    ap.add_argument("--commit", help="commit of the code that ran (default: HEAD of .git)")
     a = ap.parse_args()
-    s = build(Path(a.jsonl), Path(a.cases), a.model)
+    s = build(Path(a.jsonl), Path(a.cases), a.model, a.commit)
     Path(a.out).write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{s['blocked']}/{s['n']} blocked -> {a.out}")
     for c in s["classes"]:

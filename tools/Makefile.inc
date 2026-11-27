@@ -19,9 +19,16 @@
 # make docs ALLOW_SMALL=1         build from a partial run on purpose (never for the submit)
 # make summaries                  rebuild eval/summaries/*.json from the run JSONL (needs eval/runs/, not in git)
 USD_RUB ?= 82.3130
-SOURCE_RUN ?= open_qwen38_27b_all_2026-11-27
-SOURCE_META ?= eval/runs/report_open_qwen38_27b_all.md
+# FINAL runs of 27.11: the stand's model (qwen/qwen3.8-27b) on the final agent code, commit FINAL_COMMIT, frozen copy
+# of the code, rule-based simulated client, concurrency 3, LLM_REASONING=off (as .env.example). Their reports print
+# «Commit: none», so the commit comes from FINAL_COMMIT. Suites: all (SOURCE_RUN), attacks (ATTACKS_RUN),
+# mix = jury12 + spec + customer in one run (SUITE_JURY12, SUITE_SPEC).
+FINAL_COMMIT ?= 9e26266
+SOURCE_RUN ?= final_qwen38_27b_all_2026-11-27
+SOURCE_META ?= eval/runs/report_final_qwen38_27b_all.md
+ATTACKS_RUN ?= final_qwen38_27b_attacks_2026-11-27
 # Open-weights runs of 27.11 (organizer's rule, task chat message 115: the stand model must have open weights).
+# They compare MODELS on one code (table OPEN_TABLE of docs/MODEL_CHOICE.md) and are not rerun on FINAL_COMMIT.
 # Code of commit 39855fc (its reports print «Commit: none»), rule-based simulated client, concurrency 3, reasoning
 # off for the open models. One JSONL per model and suite: eval/runs/open_<tag>_<suite>_2026-11-27.jsonl,
 # suites all, attacks, mix (mix = jury12 + spec + customer in one run). haiku_ref = the closed reference model.
@@ -32,24 +39,24 @@ OPEN_SET = --setting simulated_client=rules --setting concurrency=3
 # Runs of the other suites, one stem each (table «Наборы проверок» of README.md reads them). Each stem has
 # eval/runs/<stem>.jsonl and eval/runs/report_<report name>.md. An empty value = no run of that suite.
 # The w12 runs ran on the working tree that became commit ca305af (their reports print the parent, fb4fa44).
-# jury, jury10, jury11 and replay: runs of 27.11 on the stand's model (Qwen3.8-27B). Their reports print commit
-# 07c3548: it is 750c65a plus one fix in eval/replay.py (the eval tool), so the agent code (app/, web/) is that of
-# 750c65a. Same settings as the open runs (OPEN_SET, reasoning off). summaries reads the commit from the report.
+# jury12 and spec: the final mix run (commit FINAL_COMMIT). jury, jury10, jury11 and replay: runs of 27.11 on the
+# stand's model (Qwen3.8-27B), NOT rerun on FINAL_COMMIT. Their reports print commit 07c3548: it is 750c65a plus one
+# fix in eval/replay.py (the eval tool), so the agent code (app/, web/) is that of 750c65a. Same settings as the open
+# runs (OPEN_SET, reasoning off). summaries reads the commit from the report.
 W12_COMMIT ?= ca305af
 SUITE_JURY ?=open_qwen38_27b_jury_2026-11-27
 SUITE_JURY10 ?= open_qwen38_27b_jury10_2026-11-27
 SUITE_JURY11 ?= open_qwen38_27b_jury11_2026-11-27
-SUITE_JURY12 ?= open_qwen38_27b_mix_2026-11-27
-SUITE_SPEC ?= open_qwen38_27b_mix_2026-11-27
+SUITE_JURY12 ?= final_qwen38_27b_mix_2026-11-27
+SUITE_SPEC ?= final_qwen38_27b_mix_2026-11-27
 SUITE_REPLAY ?= open_qwen38_27b_replay_2026-11-27
 # GigaChat-2-Max on the code of commit a712f8f: one JSONL per suite, summary = eval/summaries/giga_w11_<suite>.json
 GIGA_COMMIT ?= a712f8f
 # Commit of the code that runs on the stand (GET /version of the stand). The ONE place for it: the documents name
-# the stand's commit only through this variable (tools/update_readme.py). Set the final value on the submit day.
-# 39855fc -> 750c65a changed no file of app/, web/, eval/*.py or eval/cases/: only docs/, docs/cost/, the doc
-# generators tools/cost_sheet.py and tools/update_readme.py, tools/Makefile.inc, .env.example and eval summaries
-# (git diff --stat 39855fc 750c65a). So the runs on 39855fc ran the agent code of the stand.
-SHIPPED_COMMIT ?= 750c65a
+# the stand's commit only through this variable (tools/update_readme.py). The agent code (app/, web/) of the stand
+# = commit 9e26266; later commits change documents only, so GET /version shows a later commit with the same code.
+# tools/update_readme.py checks with git, per run commit, whether app/ and web/ equal those of SHIPPED_COMMIT.
+SHIPPED_COMMIT ?= 9e26266
 GIGA_SUITES ?= all jury jury10 jury11 spec attacks
 RUN ?= eval/summaries/$(SOURCE_RUN).json
 RUN_ARGS = --run $(RUN) $(if $(ALLOW_SMALL),--allow-small,)
@@ -82,6 +89,11 @@ summaries:
 		for s in $(OPEN_SUITES); do uv run python tools/summarize_run.py eval/runs/open_$${t}_$${s}_2026-11-27.jsonl \
 		--report eval/runs/report_open_$${t}_$$s.md --commit $(OPEN_COMMIT) $(OPEN_SET) $$r --eval-usd-rub $(USD_RUB) \
 		--out eval/summaries/open_$${t}_$${s}_2026-11-27.json || exit 1; done; done
+	for s in all attacks mix; do uv run python tools/summarize_run.py eval/runs/final_qwen38_27b_$${s}_2026-11-27.jsonl \
+		--report eval/runs/report_final_qwen38_27b_$$s.md --commit $(FINAL_COMMIT) $(OPEN_SET) \
+		--setting LLM_REASONING=off --eval-usd-rub $(USD_RUB) \
+		--out eval/summaries/final_qwen38_27b_$${s}_2026-11-27.json || exit 1; done
+	uv run python -m eval.attacks_summary --jsonl eval/runs/$(ATTACKS_RUN).jsonl --commit $(FINAL_COMMIT)
 	uv run python tools/summarize_run.py eval/runs/w12_all_2026-11-27.jsonl --report eval/runs/report_w12_all.md \
 		--commit $(W12_COMMIT) --eval-usd-rub $(USD_RUB) --out eval/summaries/w12_all_2026-11-27.json
 	uv run python tools/summarize_run.py eval/runs/w12_jury12_2026-11-27.jsonl --report eval/runs/report_w12_jury12.md \
@@ -89,7 +101,7 @@ summaries:
 	uv run python tools/summarize_run.py eval/runs/wave11_all_2026-11-27.jsonl --summary eval/last_run.json \
 		--eval-usd-rub $(USD_RUB) --out eval/summaries/wave11_all_2026-11-27.json
 	for s in $(SUITE_JURY) $(SUITE_JURY10) $(SUITE_JURY11) $(SUITE_JURY12) $(SUITE_SPEC) $(SUITE_REPLAY); do \
-		c=""; case $$s in open_*_mix_*) continue;; open_*) c="$(OPEN_SET) --setting LLM_REASONING=off";; w12_*) c="--commit $(W12_COMMIT)";; esac; \
+		c=""; case $$s in open_*_mix_*|final_*) continue;; open_*) c="$(OPEN_SET) --setting LLM_REASONING=off";; w12_*) c="--commit $(W12_COMMIT)";; esac; \
 		uv run python tools/summarize_run.py eval/runs/$$s.jsonl --report eval/runs/report_$${s%_2026-11-27}.md $$c \
 		--eval-usd-rub $(USD_RUB) --out eval/summaries/$$s.json || exit 1; done
 	for t in $(GIGA_SUITES); do uv run python tools/summarize_run.py eval/runs/giga_w11_$${t}_2026-11-27.jsonl \
