@@ -42,13 +42,15 @@ def client_budget(text: str) -> int | None:
     for m in BUDGET_RE.finditer(text or ""):
         raw, mult = m.group(1), (m.group(2) or "").lower()
         tail = (text or "")[m.end(1):m.end(1) + 12].lower()
-        money = bool(mult) or bool(re.match(r"\s*(?:руб|₽|р\b|р\.|rub)", tail)) or \
-            m.group(0).lower().startswith(("бюджет", "budget"))
-        if not money:
-            continue
+        cur = bool(mult) or bool(re.match(r"\s*(?:руб|₽|р\b|р\.|rub)", tail))
         try:
             v = float(re.sub(r"\s", "", raw).replace(",", "."))
         except ValueError:
+            continue
+        # wave 17 (R06 item 4): «бюджет на 2027» is a year, never a budget: a bare number after a budget word counts
+        # only from 10 000 up; below that it needs a currency word or «тыс / млн / к»
+        money = cur or (m.group(0).lower().startswith(("бюджет", "budget")) and v >= 10000)
+        if not money:
             continue
         if mult.startswith(("тыс", "т", "к", "k")):
             v *= 1000

@@ -473,6 +473,12 @@
         kt.appendChild(el("span", "badge ok", "ответ менеджера"));
         kt.appendChild(el("span", "item-id", "kbm:" + it.id));
         kt.appendChild(el("span", "item-time", [it.author, dateRu(it.date)].filter(Boolean).join(" · ")));
+        if (it.flag) {
+          // wave 17: the API flags an entry that contradicts the official knowledge base (the agent does not replay it)
+          var fl = el("span", "badge handoff kb-flag", "⚠ " + it.flag);
+          fl.title = "Агент не отдаёт этот ответ клиентам, пока он расходится с базой знаний";
+          kt.appendChild(fl);
+        }
         k.appendChild(kt);
         var ed = state.kbEdit && state.kbEdit.id === it.id ? state.kbEdit : null;
         if (ed) {

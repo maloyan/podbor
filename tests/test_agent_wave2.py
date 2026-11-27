@@ -163,9 +163,11 @@ async def test_summary_after_checker_failure_keeps_need_and_candidates(tmp_path)
               q("Цена 159 000 ₽."), q("Цена 159 000 ₽.")]
     agent, _ = make_agent(tmp_path, script)
     ev = await collect(agent, None, "Новая")
-    summ = agent.store.get(done(ev)["dialog_id"])["handoff_summary"]
-    # wave 4: the client never saw 1002 as a card, so it is «Рассмотрено», not «Предложено»
-    assert "Рассмотрено, клиенту не показано" in summ and "1002" in summ and "Клиенту нужно сейчас:" in summ
+    # wave 17 (R06 item 2): two checker rejections with a priced pick in hand: the code answers from the pick
+    # (was: a hand-off with no answer and the pick only in the summary)
+    ans = answer(ev)
+    assert [c["offer_id"] for c in ans["cards"]] == ["1002"] and ans["cards"][0]["total"]
+    assert done(ev).get("path") == "checker_code"
 
 
 # ---- item 8: a private person and a legal-only position

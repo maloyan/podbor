@@ -199,6 +199,25 @@ def covers_servers(offer: dict) -> bool:
     return bool(_COVERS_SERVERS_RE.search(str(g(offer, "display_name", "name", default="") or "")))
 
 
+# a bare total with no unit word after it: «Нужно на 50.», «нужно на 50, у нас …» (never «нужно на 22 ПК + 2 сервера»)
+_STATED_TOTAL_RE = re.compile(r"нужн\w*\s+(?:на\s+)?(\d{1,5})(?=\s*(?:[.;!?\n]|,\s|$))", re.IGNORECASE)
+
+
+def seat_quantity(texts: list[str] | str) -> int | None:
+    """Wave 17 (item 0): the client's own total of seats when it equals his count of PCs: «на 50 сотрудников» + «50
+    рабочих станций, 1 почтовый сервер, 1 файловый сервер» → 50, or «Нужно на 50». The node / PC licence then counts
+    50: the servers he lists are not added to the total he named. None when he named no such total."""
+    tl = [texts] if isinstance(texts, str) else list(texts or [])
+    c = client_counts(tl)
+    ws = c.get("workstation")
+    totals = {int(m.group(1)) for t in tl for m in _STATED_TOTAL_RE.finditer(t or "")}
+    if c.get("user"):
+        totals.add(c["user"])
+    if ws:
+        return ws if ws in totals else None
+    return next(iter(totals)) if len(totals) == 1 else None
+
+
 def client_number_set(texts: list[str]) -> set[str]:
     """Every number the client wrote, plus the sum of his counts of PCs and servers («22 ПК + 2 сервера» → 24)."""
     nums = {str(int(x)) for t in texts for x in re.findall(r"\d+", t or "")}
@@ -261,7 +280,8 @@ def unit_quantity(ctx: "ToolContext", offer: dict, qty: Any) -> tuple[int | None
     if kind in _WS_GROUP and counts.get("workstation") and counts.get("server"):
         # wave 12 (R04b item 3): the client's counts are kept as stated; a licence that covers PCs and servers counts
         # their sum, a PC-only licence counts the PCs (the servers need their own licence)
-        if covers_servers(offer):
+        # wave 17 (item 0): the client's own total equal to his PCs («на 50 сотрудников», «нужно на 50») wins
+        if covers_servers(offer) and seat_quantity(client_answers(ctx)) != counts["workstation"]:
             return counts["workstation"] + counts["server"], False
         return counts["workstation"], False
     if kind == "unknown":
@@ -455,6 +475,7 @@ class ToolContext:
     exact_lines: set = field(default_factory=set)     # lines with an exact pick in this turn
     split: dict | None = None                         # last ambiguous split {slot, values}
     variant_ids: list = field(default_factory=list)   # need_variants offer ids of this turn
+    variant_pair: list = field(default_factory=list)  # wave 17: the two top single priced variants, in the code's order
     statuses: list = field(default_factory=list)      # statuses of priced results of this turn
     absent_families: set = field(default_factory=set) # family (or line) ids where a client value is absent
     kp_offer_ids: list = field(default_factory=list)  # rows of the КП built in this turn
@@ -619,6 +640,26 @@ EDITION_COGNATES = {"business": "бизнес", "standard": "стандарт", 
                     "premium": "премиум"}
 
 
+LINE_WORD_STEMS = {**EDITION_COGNATES, "select": "стандарт", "total": "total", "cloud": "cloud",
+                   "small": "small office", "office": "office"}
+
+
+def cognate_line(lines: list[dict], query: str, ea: dict) -> dict | None:
+    """Wave 17 (R06 item 5): the line of the absent edition's vendor whose title holds every English line word of the
+    client in Russian («Business» → «бизнес», «Standard» → «стандарт»), or None."""
+    words = [w for w in re.findall(r"[a-z]+", (query or "").lower()) if w in LINE_WORD_STEMS]
+    if not words:
+        return None
+    vendor = str(ea.get("vendor") or "")
+    for ln in lines:
+        title = str(ln.get("title") or "").lower().replace("ё", "е")
+        if vendor and str(ln.get("vendor") or "") != vendor:
+            continue
+        if all(LINE_WORD_STEMS[w] in title or w in title for w in words):
+            return ln
+    return None
+
+
 def unit_said(d: Any) -> bool:
     """Wave 11, item 6: the licence unit is a fact for the client only when the feed says it (a param or the offer's own
     name). A vendor rule, the line's majority or a guess is not shown to the model and never stated."""
@@ -732,6 +773,14 @@ def _catalog_search(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     stem = EDITION_COGNATES.get(str((ea or {}).get("edition_absent") or "").lower())
     if ea and stem and stem in str(ea.get("closest") or ea.get("title") or "").lower():
         ea = None  # «Business» of «Kaspersky … для бизнеса»: the edition is there in Russian
+    if ea and stem:
+        # wave 17 (R06 item 5): «Kaspersky Business Standard» = «… для бизнеса Стандартный»: the client's English line
+        # words are aliases of a line name of the same vendor; that line goes first and nothing is «absent»
+        alias = cognate_line(lines, query or "", ea)
+        if alias is not None:
+            ea = None
+            lines = [alias] + [ln for ln in lines if ln is not alias]
+            data["lines"] = lines
     if ea:
         word, closest = str(ea["edition_absent"]), str(ea.get("closest") or ea.get("title") or "")
         base = next((ln for ln in lines if ln.get("title") == closest), ea)
@@ -1650,6 +1699,12 @@ def _need_variants(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     if not cats:
         raise ToolArgError("category_ids: нужен список id категорий из карты потребностей")
     qty = _qty_arg(a) or ctx.slot_updates.get("quantity") or ctx.dialog_slots.get("quantity")
+    texts = client_answers(ctx)
+    seats = seat_quantity(texts)
+    raw_nums = {int(x) for t in texts for x in re.findall(r"\d+", t or "")}
+    if seats and qty and int(qty) != seats and (int(qty) not in raw_nums or int(qty) < seats):
+        # wave 17 (item 0): «50 сотрудников» + a mail server and a file server is 50, never the model's sum 51 / 52
+        qty = seats
     slots = _clean_slots(a.get("slots"))
     if (not ctx.dialog_slots.get("proposed") and int(ctx.dialog_slots.get("questions_asked", 0)) == 0
             and not infra_known(ctx)):
@@ -1720,6 +1775,12 @@ def _need_variants(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         if v.get("offer"):
             ids.append(v["offer"]["offer_id"])
     ctx.variant_ids = list(dict.fromkeys(ids))
+    # wave 17 (item 0): the two top variants the code ranked (single priced offers, not bundles): the cards of the
+    # first proposal are these two in this order (app/agent/loop.py _guards, rule 2)
+    top = views[:2]
+    if (len(top) == 2 and all(v.get("offer") and not v.get("bundle") and v.get("status") == "exact" for v in top)
+            and top[0]["offer"]["offer_id"] != top[1]["offer"]["offer_id"]):
+        ctx.variant_pair = [str(top[0]["offer"]["offer_id"]), str(top[1]["offer"]["offer_id"])]
     if qty:
         ctx.slot_updates["quantity"] = qty
     data: dict = {"variants": views}

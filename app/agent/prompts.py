@@ -174,6 +174,8 @@ HANDOFF_TEXTS = {  # one closing line per reason class (wave 8, item 7e); a КП
     "model_unavailable": "Передал вопрос оператору: он ответит здесь, в этом чате.",
     "not_in_feed": "Передал запрос менеджеру: он назовёт цену и срок поставки здесь, в этом чате.",
 }
+# wave 17 (R06 item 6): the special-terms hand-off names the ask and says that a manager contacts the client
+SPECIAL_TERMS_ASKED_TEXT = "Передал менеджеру ваш запрос ({what}): менеджер свяжется с вами здесь, в этом чате."
 # wave 10, item 3: the client is on a shop product page whose offer the price feed does not hold
 NOT_IN_FEED_TEXT = "Товара с этой страницы нет в прайс-фиде магазина, поэтому цену и наличие уточнит менеджер."
 NOT_IN_FEED_NAMED_TEXT = ("Товара с этой страницы («{name}») нет в прайс-фиде магазина, поэтому цену и наличие уточнит "

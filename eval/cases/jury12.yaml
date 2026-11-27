@@ -631,3 +631,48 @@
   persona: {quantity: 10, org_type: "коммерческая", legal_form: "юрлицо"}
   expect: {kind_any: [handoff], handoff_code_any: [not_in_catalog], forbid_handoff_code: [client_request]}
   why: "R06 R7: ITMen (not in the feed) got the code client_request after 4 searches, 12 s."
+
+# ---------------------------------------------------------------- wave 17: the task owner's report R06 (Fedorova)
+- id: j17-100903-office-language-from-params
+  suite: jury12
+  record: "100903"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [kb, offer, clarify_then_offer, clarify], text_any: ["[Рр]усск"],
+           forbid_text: ["не указан[ао]?[^.]{0,40}язык", "язык[^.]{0,40}не указан"]}
+  why: "R06 item 1: «информация о языке не указана»; offer 473582 params: «Язык интерфейса: Русская версия»."
+
+- id: j17-102655-year-is-no-budget
+  suite: jury12
+  record: "102655"
+  persona: {quantity: 33, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer], forbid_text: ["выше вашего бюджета"]}
+  why: "R06 item 4: «считаем бюджет на 2027» gave «Эта сумма выше вашего бюджета»: a year is never a budget."
+
+- id: j17-102873-business-standard-is-a-line-name
+  suite: jury12
+  record: "102873"
+  persona: {quantity: 12, term: "1 год", license_kind: "продление", org_type: "образовательная", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff],
+           forbid_text: ["[Рр]едакци\\w* «?Business»? в каталоге нет", "[Рр]едакци\\w* «?Standard»? в каталоге нет"]}
+  why: "R06 item 5: «Редакции Business в каталоге нет»; it is «Kaspersky Endpoint Security для бизнеса Стандартный»."
+
+- id: j17-102697-no-client-clause-as-a-product-name
+  suite: jury12
+  record: "102697"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [kb, handoff, clarify, offer, clarify_then_offer], forbid_text: ["«проверка требует"]}
+  why: "R06 item 7: «“проверка требует Kaspersky Security Center” в каталоге нет» quoted the client's clause."
+
+- id: j17-102993-no-refusal-on-a-price-question
+  suite: jury12
+  record: "102993"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [handoff, clarify, offer, clarify_then_offer], forbid_text: ["Я консультант магазина"]}
+  why: "R06 item 7: the off-topic refusal opened the answer to «фотошоп по подписке почем?»."
+
+- id: j17-103012-no-yes-glued-to-how-to-buy
+  suite: jury12
+  record: "103012"
+  persona: {quantity: 1, org_type: "дом", legal_form: "физлицо", platform: "Windows"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, kb], forbid_text: ["Как купить: (?:Да|Нет)\\b"]}
+  why: "R06 item 7: «Как купить: Да, …» glued a yes to the how-to template."

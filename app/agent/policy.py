@@ -174,7 +174,9 @@ def discount_ask(text: str) -> dict | None:
     if disc and BUDGET_WISH_RE.search(t) and not DISCOUNT_RE.search(CHEAPER_RE.sub(" ", t)):
         disc = False
     pct = [Decimal(m.group(1).replace(",", ".")) for m in PERCENT_RE.finditer(t)]
-    ctx_pct = disc or re.search(r"скид|discount|дайте|сделайте|минус|уступ|off\b", t, re.I)
+    # wave 17 (R06 item 6): «5 % мало, нам нужно минимум 15 %» is a discount ask too
+    ctx_pct = disc or re.search(r"скид|discount|дайте|сделайте|минус|уступ|off\b|мало\b|минимум|хотя\s+бы|"
+                                r"не\s+меньше|нужн\w*\s+(?:не\s+менее\s+)?\d", t, re.I)
     big_pct = [p for p in pct if p > COUPON_PERCENT] if ctx_pct else []
     disc = disc or bool(big_pct)
     big = bool(BIG_TERMS_RE.search(t)) or bool(big_pct)
