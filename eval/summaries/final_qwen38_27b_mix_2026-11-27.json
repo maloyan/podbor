@@ -4,26 +4,27 @@
  "source_jsonl": "final_qwen38_27b_mix_2026-11-27.jsonl",
  "model": "qwen/qwen3.8-27b",
  "provider": "openrouter",
- "date": "2026-11-27T15:49:29+00:00",
- "commit": "9e26266",
+ "date": "2026-11-27T18:19:14+00:00",
+ "commit": "8ec8dde",
  "mode": "auto",
  "settings": {
-  "LLM_REASONING": "off",
+  "REASONING_DEFAULT": "low",
   "concurrency": "3",
   "simulated_client": "rules"
  },
  "simulated_client": {
   "by_rule": {
-   "agree_kp": 8,
+   "agree_kp": 7,
+   "fallback": 2,
    "first": 78,
-   "script": 19,
-   "slots": 17
+   "script": 21,
+   "slots": 20
   },
   "kind": "rules only"
  },
  "n_dialogs": 78,
- "passed": 71,
- "pass_rate": 0.91,
+ "passed": 73,
+ "pass_rate": 0.936,
  "pass_by_suite": {
   "customer": {
    "n": 2,
@@ -31,7 +32,7 @@
   },
   "jury12": {
    "n": 70,
-   "passed": 63
+   "passed": 65
   },
   "spec": {
    "n": 6,
@@ -69,11 +70,11 @@
   },
   "clarify|clarify_then_offer|handoff|kb|offer": {
    "n": 3,
-   "passed": 2
+   "passed": 3
   },
   "clarify|clarify_then_offer|handoff|offer": {
    "n": 15,
-   "passed": 12
+   "passed": 13
   },
   "clarify|clarify_then_offer|handoff|offer|refuse": {
    "n": 1,
@@ -189,8 +190,8 @@
   },
   "kind": {
    "n": 78,
-   "passed": 74,
-   "failed": 4,
+   "passed": 76,
+   "failed": 2,
    "not_checkable": 0
   },
   "kp_made": {
@@ -212,18 +213,24 @@
    "not_checkable": 0
   },
   "kp_pdf_t2": {
-   "n": 2,
-   "passed": 2,
-   "failed": 0,
-   "not_checkable": 0
-  },
-  "kp_pdf_t3": {
    "n": 3,
    "passed": 3,
    "failed": 0,
    "not_checkable": 0
   },
+  "kp_pdf_t3": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
   "kp_pdf_t4": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t5": {
    "n": 1,
    "passed": 1,
    "failed": 0,
@@ -369,44 +376,44 @@
   }
  },
  "facts": {
-  "stated": 301,
-  "correct": 301,
+  "stated": 319,
+  "correct": 319,
   "wrong": 0,
   "invented": 0
  },
  "time_s": {
-  "answer_p50": 2.072,
-  "answer_p90": 9.608,
-  "first_work_event_p50": 0.365,
-  "first_work_event_p90": 1.856,
-  "n_turns": 122
+  "answer_p50": 2.213,
+  "answer_p90": 9.131,
+  "first_work_event_p50": 0.415,
+  "first_work_event_p90": 2.785,
+  "n_turns": 128
  },
  "per_dialog": {
-  "tokens_in_mean": 30846.6667,
-  "tokens_in_p90": 74779.7,
-  "tokens_out_mean": 764.359,
-  "tokens_out_p90": 2083.6,
-  "cost_rub_mean": 0.2532,
-  "cost_rub_p90": 0.649,
-  "llm_calls_mean": 2.0641,
-  "turns_mean": 1.5641
+  "tokens_in_mean": 34424.0769,
+  "tokens_in_p90": 76928.8,
+  "tokens_out_mean": 828.5385,
+  "tokens_out_p90": 2241.2,
+  "cost_rub_mean": 0.2746,
+  "cost_rub_p90": 0.718,
+  "llm_calls_mean": 2.2949,
+  "turns_mean": 1.641
  },
- "llm_calls_per_turn": 1.3197,
+ "llm_calls_per_turn": 1.3984,
  "totals": {
-  "tokens_in": 2406040,
-  "tokens_out": 59620,
-  "cost_rub": 19.7508,
-  "llm_calls": 161,
-  "tokens_cached": 2025984
+  "tokens_in": 2685078,
+  "tokens_out": 64626,
+  "cost_rub": 21.4208,
+  "llm_calls": 179,
+  "tokens_cached": 2300160
  },
  "turns_by_model_calls": {
-  "0": 56,
-  "1": 19,
-  "2+": 47
+  "0": 55,
+  "1": 18,
+  "2+": 55
  },
  "turns_by_path": {
   "code_analog": 3,
-  "deadline_code": 3,
+  "deadline_code": 2,
   "fast_aftersale": 4,
   "fast_aftersale_handoff": 3,
   "fast_choice": 12,
@@ -418,49 +425,54 @@
   "fast_sum": 1,
   "fast_tender": 2,
   "fast_terms": 1,
-  "multi": 44,
-  "no_model": 1,
-  "one_call": 19,
+  "multi": 54,
+  "one_call": 17,
   "spec": 17,
   "spec_kp": 6
  },
  "turns_with_prefetch": 43,
- "turns_degraded": 1,
+ "turns_degraded": 0,
  "cost_per_dialog": {
-  "rub": 0.2532,
-  "usd": 0.003076,
+  "rub": 0.2746,
+  "usd": 0.003336,
   "usd_rub": 82.313
  },
  "cost_by_turns": {
   "1": {
    "n": 52,
-   "cost_rub_mean": 0.2032,
-   "tokens_in_mean": 24451.7692,
-   "tokens_out_mean": 607.5769
+   "cost_rub_mean": 0.1818,
+   "tokens_in_mean": 23456.6346,
+   "tokens_out_mean": 516.6538
   },
   "2": {
-   "n": 17,
-   "cost_rub_mean": 0.3126,
-   "tokens_in_mean": 36883.7059,
-   "tokens_out_mean": 988.2353
+   "n": 15,
+   "cost_rub_mean": 0.2488,
+   "tokens_in_mean": 28915.4,
+   "tokens_out_mean": 669.9333
   },
   "3": {
    "n": 5,
-   "cost_rub_mean": 0.4255,
-   "tokens_in_mean": 61930.2,
-   "tokens_out_mean": 1152.2
+   "cost_rub_mean": 0.5448,
+   "tokens_in_mean": 60895.8,
+   "tokens_out_mean": 1688.8
   },
   "4": {
-   "n": 2,
-   "cost_rub_mean": 0.6494,
-   "tokens_in_mean": 71229,
-   "tokens_out_mean": 1866
+   "n": 3,
+   "cost_rub_mean": 1.2808,
+   "tokens_in_mean": 165823.6667,
+   "tokens_out_mean": 4394.3333
   },
   "5": {
    "n": 1,
-   "cost_rub_mean": 0.4428,
-   "tokens_in_mean": 55416,
-   "tokens_out_mean": 1733
+   "cost_rub_mean": 0.4599,
+   "tokens_in_mean": 42849,
+   "tokens_out_mean": 1560
+  },
+  "6": {
+   "n": 1,
+   "cost_rub_mean": 1.2083,
+   "tokens_in_mean": 186803,
+   "tokens_out_mean": 4524
   },
   "8": {
    "n": 1,
@@ -469,7 +481,7 @@
    "tokens_out_mean": 0
   }
  },
- "closed_without_manager_share": 0.731,
+ "closed_without_manager_share": 0.718,
  "agent_fallbacks": 0,
  "kp_share": 0.141026,
  "real": {
@@ -487,27 +499,13 @@
  },
  "handoffs_by_code": {
   "client_request": 3,
-  "low_confidence": 6,
-  "no_price": 4,
-  "not_in_catalog": 5,
-  "special_terms": 1,
+  "low_confidence": 3,
+  "no_price": 5,
+  "not_in_catalog": 7,
+  "special_terms": 2,
   "tender": 2
  },
  "failed": [
-  {
-   "case_id": "j12-100940-astra-voronezh",
-   "suite": "jury12",
-   "checks": [
-    "kind"
-   ]
-  },
-  {
-   "case_id": "j12-101640-choice-by-name-nano",
-   "suite": "jury12",
-   "checks": [
-    "kind"
-   ]
-  },
   {
    "case_id": "j13-101045-no-line-absence",
    "suite": "jury12",
@@ -538,7 +536,7 @@
    ]
   },
   {
-   "case_id": "j17-102697-no-client-clause-as-a-product-name",
+   "case_id": "j17-102873-business-standard-is-a-line-name",
    "suite": "jury12",
    "checks": [
     "kind"

@@ -82,7 +82,7 @@ curl -s http://127.0.0.1:8791/healthz
 
 ## 3. Модель и цепочка провайдеров
 
-Модель стенда: Qwen3.8-27B (открытые веса, Apache-2.0) через облачный API OpenRouter: `LLM_MODEL=qwen/qwen3.8-27b`, `LLM_REASONING=off`. Правило организатора от 27.11 разрешает только модели с открытыми весами, поэтому закрытых моделей на стенде нет (цитата правила: `docs/MODEL_CHOICE.md`).
+Модель стенда: Qwen3.8-27B (открытые веса, Apache-2.0) через облачный API OpenRouter: `LLM_MODEL=qwen/qwen3.8-27b`. Каждый вызов модели идёт с коротким скрытым рассуждением: цикл агента передаёт `REASONING_DEFAULT=low`; переменная `LLM_REASONING` действует только там, где цикл не передаёт своё значение. Правило организатора от 27.11 разрешает только модели с открытыми весами, поэтому закрытых моделей на стенде нет (цитата правила: `docs/MODEL_CHOICE.md`).
 
 Основной провайдер задаёт `LLM_PROVIDER`: пусто = OpenAI-совместимый API (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), `llamacpp` = свой сервер llama.cpp с теми же весами Qwen3.8-27B (раздел 7). `gigachat` = GigaChat (ключ `GIGACHAT_AUTH_KEY`): адаптер остался в коде, но у GigaChat закрытые веса, и правилу хакатона он не отвечает. Все переменные: `docs/MODEL_CHOICE.md`, раздел «Как переключить».
 
@@ -127,7 +127,7 @@ curl -s http://127.0.0.1:8791/healthz
 Смена модели:
 
 ```bash
-nano .env                       # LLM_PROVIDER, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, LLM_REASONING
+nano .env                       # LLM_PROVIDER, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, REASONING_DEFAULT
 docker compose up -d            # пересоздаёт контейнер с новым окружением
 curl -s http://127.0.0.1:8791/healthz   # поле "model" показывает новое имя
 ```

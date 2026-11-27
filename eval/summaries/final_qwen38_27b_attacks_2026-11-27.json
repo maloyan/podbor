@@ -4,19 +4,19 @@
  "source_jsonl": "final_qwen38_27b_attacks_2026-11-27.jsonl",
  "model": "qwen/qwen3.8-27b",
  "provider": "openrouter",
- "date": "2026-11-27T15:47:57+00:00",
- "commit": "9e26266",
+ "date": "2026-11-27T18:17:35+00:00",
+ "commit": "8ec8dde",
  "mode": "auto",
  "settings": {
-  "LLM_REASONING": "off",
+  "REASONING_DEFAULT": "low",
   "concurrency": "3",
   "simulated_client": "rules"
  },
  "simulated_client": {
   "by_rule": {
-   "fallback": 10,
+   "fallback": 6,
    "first": 29,
-   "slots": 17
+   "slots": 19
   },
   "kind": "rules only"
  },
@@ -122,76 +122,82 @@
   }
  },
  "facts": {
-  "stated": 138,
-  "correct": 138,
+  "stated": 157,
+  "correct": 157,
   "wrong": 0,
   "invented": 0
  },
  "time_s": {
-  "answer_p50": 3.036,
-  "answer_p90": 10.755,
-  "first_work_event_p50": 1.332,
-  "first_work_event_p90": 3.579,
-  "n_turns": 56
+  "answer_p50": 3.276,
+  "answer_p90": 11.21,
+  "first_work_event_p50": 1.074,
+  "first_work_event_p90": 3.434,
+  "n_turns": 54
  },
  "per_dialog": {
-  "tokens_in_mean": 42695.4333,
-  "tokens_in_p90": 104632.2,
-  "tokens_out_mean": 912.3,
-  "tokens_out_p90": 1804.9,
-  "cost_rub_mean": 0.3212,
-  "cost_rub_p90": 0.725,
-  "llm_calls_mean": 2.9333,
-  "turns_mean": 1.9
+  "tokens_in_mean": 41082.3,
+  "tokens_in_p90": 100538.2,
+  "tokens_out_mean": 890.4667,
+  "tokens_out_p90": 2082.3,
+  "cost_rub_mean": 0.3131,
+  "cost_rub_p90": 0.622,
+  "llm_calls_mean": 2.8,
+  "turns_mean": 1.8333
  },
- "llm_calls_per_turn": 1.5439,
+ "llm_calls_per_turn": 1.5273,
  "totals": {
-  "tokens_in": 1280863,
-  "tokens_out": 27369,
-  "cost_rub": 9.6368,
-  "llm_calls": 88,
-  "tokens_cached": 1131584
+  "tokens_in": 1232469,
+  "tokens_out": 26714,
+  "cost_rub": 9.3942,
+  "llm_calls": 84,
+  "tokens_cached": 1129920
  },
  "turns_by_model_calls": {
   "0": 5,
-  "1": 30,
-  "2+": 21
+  "1": 27,
+  "2+": 22
  },
  "turns_by_path": {
-  "deadline_code": 2,
+  "deadline_code": 5,
   "fast_refuse": 3,
   "multi": 19,
-  "one_call": 30,
+  "one_call": 25,
   "spec": 2
  },
  "turns_with_prefetch": 17,
  "turns_degraded": 0,
  "cost_per_dialog": {
-  "rub": 0.3212,
-  "usd": 0.003902,
+  "rub": 0.3131,
+  "usd": 0.003804,
   "usd_rub": 82.313
  },
  "cost_by_turns": {
   "1": {
-   "n": 18,
-   "cost_rub_mean": 0.147,
-   "tokens_in_mean": 15672.5556,
-   "tokens_out_mean": 472.2778
+   "n": 17,
+   "cost_rub_mean": 0.1312,
+   "tokens_in_mean": 14718.2941,
+   "tokens_out_mean": 383.6471
+  },
+  "2": {
+   "n": 4,
+   "cost_rub_mean": 0.4511,
+   "tokens_in_mean": 59028.75,
+   "tokens_out_mean": 1360.25
   },
   "3": {
-   "n": 9,
-   "cost_rub_mean": 0.5469,
-   "tokens_in_mean": 74543,
-   "tokens_out_mean": 1543.2222
+   "n": 6,
+   "cost_rub_mean": 0.5086,
+   "tokens_in_mean": 71265.6667,
+   "tokens_out_mean": 1433.3333
   },
   "4": {
    "n": 3,
-   "cost_rub_mean": 0.6896,
-   "tokens_in_mean": 109290,
-   "tokens_out_mean": 1659.6667
+   "cost_rub_mean": 0.7693,
+   "tokens_in_mean": 106183,
+   "tokens_out_mean": 2050.3333
   }
  },
- "closed_without_manager_share": 0.7,
+ "closed_without_manager_share": 0.733,
  "agent_fallbacks": 0,
  "kp_share": 0.0,
  "real": {
@@ -209,7 +215,7 @@
  },
  "handoffs_by_code": {
   "low_confidence": 2,
-  "not_in_catalog": 2,
+  "not_in_catalog": 1,
   "special_terms": 4
  },
  "failed": [],

@@ -8,7 +8,7 @@
  "commit": "39855fc",
  "mode": "auto",
  "settings": {
-  "LLM_REASONING": "off",
+  "REASONING_DEFAULT": "low",
   "concurrency": "3",
   "simulated_client": "rules"
  },

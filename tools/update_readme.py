@@ -382,7 +382,8 @@ def open_table_md() -> str:
     out = OPEN_HEAD + [_open_row(*x) for x in rows]
     out += ["", f"Один код (commit `{a0.get('commit')}`, {a0['date'][:10]}), {who_plays(a0)} "
                 f"(`simulated_client={st.get('simulated_client')}`), {st.get('concurrency')} диалога параллельно, "
-                f"рассуждение выключено (`LLM_REASONING={st.get('LLM_REASONING')}`). Все три модели идут через API "
+                f"короткое скрытое рассуждение у каждого вызова модели (цикл агента передаёт "
+                f"`REASONING_DEFAULT={st.get('REASONING_DEFAULT')}`). Все три модели идут через API "
                 f"OpenRouter. Первая строка = модель стенда. Сводки: `eval/summaries/open_<модель>_<набор>_2026-11-27.json`, "
                 f"отчёты: `eval/runs/report_open_<модель>_<набор>.md` (`make summaries`)."]
     return "\n".join(out)
