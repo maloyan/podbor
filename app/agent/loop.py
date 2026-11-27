@@ -760,6 +760,15 @@ class Agent:
             if name == "product_page":
                 return await asyncio.wait_for(run_tool(name, args, ctx),
                                               timeout=float(os.getenv("PREFETCH_PAGE_WAIT_S", "0.8")) + 0.4)
+            if name == "catalog_search":
+                # wave 19 (r-101845): the code's guess search (the client's whole message) is no rewording by the
+                # model: it never counts toward the refusal of a third search of the same product word
+                try:
+                    return await run_tool(name, args, ctx)
+                finally:
+                    q = (args.get("query") or "").strip()
+                    if q in ctx.search_queries:
+                        ctx.search_queries.remove(q)
             return await run_tool(name, args, ctx)
         except Exception as e:  # noqa: BLE001  a failed guess is skipped; the model can still call the tool
             log.info("prefetch %s failed: %s", name, e)
@@ -1789,7 +1798,8 @@ class Agent:
                 # wave 10, item 2: the deadline after model work keeps that work: the priced picks of the turn by
                 # code (never the generic «оператор» text when a card is in hand)
                 try:
-                    code_ans = await self._degraded_capped(ctx, pre, slots, masked, lang, state)
+                    code_ans = self._named_vendor_only(await self._degraded_capped(ctx, pre, slots, masked, lang,
+                                                                                    state), masked)
                 except Exception as ee:  # noqa: BLE001  the partial answer follows
                     log.warning("deadline code answer failed: %s", ee)
                     code_ans = None
@@ -5231,9 +5241,71 @@ class Agent:
             kind = str(g(self._offer(c["offer_id"]), "license_kind", default="") or "")
             if kind == "renewal" and not renew_ok and not named:
                 bad.add(c["offer_id"])
+            elif self._named_priced_line(masked, ctx, c):
+                # wave 19: a priced card of the line the catalog search returned for the product the client named
+                # («крипто про ксп … астра линукс» → КриптоПро CSP для Astra Linux SE) is the answer, not a stand-in
+                continue
             elif miss and not any(w in toks for w in miss) and not str(c.get("why") or "").strip():
                 bad.add(c["offer_id"])
         return bad
+
+    def _named_vendor_only(self, ans: dict | None, masked: str) -> dict | None:
+        """Wave 19 (r-101845): the code answer after the deadline never shows cards of another vendor than the one
+        the client named («Р7-Офис» → Dr.Web cards of a need search). No card of that vendor left → None (the named
+        product's own state follows: no price, not in the catalog)."""
+        if not ans or not ans.get("cards"):
+            return ans
+        try:
+            hit = as_dict(self.catalog.vendor_known(masked)) if hasattr(self.catalog, "vendor_known") else None
+        except Exception:  # noqa: BLE001
+            return ans
+        vendor = str(g(hit, "vendor", default="") or "") if hit else ""
+        if not vendor:
+            return ans
+        ids = [c if isinstance(c, str) else str(g(c, "offer_id")) for c in ans["cards"]]
+        from app.catalog.search import cyr2lat  # noqa: PLC0415
+        matched = cyr2lat(str(g(hit, "matched", default="") or "").lower())
+        if matched and any(matched in cyr2lat(str(g(self._offer(oid), "name", default="")).lower()) for oid in ids):
+            return ans  # «Astra» of «КриптоПро CSP для Astra Linux» is a platform word, not the client's vendor
+        keep = [c for c, oid in zip(ans["cards"], ids) if str(g(self._offer(oid), "vendor", default="")) == vendor]
+        if not keep:
+            return None
+        return ans if len(keep) == len(ans["cards"]) else {**ans, "cards": keep}
+
+    def _named_priced_line(self, masked: str, ctx: ToolContext, card: dict) -> bool:
+        """Wave 19: the card has a price, its line came from a tool of this dialog (catalog search, line variants),
+        the line title shares a product word with the client's message (Cyrillic or Latin spelling), and the vendor
+        is the client's vendor when the client named one. Such a card is never a stand-in of another line."""
+        oid = str(card.get("offer_id") or "")
+        o = self._offer(oid)
+        lid = str(g(o, "line_id", default="") or "")
+        price = card.get("price") if card.get("price") not in (None, "") else g(o, "price")
+        if not lid or lid not in ctx.seen.line_ids or price in (None, "", 0, "0"):
+            return False
+        try:
+            from app.catalog.search import cyr2lat  # noqa: PLC0415
+        except Exception:  # noqa: BLE001
+            return False
+        try:
+            hit = as_dict(self.catalog.vendor_known(masked)) if hasattr(self.catalog, "vendor_known") else None
+        except Exception:  # noqa: BLE001
+            hit = None
+        title = str(g(self._line_of(oid), "title", default="") or "")
+        ttoks = {cyr2lat(t) for t in norm_tokens(title)}
+        matched = {cyr2lat(t) for t in norm_tokens(str(g(hit, "matched", default="") or ""))}
+        same_vendor = not hit or str(g(hit, "vendor") or "") == str(g(o, "vendor", default="") or "")
+        if not same_vendor and not (matched and matched <= ttoks):
+            return False  # another vendor the client named; a platform word in the title («Astra») is no vendor
+        # whole words only (a prefix makes «repairit» the line «iTunes Repair»); the vendor's words never count
+        vend = {cyr2lat(t) for t in norm_tokens(str(g(o, "vendor", default="") or ""))} | (matched if same_vendor
+                                                                                          else set())
+        stop = GENERIC_WORDS | GENERIC_LATIN | LINE_STOP
+
+        def keys(text: str) -> set:
+            return {cyr2lat(t) for t in norm_tokens(text) if len(t) >= 4 and t not in stop
+                    and not t.isdigit() and cyr2lat(t) not in stop and cyr2lat(t) not in vend}
+
+        return bool(title and keys(title) & keys(masked))
 
     def _second_product_line(self, ctx: ToolContext, cards: list) -> str | None:
         """One code line for a found second product that has no card: its title and the lowest price of the line."""

@@ -372,6 +372,13 @@ class CheckResult:
     soft_fix: dict = field(default_factory=dict)    # what the server fix does: drop_refs, add_cards, strip_versions
 
 
+REASONING_TEXT_RE = re.compile(
+    r"(?:^|[.!?:]\s+)(?:Сначала\s+|Теперь\s+|Далее\s+)?(?:проверю|посмотрю|вызову|поищу|найду\s+в\s+каталоге)\b|"
+    r"\b(?:он|она|клиент)\s+уже\s+(?:назвал|указал|написал|сказал)\w*|"
+    r"\b(?:catalog_search|pick_offer|line_variants|need_variants|lookup_list|kp_draft|price_offer|handoff)\b",
+    re.IGNORECASE)
+
+
 def parse_final(raw: str | dict | None) -> tuple[dict | None, str | None]:
     """Extract the JSON object of the final answer from the model text."""
     if isinstance(raw, dict):
@@ -384,6 +391,11 @@ def parse_final(raw: str | dict | None) -> tuple[dict | None, str | None]:
         s = m.group(1)
     start, end = s.find("{"), s.rfind("}")
     if start < 0 or end <= start:
+        if REASONING_TEXT_RE.search(s):
+            # wave 19 (r-101912, self-hosted Qwen): the model wrote its plan («Сначала посмотрю варианты линейки», «он
+            # уже назвал») as plain content with no tool call: that is never the client's answer
+            return None, ("это рассуждение, а не ответ клиенту: вызови нужный инструмент или верни JSON-ответ "
+                          "для клиента")
         # plain text: a text-only answer with no cards; the text rules still apply
         return {"text": s, "cards": [], "quick_replies": [], "sources": [], "handoff": False,
                 "_plain_text": True}, None

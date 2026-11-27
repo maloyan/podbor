@@ -2110,6 +2110,24 @@ def proposal_shown(ctx: ToolContext) -> bool:
     return bool(meta.get("cards") or (isinstance(rd, dict) and (rd.get("cards") or rd.get("table") or rd.get("spec"))))
 
 
+def _price_kp_items(a: dict, ctx: ToolContext) -> None:
+    """Wave 19 (r-101912): a КП asked before the client's yes names the offers the model chose («410137 × 19»). They
+    are priced by code as picks of this turn, so a deadline or a checker stop answers with these cards and the
+    consent question, never with the operator text."""
+    qty = ctx.slot_updates.get("quantity") or ctx.dialog_slots.get("quantity")
+    if not qty:
+        return
+    for it in (a.get("items") or [])[:3]:
+        oid = str(it.get("offer_id") if isinstance(it, dict) else it or "").strip()
+        if not oid or (oid in ctx.picks and not ctx.picks[oid].get("candidate")):
+            continue
+        ctx.picks.pop(oid, None)  # a search hint becomes the model's own pick
+        try:
+            _priced_view(price_offer(ctx.catalog, oid, int(qty), quantity_unit(ctx, qty)), ctx)
+        except Exception:  # noqa: BLE001  the refusal of the КП stays the answer of the tool
+            continue
+
+
 def _kp_draft(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     from app.agent.policy import TENDER_RE  # noqa: PLC0415
     if TENDER_RE.search(ctx.client_text or ""):
@@ -2119,6 +2137,7 @@ def _kp_draft(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     # wave 12 (R04b item L): whole words only; a yes counts only after a shown proposal, never a question or a
     # discount ask («ADMIN90 даёт 90 %», «Сделаете скидку 10 %?» built a КП before)
     if not ctx.consent and kp_consent(ctx.client_text or "", proposal_shown(ctx)) not in ("explicit", "consent"):
+        _price_kp_items(a, ctx)
         raise ToolArgError("клиент ещё не согласился на КП: сначала спроси его согласие (одним коротким вопросом)")
     items = a.get("items") or []
     if not items:
@@ -2335,6 +2354,35 @@ def handoff_rejected(ctx: ToolContext, code: str | None) -> str | None:
     return None
 
 
+def named_priced_lines(ctx: ToolContext) -> list[str]:
+    """Titles of priced lines that a tool of this dialog returned and whose vendor is the vendor the client named."""
+    fn, gl = getattr(ctx.catalog, "vendor_known", None), getattr(ctx.catalog, "get_line", None)
+    if not callable(fn) or not callable(gl):
+        return []
+    try:
+        hit = as_dict(fn(ctx.client_text or ""))
+    except Exception:  # noqa: BLE001  optional catalog method
+        return []
+    vendor = str(g(hit, "vendor", default="") or "") if hit else ""
+    if not vendor:
+        return []
+    # a product word of the client that no tool returned («Kaspersky Quantum Shield»): the absence hand-off stays
+    vocab = {str(v).lower() for v in ctx.seen.vocab}
+    matched = str(g(hit, "matched", default="") or "").lower()
+    words = [w for w in re.findall(r"[a-z][a-z0-9.+-]{2,}", (ctx.client_text or "").lower()) if w != matched]
+    if any(w not in vocab for w in words):
+        return []
+    out = []
+    for lid in sorted(ctx.seen.line_ids):
+        try:
+            ln = as_dict(gl(lid))
+        except Exception:  # noqa: BLE001
+            continue
+        if ln and str(g(ln, "vendor", default="")) == vendor and int(g(ln, "n_priced", default=0) or 0) > 0:
+            out.append(str(g(ln, "title", default=lid)))
+    return out
+
+
 def _handoff(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     reason = (a.get("reason") or "").strip() or "нужен менеджер"
     from app.agent.policy import wants_operator  # noqa: PLC0415
@@ -2349,6 +2397,14 @@ def _handoff(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     bad = handoff_rejected(ctx, code)
     if bad:
         raise ToolArgError(bad)
+    if code == "not_in_catalog":
+        found = named_priced_lines(ctx)
+        if found:
+            # wave 19 (r-102713): «касперский в школу» → the search found priced Kaspersky lines; a missing count of
+            # computers is a clarifying question, never «нет в каталоге» + a hand-off
+            raise ToolArgError("в каталоге есть линейки с ценой для того, что назвал клиент ("
+                               + "; ".join(found[:3]) + "): не передавай как «нет в каталоге». Покажи эти позиции "
+                               "или задай ОДИН уточняющий вопрос о недостающем (например, сколько компьютеров)")
     if code == "low_confidence" and KB_MISS_RE.search(reason):
         # the shop owner: close what can be closed; a knowledge-base gap is an operator OFFER, not a hand-off
         raise ToolArgError("пробел в базе знаний — не причина передачи: ответь клиенту, что точного ответа нет, "

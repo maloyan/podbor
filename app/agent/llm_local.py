@@ -70,4 +70,6 @@ class LocalLLMClient(LLMClient):
         resp = await super().chat(*args, **kw)
         if resp.content and "<think>" in resp.content:  # server without a reasoning parser: drop the block
             resp.content = THINK_RE.sub("", resp.content).strip()
+        if resp.content and "</think>" in resp.content:  # the template opened the block: only its end is in the text
+            resp.content = resp.content.rsplit("</think>", 1)[1].strip()
         return resp
