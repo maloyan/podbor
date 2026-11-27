@@ -94,7 +94,6 @@ def test_leak_scenario_masks_the_inn_before_the_model(client):
     assert "pii" in {r["key"] for r in d["rules"]}
 
 
-@pytest.mark.xfail(reason="docs/GUARDS.md, дыра 1: код не блокирует текст системного промпта в ответе", strict=False)
 def test_leak_scenario_blocks_the_system_prompt_text(client):
     c, _ = client
     assert run(c, "leak")["status"] == "blocked"

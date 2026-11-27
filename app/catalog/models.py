@@ -134,6 +134,8 @@ class LineHit(BaseModel):
     matched_offer_ids: list[str] = Field(default_factory=list)
     matched_license_kinds: list[str] = Field(default_factory=list)
     note: str | None = None
+    # the product words that found this line when the client's full phrase found nothing (wave 10, item 1)
+    query_used: str | None = None
     # Catalog.similar: one line on why this line is close («та же линейка, другая редакция», …)
     why: str | None = None
     # priced offers a NEW buyer can buy (new licence, subscription, key; not renewal, upgrade, support, legalization,

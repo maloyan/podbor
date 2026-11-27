@@ -316,7 +316,8 @@ _RX_MINBUY = re.compile(r"Минимальная покупка:\s*от (\d+)(?:
 _RX_NODES_DESC = re.compile(r"К-во узлов от (\d+) до (\d+)", re.I)
 _RX_PACK_NAME = re.compile(
     r"(?:на |для |, )(\d+)\s*(?:пк|пользовател\w*|узл\w*|рабоч\w* мест\w*|рабоч\w* станц\w*|компьютер\w*|"
-    r"устройств\w*|почтов\w* ящик\w*|users?|mailbox\w*|workstations?)\b",
+    r"устройств\w*|почтов\w* ящик\w*|users?|mailbox\w*|workstations?|актив\w*|объект\w*|хост\w*|"
+    r"(?<=\d )лицензи(?:й|и|ю|я))\b",
     re.I,
 )
 # A bundle of N seats or devices sold as ONE шт. (feed of 2026-11-25: AnyDesk «bundle of 100», Radmin «Пакет из 50

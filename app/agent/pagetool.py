@@ -66,6 +66,15 @@ class PageReader:
             log.info("product page failed %s: %s", url, type(e).__name__)
             return None, False
 
+    def reason(self, url: str) -> str | None:
+        """Why the page of url is not there (app/pages unavailable_reason: refused_url, not_found, http_<n>,
+        fetch_failed, no_page), for the log; None when unknown."""
+        fn = getattr(self.pages, "unavailable_reason", None)
+        try:
+            return fn(url) if callable(fn) else None
+        except Exception:  # noqa: BLE001  the reader never raises
+            return None
+
     async def drain(self) -> None:
         if self.tasks:
             await asyncio.gather(*self.tasks.values(), return_exceptions=True)

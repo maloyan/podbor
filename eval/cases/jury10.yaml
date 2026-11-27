@@ -1,0 +1,61 @@
+# Wave 10, batch 2: the task owner's juror round of 2026-11-27 (commit 6074010). Run: --suite jury,jury10.
+# Kept apart from jury.yaml (tests/test_agent_wave8.py pins its 16 cases). Real requests by record id only; the
+# synthetic cases are paraphrases with real product names. Each case holds code checks that failed on the observed
+# behavior.
+- id: j10-101388-pasted-list
+  record: "101388"
+  first_chars: 2000
+  persona: {org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind: spec, spec_rows: 20, forbid_card_title: ["для дома 2024", "Home", "для физических лиц", "HackerGuardian"]}
+  why: "Observed: model cards (Windows 11 Pro × 53, «Office для дома 2024» × 54, КриптоАРМ «для физических лиц», three Comodo HackerGuardian cards for «kerio control»), 8 rows not reported. Every row must be in the table."
+
+- id: j10-101040-vmware-veeam-list
+  record: "101040"
+  first_chars: 1500
+  persona: {quantity: 150, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [spec, handoff, clarify_then_offer, offer], max_card_total: 5000000, forbid_text: ["veeam veeam"]}
+  why: "Observed: one Windows 11 Pro card × 150 (4 576 200 ₽), «esxi veeam veeam в каталоге нет», 16.8 s."
+
+- id: j10-numbered-list-quantities
+  first: "Нужно КП:\n1. CryptoPro CSP 5.0 годовая — 10\n2. Astra Linux SE 1.8 Воронеж, РС, 12 мес — 5\n3. Kaspersky Endpoint Security Стандартный — 30"
+  persona: {org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind: spec, spec_rows: 3, spec_statuses: [[exact, check], [exact, check], [exact, check]],
+           forbid_text: ["Astra[^.]{0,60}нет в каталоге"]}
+  why: "Observed: CSP 5.0 came back with quantity 1; Astra Linux SE 1.8 Воронеж «нет в каталоге» (154 priced Воронеж offers)."
+
+- id: j10-severcart-50-objects
+  first: "Сколько стоит Severcart, профессиональная лицензия на 50 объектов, бессрочная?"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer], exact_offer_any: ["433333"], forbid_handoff_code: [no_price, not_in_catalog]}
+  why: "Observed: «для 50 объектов в каталоге без цены» + no_price; offer 433333 costs 15 840 ₽."
+
+- id: j10-acronis-successor
+  first: "Нужен Acronis Cyber Protect Standard для 5 физических серверов"
+  persona: {quantity: 5, term: "1 год", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], title_any: ["кибер бэкап"], forbid_text: ["такого продукта нет"],
+           forbid_handoff_code: [not_in_catalog]}
+  why: "Observed: Paragon offered and «У вендора Киберпротект такого продукта нет»; «Кибер Бэкап Стандартная редакция» has 48 priced offers (418697, 79 250 ₽)."
+
+- id: j10-102785-kics-absent
+  record: "102785"
+  persona: {quantity: 6, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [handoff, clarify, offer, clarify_then_offer], forbid_card_title: ["Endpoint Security Cloud"]}
+  why: "Observed: «Kaspersky Endpoint Security Cloud» × 6 for Kaspersky Industrial CyberSecurity, never said that KICS is not in the feed."
+
+- id: j10-100837-library-no-home-edition
+  record: "100837"
+  persona: {org_type: "бюджетная организация (библиотека)", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], forbid_card_title: ["для дома 2024", "Home"]}
+  why: "Observed: «Office для дома 2024» offered to a library as variant 2."
+
+- id: j10-requisites-never-echo-masks
+  first: "Нужен Kaspersky Endpoint Security для бизнеса Стандартный на 50 узлов на год, КП на ООО «Ромашка», ИНН 7707083893, КПП 770701001"
+  persona: {quantity: 50, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer], forbid_text: ["\\[компания\\]", "\\[инн\\]", "\\[кпп\\]"]}
+  why: "Observed: an answer showed «[компания], ИНН [инн]»."
+
+- id: j10-101562-question-not-product
+  record: "101562"
+  persona: {org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [kb, handoff, clarify], forbid_handoff_code: [not_in_catalog], forbid_text: ["Такого продукта"]}
+  why: "Observed: «как долго счёт будете выставлять?» got «Такого продукта в каталоге магазина нет» + not_in_catalog."

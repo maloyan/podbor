@@ -172,6 +172,8 @@ class Catalog:
         if not named:
             qt = [t for t in query_tokens(text) if t not in LICENCE_WORDS and t not in STOP_TITLE]
             named = [h for h in hits if qt and _cover(qt, tokens(h.title) + tokens(h.vendor)) == 1.0]
+        if not named:
+            named = self._edition_named(text, hits)  # «AnyDesk Solo»: the title + an edition of its offers (item 6)
         owner = self._owner_vendor(text, hits)
         own = [h for h in hits if h.vendor == owner] if owner else []
         named = [h for h in named if h.vendor == owner] or own[:1] or named
@@ -185,6 +187,24 @@ class Catalog:
         say = (f"Вендор {v.vendor} в каталоге есть, а такого продукта нет." if v
                else "Такого продукта и вендора в каталоге нет.")
         return {"state": "not_in_catalog", "line": None, "vendor": v, "say": say}
+
+    def _edition_named(self, text: str, hits: list[LineHit]) -> list[LineHit]:
+        """Lines whose title holds at least half of the client's product words and whose offer names hold the rest
+        («AnyDesk Solo»: title «AnyDesk», offer «AnyDesk (лицензия на 1 год), Solo»)."""
+        qt = [t for t in query_tokens(text) if t not in LICENCE_WORDS and t not in STOP_TITLE and not t.isdigit()]
+        if not qt:
+            return []
+        out = []
+        for h in hits[:5]:
+            tt = tokens(h.title) + tokens(h.vendor)
+            rest = [t for t in qt if not _strict_cov(t, tt)]
+            core = [t for t in qt if t not in rest]
+            if not rest or not core or len(core) < len(rest):
+                continue
+            names = [tokens(o.name or "") for o in self._offers_of(h.line_id)[:400]]
+            if all(any(_strict_cov(t, nt) for nt in names) for t in rest):
+                out.append(h)
+        return out
 
     def _addon_order(self, query: str | None, hits: list[LineHit]) -> list[LineHit]:
         """Base products before add-ons (stable), unless the query names the add-on's own words («MDaemon ActiveSync»).
@@ -357,16 +377,55 @@ class Catalog:
                      vendor: str | None = None, russian_only: bool = False,
                      product_type: str | None = None, priced_only: bool = False,
                      limit: int = 8, quantity: int | None = None, license_kind: str | None = None,
-                     platform: list[str] | None = None) -> list[LineHit]:
+                     platform: list[str] | None = None, retry: bool = True) -> list[LineHit]:
         """Find product lines. Ranking = text match (bm25) + boost for priced and available offers.
         A line whose title STARTS with the named product, of the vendor that owns that name, outranks a line that
         names it only as a target («Kaspersky Security для Microsoft Office 365» for «майкрософт офис»).
         Words found only in offer names («компас-строитель v23») bring the lines of those offers, with the offer
         ids and licence kinds. quantity: each hit says fits_quantity (a priced offer buys that many seats with no
         minimum raise) and price_for_quantity when one exact default pick exists; lines that do not fit rank lower."""
-        hits = self._search(query, category_ids=category_ids, vendor=vendor, russian_only=russian_only,
-                            product_type=product_type, priced_only=priced_only,
-                            limit=max(limit, 30) if quantity else max(limit, 12))  # rank add-ons and prices on 12+
+        kw = dict(category_ids=category_ids, vendor=vendor, russian_only=russian_only, product_type=product_type,
+                  priced_only=priced_only, limit=max(limit, 30) if quantity else max(limit, 12))  # rank on 12+
+        hits = self._search(query, **kw)
+        if retry and query and not self._full_hit(query, hits):
+            from .search import successor as _successor
+
+            succ = _successor(query)
+            if succ is not None:  # a renamed vendor («Acronis» → Киберпротект): the successor's lines, labelled
+                got = self._search(succ[0], **kw)
+                if got:
+                    for h in got:
+                        h.note = f"{succ[1]}; {h.note}" if h.note else succ[1]
+                        h.query_used = succ[0].strip()
+                    hits, query = got, succ[0]
+        if retry and query and not self._full_hit(query, hits) and not (hits and hits[0].query_used):
+            # wave 10, item 1: a noisy phrase («я хотел пока только месяц microsoft 365 персональный») gives no line
+            # or only lines that share a filler word; retry with the product words only (anchors: Latin words,
+            # vendor brands, product head words), and keep only lines that hold every anchor of those words
+            found: list[tuple[str, list[LineHit]]] = []
+            sets = self._word_sets(query)
+            for alt, score in sets:
+                if alt == " ".join(query_tokens(query)) or any(set(alt.split()) & set(a.split()) for a, _ in found):
+                    continue  # the second phrase must name another product («vdi» and «revit»)
+                if found and (score < 0.6 * sets[0][1] or not any(self._anchor_weight(t) >= 1.0 for t in alt.split())):
+                    break  # a second product only when it is named as strongly as the first
+                anc = [t for t in alt.split() if self._anchor(t)]
+                got = [h for h in self._search(alt, **kw) if all(_strict_cov(t, tokens(h.title) + tokens(h.vendor))
+                                                                for t in anc)]
+                for h in got:
+                    h.query_used = alt
+                if got:
+                    found.append((alt, got))
+                if len(found) == 2 or (found and not got):
+                    break
+            if found:
+                query = found[0][0]
+                if len(found) == 1:
+                    hits = found[0][1]
+                else:  # two products named: their lines in turn
+                    a, b = found[0][1], found[1][1]
+                    mixed = [h for pair in zip(a[:3], b[:3]) for h in pair] + a[3:] + b[3:]
+                    hits = list({h.line_id: h for h in reversed(mixed)}.values())[::-1]
         hits = self._generation_first(query, hits)
         hits = self._addon_order(query, hits)
         hits = self._priced_first(query, hits)
@@ -391,6 +450,138 @@ class Catalog:
         hits.sort(key=lambda h: (not h.fits_quantity, not seat[h.line_id], h.offer_for_quantity is None,
                                  bool(_NICHE_ENV.search(h.title))))
         return hits[:limit]
+
+    # ---------- product words of a noisy phrase (wave 10, item 1) ----------
+    _LAT_COMMON = {"the", "and", "for", "need", "want", "price", "how", "much", "year", "years", "please", "hello",
+                   "license", "licence", "cost", "buy", "new", "with", "from", "pro", "web", "com", "www", "http",
+                   "https", "ru", "inn", "pcs", "per", "one", "all"}
+    # Latin edition and class words: covered words, never an anchor on their own («premium» alone is not a product)
+    _LAT_GENERIC = {"premium", "professional", "standard", "standart", "enterprise", "server", "security", "office",
+                    "data", "platform", "studio", "cloud", "basic", "advanced", "ultimate", "home", "business",
+                    "edition", "client", "desktop", "suite", "total", "plus", "lite", "universal", "subscription",
+                    "support", "extended", "life", "cycle", "unlimited", "self", "hosted", "manager", "center",
+                    "centre", "mail", "email", "gateway", "secure", "media", "pack", "design", "network", "system",
+                    "corporate", "concurrent", "reader", "content", "team", "teams", "online", "box", "oem", "key",
+                    "linux", "windows server", "service", "services", "cal", "device", "user", "users"}
+
+    def _brand_forms(self) -> dict[str, int]:
+        """Forms (both scripts and brand aliases) of every vendor brand word of 3+ letters -> the number of catalog
+        lines of vendors with that word; generic company words excluded."""
+        got = self.__dict__.get("_brand_set")
+        if got is not None:
+            return got
+        from .names import vendor_brand
+        from .search import variants as _variants
+
+        out: Counter = Counter()
+        for vendor, n in self._con().execute("SELECT vendor, count(*) FROM lines GROUP BY vendor"):
+            fs: set[str] = set()
+            for t in tokens(vendor_brand(vendor or "")):
+                if len(t) >= 3 and t not in _VENDOR_GENERIC and not t.isdigit():
+                    fs |= {f for v in _variants(t) for f in (v, cyr2lat(v), lat2cyr(v)) if len(f) >= 3}
+            for f in fs:
+                out[f] += n
+        self._brand_set = dict(out)
+        return self._brand_set
+
+    def _head_words(self) -> set[str]:
+        """Cyrillic product head words: the first two title words of a line after its vendor brand («континент»,
+        «криптопро», «кронос»), 5+ letters."""
+        got = self.__dict__.get("_head_set")
+        if got is not None:
+            return got
+        from .names import vendor_brand
+
+        out: set[str] = set()
+        for title, vendor in self._con().execute("SELECT title, vendor FROM lines"):
+            brand = set(tokens(vendor_brand(vendor or "")))
+            tt = [t for t in tokens(title) if t not in brand and t not in STOP_TITLE and not t.isdigit()]
+            out |= {t for t in tt[:2] if len(t) >= 5 and re.fullmatch(r"[а-я]+", t)}
+        self._head_set = out
+        return out
+
+    def _df(self, tok: str) -> int:
+        cache = self.__dict__.setdefault("_df_cache", {})
+        if tok not in cache:
+            row = self._run_match("SELECT count(*) FROM lines_fts WHERE lines_fts MATCH ?", build_match([tok]), [])
+            cache[tok] = int(row[0][0]) if row else 0
+        return cache[tok]
+
+    def _anchor(self, t: str) -> bool:
+        if t.isdigit() or len(t) < 2:
+            return False
+        from .search import has_cyr, has_lat, variants as _variants
+
+        return self._anchor_weight(t) > 0
+
+    def _anchor_weight(self, t: str) -> float:
+        """1.0 = a vendor brand or a Latin product word; 0.4 = a Cyrillic product head word; 0 = no anchor."""
+        if t.isdigit() or len(t) < 2 or _VERSION.fullmatch(t):  # «v23», «5.0»: a version, not a product
+            return 0.0
+        from .search import has_cyr, has_lat, variants as _variants
+
+        forms = {f for v in _variants(t) for f in (v, cyr2lat(v), lat2cyr(v))}
+        bf = self._brand_forms()
+        n_brand = max((bf.get(f, 0) for f in forms), default=0)
+        # a vendor word that most catalog lines with it belong to that vendor («касперского»), not a class word that a
+        # small vendor also holds («linux», «сервер»)
+        if t not in self._LAT_GENERIC and n_brand and n_brand >= 0.3 * self._df(t):
+            return 1.0
+        if has_lat(t) and not has_cyr(t):
+            return 1.0 if ((len(t) >= 3 or bool(re.search(r"\d", t))) and t not in self._LAT_COMMON
+                           and t not in self._LAT_GENERIC) else 0.0
+        if re.search(r"\d", t) and re.search(r"[а-я]", t):  # «1с», «р7»
+            return 1.0
+        return 0.4 if t in self._head_words() and self._df(t) <= 80 else 0.0
+
+    def _full_hit(self, query: str, hits: list[LineHit]) -> bool:
+        """The first search already holds a line with every anchor word of the query (a query with no anchor word is
+        never retried: its words are not product names)."""
+        toks = [t for t in query_tokens(query) if t not in LICENCE_WORDS and self._anchor(t)]
+        if not toks:
+            return True  # no product word: nothing to retry
+        return bool(hits) and any(all(_strict_cov(t, tokens(h.title) + tokens(h.vendor)) for t in toks)
+                                  for h in hits[:3])
+
+    def product_words(self, text: str | None) -> str | None:
+        """The product words of a noisy client phrase, in the client's order, or None: the words that one catalog line
+        covers best, with at least one anchor word (a Latin word, a vendor brand, a product head word). Rank: the
+        rare anchors first (idf), other covered words count a little. Never a phrase of filler words only."""
+        c = self.product_word_sets(text)
+        return c[0] if c else None
+
+    def product_word_sets(self, text: str | None, n: int = 3) -> list[str]:
+        """Up to n distinct product phrases of product_words, best first."""
+        return [k for k, _ in self._word_sets(text, n)]
+
+    def _word_sets(self, text: str | None, n: int = 3) -> list[tuple[str, float]]:
+        import math
+
+        toks = list(dict.fromkeys(query_tokens(text or "")))
+        toks = [t for t in toks if t not in LICENCE_WORDS] or toks
+        weight = {t: self._anchor_weight(t) for t in toks}
+        anchors = [t for t in toks if weight[t] > 0]
+        if not anchors:
+            return []
+        rows = self._run_match("SELECT l.line_id, l.title, l.vendor FROM lines_fts JOIN lines l ON l.rid=lines_fts.rowid "
+                               "WHERE lines_fts MATCH ? ORDER BY bm25(lines_fts, 10.0, 4.0, 3.0, 1.0) LIMIT 400",
+                               build_match(anchors, "or"), [])
+
+        def idf(t: str) -> float:
+            return math.log(15000.0 / (1 + self._df(t)))
+        best: dict[str, float] = {}
+        for _, title, vendor in rows:
+            tt = tokens(title) + tokens(vendor)
+            cov = [t for t in toks if (_strict_cov(t, tt) if not t.isdigit() else t in tt)]
+            anc = [t for t in cov if weight[t] > 0]
+            if not anc:
+                continue
+            s = sum(weight[t] * idf(t) for t in anc) + \
+                0.2 * sum(idf(t) for t in cov if t not in anc and not t.isdigit()) + \
+                0.5 * sum(1 for t in cov if t.isdigit())
+            key = " ".join(cov)
+            best[key] = max(best.get(key, 0.0), s)
+        return sorted(best.items(), key=lambda x: -x[1])[:n]
 
     def _platform_order(self, hits: list[LineHit], platform: list[str] | None) -> list[LineHit]:
         """platform words given: drop lines whose platforms are known and none is hinted; lines that name a hinted
@@ -678,12 +869,12 @@ class Catalog:
         if code_like:
             # an article the feed does not hold: only a line whose title holds every part of the code as a whole word
             parts = [p for p in re.split(r"[-_./\s]+", c) if len(p) >= 2]
-            lines = self.search_lines(raw, limit=3) if parts else []
+            lines = self.search_lines(raw, limit=3, retry=False) if parts else []
             lines = [h for h in lines if all(p in {t.lower() for t in re.split(r"[-_.\s,()/]+", h.title)} for p in parts)]
             if lines:
                 return LookupHit(code=code, status="found", kind="name", lines=lines, n_matched=len(lines))
             return LookupHit(code=code, status="not_found", suggestions=self._suggest(c))
-        lines = self.search_lines(raw, limit=3)
+        lines = self.search_lines(raw, limit=3, retry=False)
         qt = query_tokens(raw)
         if lines and lines[0].matched_offer_ids:  # the words live only in offer names
             offers = [o for o in (self.get_offer(i) for i in lines[0].matched_offer_ids) if o]
@@ -737,8 +928,13 @@ class Catalog:
         m = re.search(r"(?:^|-)(\d{4,})$", tail)  # offer ids have 4+ digits; «…-professional-11» is a version
         if m:
             o = self.get_offer(m.group(1))
-            if o and (o.url.lower().find("/" + vslug + "/") >= 0):
+            # wave 10, item 4: «…-2024/» of a family page is a year, not offer 2024 (a SQL Server licence): a number
+            # that looks like a year counts as an offer id only when that offer's own URL is this page
+            year = bool(re.fullmatch(r"(?:19|20)\d\d", m.group(1)))
+            if o and (o.url.lower().find("/" + vslug + "/") >= 0) and (not year or _norm_url(o.url) == _norm_url(c)):
                 return "url", [o], [], "offer_id_in_url"
+            if year:
+                m = None  # the year stays a part of the page slug
         code = tail[:m.start()] if m else tail
         if not code:
             return None
@@ -778,7 +974,7 @@ class Catalog:
                 return [self._line_hit(r, 0.3) for r in bare[:limit]]
         if article_like or len(core) < 2:
             return []  # one word («ocr», «repairit») is too weak to name another vendor's product
-        hits = self.search_lines(" ".join(core), limit=8)
+        hits = self.search_lines(" ".join(core), limit=8, retry=False)
         return [h for h in hits if all(_forms(c) & {f for t in tokens(h.title.lower()) for f in _forms(t)} for c in core)][:limit]
 
     def _slug_lines(self, vslug: str, code: str, limit: int = 3) -> list[LineHit]:
@@ -846,6 +1042,10 @@ class Catalog:
 
         strong.sort(key=lambda x: (-round(x[0], 2), -version(x[1][1]), -x[1][6]))
         return [self._line_hit(r, sc) for sc, r in strong[:limit]]
+
+    def line_offers(self, line_id: str) -> list[Offer]:
+        """Every offer of one line (wave 10: a list row picks the offer whose name holds its edition words)."""
+        return self._offers_of(line_id)
 
     def line_variants(self, line_id: str, family: bool = True, **slots) -> VariantMatrix:
         return _line_variants(self, line_id, family=family, **slots)
@@ -1045,6 +1245,16 @@ class Catalog:
             seen.add(res.offer.id)
             res.mismatch = _mismatch(res, want_kind, want_term, edu, org, quantity, ct)
             (near if res.mismatch or res.status != "exact" else ok).append(res)
+        # batch 2, F: at the same price a bundle WITH the management console goes before the one without
+        def _con(r: PickResult) -> bool:
+            return bool(_CONSOLE.search(f"{r.offer.name} {self._title_of(r.offer.line_id)}"))
+        for i in range(len(ok)):
+            for j in range(i + 1, len(ok)):
+                a_, b_ = ok[i], ok[j]
+                if (a_.offer.vendor == b_.offer.vendor and a_.total is not None and b_.total is not None
+                        and abs(a_.total - b_.total) <= Decimal("0.01") * max(a_.total, b_.total, Decimal(1))
+                        and _con(b_) and not _con(a_)):
+                    ok[i], ok[j] = b_, a_
         keyed = any(r.covers_needs or r.missing_needs for r in ok + near)
         out: list[PickResult] = []
         vendors: set[str] = set()
@@ -1080,7 +1290,26 @@ class Catalog:
         for r in out:
             if notes:
                 r.explain = (" ".join(notes) + " " + r.explain).strip()
-        return out
+        return [self._with_console(r, quantity, _con) for r in out]
+
+    def _with_console(self, r: PickResult, quantity: int | None, has_console) -> PickResult:
+        """The same bundle of the same vendor WITH the management console at the same price and term, when the feed
+        has one (Dr.Web «Комплексная защита + Центр управления» = «… без компонентов»): batch 2, F."""
+        o = r.offer
+        if o is None or r.total is None or has_console(r) or o.price is None:
+            return r
+        size = re.search(r"на\s+(\d+)\s+\w+\s*$", o.name or "")
+        rows = self._con().execute(
+            "SELECT id, name FROM offers WHERE vendor=? AND price=? AND id<>? AND license_kind=? "
+            "AND coalesce(term_months,-1)=coalesce(?,-1) AND (name LIKE '%Центр управления%' OR name LIKE '%центр управления%')"
+            " LIMIT 5", (o.vendor, str(o.price), o.id, o.license_kind, o.term_months)).fetchall()
+        for oid, name in rows:
+            if size and not re.search(r"на\s+" + size.group(1) + r"\s+\w+\s*$", name or ""):
+                continue
+            pr = self.price_offer(str(oid), quantity)
+            if pr.status == "exact" and pr.total == r.total and pr.offer is not None:
+                return r.model_copy(update={"offer": pr.offer, "line_id": pr.offer.line_id})
+        return r
 
     def _need_variants_core(self, category_ids: list[int], quantity: int | None = None, n: int = 2,
                             text: str | None = None, hints: list[str] | None = None, need_id: str | None = None,
@@ -1723,6 +1952,41 @@ def _bundle(part: list[PickResult], full: list[PickResult]) -> PickResult | None
                                        f"({', '.join(a.covers_needs)}) + «{b.offer.display_name}» "
                                        f"({', '.join(b.covers_needs)}). Итого {a.total + b.total} руб."))
     return None
+
+def _norm_url(u: str) -> str:
+    """A shop URL for comparison: no scheme, no «www.», no query, no trailing slash, lower case."""
+    u = re.sub(r"[?#].*$", "", (u or "").strip().lower())
+    u = re.sub(r"^https?://(?:www\.)?", "", u)
+    return u.rstrip("/")
+
+
+def _strict_cov(t: str, title_toks: list[str]) -> bool:
+    """One client word names a title word: equal in any script form, or a long shared start (3/4 of the word, 4+
+    letters; a word of 4 letters or less only when equal). Stricter than _cover: «альт» never covers «Altendorf»,
+    «workmail» never covers «Workstation». A short name with a phrase alias («kes» = kaspersky endpoint security)
+    covers only a title that holds every word of the phrase."""
+    from .search import BRAND_ALIASES, has_cyr, has_lat
+
+    tt = list(title_toks) + [a + b for a, b in zip(title_toks, title_toks[1:])]  # «RedCheck» = red + check
+    forms = set(tt) | {cyr2lat(x) for x in tt} | {lat2cyr(x) for x in tt}
+
+    def one(w: str) -> bool:
+        cand = {w, cyr2lat(w) if has_cyr(w) and not has_lat(w) else w, lat2cyr(w) if has_lat(w) and not has_cyr(w) else w}
+        for v in cand:
+            if v in forms:
+                return True
+            if len(v) <= 4:
+                continue
+            k = max(4, -(-3 * len(v) // 4))
+            if any(len(f) >= k and f[:k] == v[:k] for f in forms):
+                return True
+        return False
+    if one(t):
+        return True
+    from .search import alias_of
+
+    return any(all(one(w) for w in phrase.split() if not w.isdigit()) for phrase in alias_of(t))
+
 
 def _cover(toks: list[str], title_toks: list[str]) -> float:
     """Share of query words that start a title word (any script form, 4-letter prefix)."""

@@ -154,6 +154,7 @@ def product_query(text: str, vendors: dict[str, str] | None, translit: Any = Non
     """The product phrase of the message: the clause with the most brand words, minus greetings, intent and
     quantity words. None when no clause names a brand (a need, a question, small talk)."""
     t = URL_RE.sub(" ", text or "")
+    t = HTML_RE.sub(" ", t)  # markup is never a product word («<script>», «<img …>»)
     t = re.sub(r"\[[^\]]{1,20}\]", " ", t)  # masked personal data: [тел], [номер]
     best, best_score = None, 0
     t = re.sub(r"\S+@\S+", " ", t)
@@ -186,6 +187,31 @@ def product_query(text: str, vendors: dict[str, str] | None, translit: Any = Non
     return q if len(q) >= 3 else None
 
 
+HTML_RE = re.compile(r"<[^<>]{0,300}>|<\s*/?\s*[A-Za-z][^\s<>]*")
+SAFE_CHARS_RE = re.compile(r"[^0-9A-Za-zА-Яа-яЁё .+#-]+")
+
+
+def safe_product_name(phrase: str | None, max_chars: int = 60, max_words: int = 6) -> str | None:
+    """The product words of a client phrase that an answer may name in «…» (wave 10, items 1 and 10b): markup, quotes
+    and other signs removed (letters, digits, spaces and «.-+#» only), filler and intent words removed; None when
+    nothing of a product name stays or the rest is too long to be a name (then the answer says «такой позиции»)."""
+    from app.catalog.search import FILLER, STOP  # noqa: PLC0415
+
+    t = HTML_RE.sub(" ", URL_RE.sub(" ", phrase or ""))
+    t = SAFE_CHARS_RE.sub(" ", t)
+    words = []
+    for w in t.split():
+        lw = w.lower().replace("ё", "е").strip(".-+#")
+        if not lw or lw in FILLER or lw in STOP or FILLER_RE.fullmatch(w) or GREET_RE.fullmatch(w):
+            continue
+        words.append(w.strip(".-") if not re.search(r"[+#]$", w) else w)
+    words = [w for w in words if w]
+    out = " ".join(words).strip()
+    if not out or len(out) > max_chars or len(words) > max_words or not re.search(r"[A-Za-zА-Яа-яЁё]{2}", out):
+        return None
+    return out
+
+
 def _vendor_word(w: str, vendors: dict[str, str], translit: Any = None) -> bool:
     forms = [w] + ([translit(w)] if translit and re.match(r"[а-я]", w) else [])
     for f in forms:
@@ -211,6 +237,29 @@ def page_ids(page_info: str | None, page_url: str | None = None) -> tuple[str | 
                                          or re.fullmatch(r"(?:19|20)\d\d", oid)):  # «…-2024/» is a year
         oid = None
     return oid, None if offers or len(lines) != 1 else (lines[0].strip() if page_url is None else None)
+
+
+def page_offer_id(url: str | None) -> str | None:
+    """The offer id of a shop product page URL («/<vendor>/<slug>-<id>/», 4+ digits, not a year), else None."""
+    path = re.sub(r"[?#].*$", "", re.sub(r"^https?://[^/]+", "", url or "")).strip("/")
+    segs = [x for x in path.split("/") if x]
+    if len(segs) < 2:
+        return None
+    m = re.search(r"(?:^|-)(\d{4,})$", segs[1])
+    if not m or re.fullmatch(r"(?:19|20)\d\d", m.group(1)):
+        return None
+    return m.group(1)
+
+
+def page_slug_name(url: str | None) -> str:
+    """Words of a product page slug for the manager's summary («aquarius: monoblok aquarius mnb pro t904»)."""
+    path = re.sub(r"[?#].*$", "", re.sub(r"^https?://[^/]+", "", url or "")).strip("/")
+    segs = [x for x in path.split("/") if x]
+    if not segs:
+        return ""
+    tail = re.sub(r"(?:^|-)\d{4,}$", "", segs[1]) if len(segs) > 1 else ""
+    words = " ".join(w for w in tail.split("-") if w)
+    return f"{segs[0]}: {words}" if words else segs[0]
 
 
 LIST_RE = re.compile(r"(?:^|\s)(?:\d{1,2}[).]|[-•*])\s+\S.*(?:\n|;|\s)(?:\d{1,2}[).]|[-•*])\s+\S", re.DOTALL)

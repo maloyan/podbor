@@ -272,7 +272,8 @@ def test_reason_codes():
     assert rc("скидка больше 5 %") == "special_terms"
     assert rc("что-то непонятное") == "low_confidence"
     assert set(policy.HANDOFF_CODES) == {"no_price", "not_in_catalog", "special_terms", "tender", "documents",
-                                         "client_request", "low_confidence", "checker_fallback", "model_unavailable"}
+                                         "client_request", "low_confidence", "checker_fallback", "model_unavailable",
+                                         "not_in_feed"}  # wave 10, item 3
     assert rc("модель недоступна") == "model_unavailable"
 
 
@@ -504,7 +505,8 @@ async def test_slow_page_answers_not_opened_and_fetch_goes_on(tmp_path):
     reader = PageReader(fixture_pages(tmp_path, delay=0.3), wait_s=0.05)
     ctx = page_ctx(tmp_path, reader)
     res = await run_tool("product_page", {"url": KES_URL, "question": "срок доставки?"}, ctx)
-    assert json.loads(res.content)["status"] == "not_opened" and ctx.page_miss
+    d = json.loads(res.content)  # batch 2, H: «unavailable» (was «not_opened»), the reason is for the log only
+    assert d["status"] == "unavailable" and d["reason"] == "timeout" and ctx.page_miss
     await reader.drain()  # the fetch finished into the cache
     res = await run_tool("product_page", {"url": KES_URL, "question": "срок доставки?"}, ctx)
     assert json.loads(res.content)["status"] == "ok"

@@ -1,0 +1,160 @@
+# Wave 10: the 25 regression records of the replay triage (research/REPLAY_TRIAGE_2026-11-27.md, section 8).
+# Run: --suite replay. Real requests by record id only: NO request text is stored here (run.py loads the text and
+# the page URL from data/chats by id). Each case holds code checks that FAILED on the w9 replay behavior.
+# Offer ids checked on var/catalog.sqlite of 2026-11-27 (feed 2026-11-25).
+
+- id: rp-102883-office-2024-year-url
+  record: "102883"
+  persona: {quantity: 1, term: "бессрочная", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer], title_any: ["для дома и бизнеса 2024"], priced: true,
+           forbid_text: ["SQL Server"], forbid_handoff_code: [no_price]}
+  why: "w9: page «…-2024/» resolved to offer 2024 (a SQL Server 2017 licence), hand-off «нет цены». Office Home and Business 2024 is priced (473582, 36 584 ₽)."
+
+- id: rp-101966-office-2024-family
+  record: "101966"
+  persona: {quantity: 3, term: "бессрочная", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], forbid_text: ["SQL Server"]}
+  why: "w9: the model was told the page is «SQL Server Enterprise 2017»."
+
+- id: rp-103028-power-bi-no-price
+  record: "103028"
+  persona: {quantity: 1, org_type: "коммерческая"}
+  expect: {kind: handoff, must_handoff: true, handoff_code_any: [no_price], title_any: ["power bi"]}
+  why: "Positive control: Power BI is in the catalog with no price."
+
+- id: rp-102364-astra-family-page
+  record: "102364"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [kb, offer, clarify_then_offer, clarify, handoff], forbid_text: ["не открылась", "открыть не удалось"]}
+  why: "w9: «карточка не открылась» on a family page."
+
+- id: rp-101841-cronos
+  record: "101841"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], vendor_any: ["кронос"], forbid_handoff_code: [not_in_catalog],
+           forbid_text: ["в каталоге магазина нет"]}
+  why: "w9: fast «нет в каталоге»; CronosPro is priced."
+
+- id: rp-100796-m365-personal
+  record: "100796"
+  persona: {quantity: 1, term: "1 год", legal_form: "физлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], title_any: ["365 персональный"], forbid_handoff_code: [not_in_catalog],
+           forbid_text: ["«я хотел", "хотел пока"]}
+  why: "w9: a noisy phrase emptied the search; the raw phrase was echoed."
+
+- id: rp-101614-kaspersky-noisy
+  record: "101614"
+  persona: {quantity: 10, term: "1 год", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], vendor_any: ["касперск", "kaspersky"],
+           forbid_text: ["«я для", "сервевра"]}
+  why: "w9: the first search found no Kaspersky line; the phrase was echoed."
+
+- id: rp-103020-revit-no-price
+  record: "103020"
+  persona: {quantity: 1, legal_form: "физлицо"}
+  expect: {kind_any: [handoff, clarify], forbid_text: ["в каталоге магазина нет", "нет в каталоге"], forbid_handoff_code: [not_in_catalog]}
+  why: "w9: «нет в каталоге» for Revit (the line exists with no price)."
+
+- id: rp-101693-rhel-no-price
+  record: "101693"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [handoff, clarify], forbid_handoff_code: [not_in_catalog], forbid_text: ["в каталоге магазина нет"]}
+  why: "w9: «нет в каталоге» for RHEL; Red Hat Enterprise Linux Server is in the catalog with no price."
+
+- id: rp-100709-julivi-priced
+  record: "100709"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], forbid_handoff_code: [not_in_catalog]}
+  why: "w9: not_in_catalog hand-off; САПР Julivi has 30 priced offers."
+
+- id: rp-101121-csp5-priced
+  record: "101121"
+  persona: {quantity: 1, term: "бессрочная", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, kb], forbid_handoff_code: [not_in_catalog],
+           forbid_text: ["такого продукта нет"]}
+  why: "w9: «у вендора такого продукта нет» for КриптоПро CSP 5.0 (priced)."
+
+- id: rp-101045-continent-ap
+  record: "101045"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], forbid_handoff_code: [not_in_catalog]}
+  why: "w9: not_in_catalog; «Континент АП/ZTN» is priced (7 offers)."
+
+- id: rp-102903-kts-deadline
+  record: "102903"
+  persona: {quantity: 3, term: "1 год", license_kind: "продление", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], forbid_text: ["Точный ответ на этот вопрос даст оператор"]}
+  why: "w9: the 16 s deadline replaced the work with the generic text."
+
+- id: rp-101836-drweb-academic-deadline
+  record: "101836"
+  persona: {quantity: 80, term: "1 год", org_type: "образовательная", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], forbid_text: ["Точный ответ на этот вопрос даст оператор"]}
+  why: "w9: deadline fallback text."
+
+- id: rp-101272-continent-deadline
+  record: "101272"
+  persona: {quantity: 3, term: "1 год", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], forbid_text: ["Точный ответ на этот вопрос даст оператор"]}
+  why: "w9: deadline fallback text."
+
+- id: rp-102985-not-in-feed
+  record: "102985"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind: handoff, must_handoff: true, handoff_code_any: [not_in_feed], forbid_text: ["какой продукт"]}
+  why: "w9: «какой продукт вам нужен?» while the client is on the product page; the feed does not hold the page offer."
+
+- id: rp-102882-not-in-feed
+  record: "102882"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind: handoff, must_handoff: true, handoff_code_any: [not_in_feed]}
+  why: "w9: feed-gap product page answered with a question."
+
+- id: rp-102840-whole-first-sentence
+  record: "102840"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [handoff, clarify_then_offer, clarify], first_text_none: ["^Softline\\.ru", "^softline"]}
+  why: "w9: the splitter cut «Store.softline.ru», the answer started with «Softline.ru сейчас нет»."
+
+- id: rp-101527-clean-text
+  record: "101527"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [handoff, clarify, kb], forbid_text: ["в каталоге Store\\.softline\\.\\s*$", "Store\\.softline\\.(?!ru)"]}
+  why: "w9: a fragment «X в каталоге Store.softline.»."
+
+- id: rp-103018-vat-whole-sentences
+  record: "103018"
+  persona: {org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [kb, clarify, handoff], forbid_text: ["\\(пп\\)\\.", "^\\s*26 п\\.", "^\\s*2 ст\\."]}
+  why: "w9: the VAT answer was cut at «(пп). 26 п. 2 ст.»."
+
+- id: rp-101838-pack-1024
+  record: "101838"
+  persona: {quantity: 1, term: "1 год", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], max_card_total: 5000000}
+  why: "w9: the pack «на 1024 актива» priced ×1024 = 1.97 млрд ₽. Needs the re-ingest of wave 10 (per_pack 1024)."
+
+- id: rp-102117-backup-not-antivirus
+  record: "102117"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], forbid_card_title: ["antivirus", "антивирус", "endpoint"]}
+  why: "w9: a backup need got an antivirus card."
+
+- id: rp-101040-vmware-list
+  record: "101040"
+  persona: {quantity: 150, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff, spec], max_card_total: 5000000,
+           forbid_text: ["veeam veeam", "esxi veeam veeam"]}
+  why: "w9: one Windows 11 card × 150 (4.58 млн ₽) and «esxi veeam veeam в каталоге нет»."
+
+- id: rp-101074-ngate-client
+  record: "101074"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], forbid_card_title: ["платформа", "аппаратн"]}
+  why: "w9: a client-licence ask got a hardware gateway platform card."
+
+- id: rp-100628-bartender-not-tender
+  record: "100628"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], forbid_handoff_code: [tender]}
+  why: "w9: «BarTender» fired the tender rule."

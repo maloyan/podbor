@@ -17,11 +17,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable
 
 HANDOFF_CODES = ("no_price", "not_in_catalog", "special_terms", "tender", "documents", "client_request",
-                 "low_confidence", "checker_fallback", "model_unavailable")
+                 "low_confidence", "checker_fallback", "model_unavailable", "not_in_feed")
 HANDOFF_LABELS = {"no_price": "нет цены", "not_in_catalog": "нет в каталоге", "special_terms": "особые условия",
                   "tender": "тендер / госзакупка", "documents": "доп. документы",
                   "client_request": "клиент просит оператора", "low_confidence": "низкая уверенность",
-                  "checker_fallback": "ответ не прошёл проверку", "model_unavailable": "модель недоступна"}
+                  "checker_fallback": "ответ не прошёл проверку", "model_unavailable": "модель недоступна",
+                  "not_in_feed": "нет в фиде"}
 CONFIDENCE_LEVELS = ("high", "medium", "low")
 
 OPERATOR_BUTTON = "Позвать оператора"
@@ -90,13 +91,13 @@ BIG_TERMS_RE = re.compile(r"оптов|цен\w*\s+за\s+объ[её]м|объ[
                           r"контрактн\w+\s+цен|volume\s+(?:price|discount)|partner\s+price|special\s+price|"
                           r"скидк\w*\s+(?:больше|побольше|выше|покрупнее)|(?:больш|максимальн|хорош)\w+\s+скидк",
                           re.IGNORECASE)
-TENDER_RE = re.compile(r"госзакуп|гос\.\s*закуп|тендер|аукцион|котиров|44[-\s]?фз|223[-\s]?фз|\bфз[-\s]?(?:44|223)\b|"
+TENDER_RE = re.compile(r"госзакуп|гос\.\s*закуп|(?<![а-яёa-z])тендер|\btenders?\b|аукцион|котиров|44[-\s]?фз|223[-\s]?фз|\bфз[-\s]?(?:44|223)\b|"
                        r"\bеис\b|zakupki|\bнмцк\b|начальн\w+\s+(?:\(?максимальн\w+\)?\s+)?цен\w+\s+контракт|"
                        r"электронн\w+\s+(?:торгов\w+\s+)?площадк|конкурсн\w+\s+(?:процедур|документац|заявк)|"
                        r"конкурентн\w+\s+(?:закупк|процедур|отбор)|закупк\w*\s+(?:\w+\s+){0,2}конкурентн|"
                        r"(?<![\w])конкурс(?:\w*)?(?![\w])|"
                        r"закупк\w*\s+у\s+единственн\w+\s+поставщик|единственн\w+\s+поставщик|"
-                       r"запрос\w*\s+(?:котировок|предложений)\s+(?:в|на)\s+(?:электронн|еис|площадк)|tender",
+                       r"запрос\w*\s+(?:котировок|предложений)\s+(?:в|на)\s+(?:электронн|еис|площадк)",
                        re.IGNORECASE)
 DOCS_RE = re.compile(r"(?:наш\w*|сво\w*|их)\s+(?:форм\w+\s+|бланк\w*\s+)?договор|договор\w*\s+(?:с\s+печат|на\s+бумаг|"
                      r"в\s+двух|поставки)|подпис\w*\s+(?:наш\w*\s+|сво\w*\s+)?договор|(?:типов\w+|рамочн\w+)\s+договор|"
@@ -367,7 +368,7 @@ STEP_LABELS: dict[str, dict[str, str]] = {
     "kb_search": {"ok": "База знаний: найдено записей {n}", "empty": "В базе знаний ответа нет"},
     "kp_draft": {"ok": "Собрал черновик КП: позиций {n}", "empty": "КП не собран: {why}"},
     "handoff": {"ok": "Передал диалог менеджеру", "empty": "Диалог не передан: {why}"},
-    "product_page": {"ok": "Прочитал карточку товара: фрагментов {n}", "empty": "Карточка товара не открылась"},
+    "product_page": {"ok": "Прочитал карточку товара: фрагментов {n}", "empty": "Отвечаю по каталогу"},
     "need_categories": {"ok": "Определил задачу: {name}", "empty": "Задача не определена"},
     "checker": {"ok": "Проверил ответ: исправляю", "empty": "Проверил ответ: исправляю"},
     "guard": {"ok": "Проверил ответ по правилам магазина", "empty": "Проверил ответ по правилам магазина"},

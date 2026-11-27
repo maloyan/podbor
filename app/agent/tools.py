@@ -63,6 +63,11 @@ UNIT_NUM_RE = re.compile(
     r"(администратор\w*|админ\w*|оператор\w*|техник\w*|компьютер\w*|пк\b|рабоч\w+\s+мест\w*|мест\w*|"
     r"пользовател\w*|сотрудник\w*|почтов\w+\s+ящик\w*|ящик\w*|сервер\w*|узл\w*|узел|устройств\w*|"
     r"сесси\w*|подключени\w*|ядер|ядр\w*)", re.IGNORECASE)
+# the count AFTER the unit word («админ у нас один», «компьютеров 60»): item 10c
+UNIT_NUM_AFTER_RE = re.compile(
+    r"(администратор\w*|админ\w*|оператор\w*|компьютер\w*|пк\b|пользовател\w*|сотрудник\w*|устройств\w*|"
+    r"сесси\w*|подключени\w*)\s+(?:(?:у\s+нас|у\s+меня|всего|будет|будут|нужн\w*|примерно|около|—|-|:)\s+){0,2}"
+    r"(\d{1,6}|одн(?:ого|а|о)?|один|два|две|три|четыре|пять)(?!\w|[.,]\d)", re.IGNORECASE)
 WORD_NUMS = {"один": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5}
 ADDON_NAME_RE = re.compile(r"\badditional\b|дополнительн|\badd-?on\b|коннектор|connector|plug-?in|плагин",
                            re.IGNORECASE)
@@ -108,6 +113,12 @@ def client_units(texts: list[str] | str) -> list[tuple[int, str, str]]:
             kind = unit_kind_of(m.group(2))
             if n and kind:
                 out.append((n, m.group(2).lower(), kind))
+        for m in UNIT_NUM_AFTER_RE.finditer(t or ""):
+            raw = m.group(2).lower()
+            n = int(raw) if raw.isdigit() else (1 if raw.startswith("одн") or raw == "один" else WORD_NUMS.get(raw))
+            kind = unit_kind_of(m.group(1))
+            if n and kind and not any(k == kind for _, _, k in out):
+                out.append((n, m.group(1).lower(), kind))
     return out
 
 
@@ -1764,7 +1775,8 @@ def kp_delivery(ctx: ToolContext, rows: list[dict]) -> str:
 
 def build_kp_draft(ctx: ToolContext, rows: list[dict], client: str | None = None) -> str:
     """Write the КП draft of checked rows (kp_rows or spec.kp_rows), store it, set ctx.kp_url. Returns the КП id."""
-    valid = dt.date.today() + dt.timedelta(days=5)
+    from app.kp.kp import today_msk  # noqa: PLC0415  (batch 2, G: Moscow time, not the server's zone)
+    valid = today_msk() + dt.timedelta(days=5)
     coupon = (ctx.dialog_slots.get("coupon") or ctx.slot_updates.get("coupon")) or None
     args = (rows, client, "100% предоплата", kp_delivery(ctx, rows), valid)
     # the 5 % coupon of the dialog (once, never two): the builder adds the row «Скидка 5 % по купону» in Decimal
@@ -2055,10 +2067,14 @@ async def _product_page(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         ctx.page_miss = True
         sid = f"card:{key}"
         ctx.seen.add_source(sid, PAGE_SOURCE_TITLE, url)
-        return {"status": "not_opened", "source_id": sid,
-                "hint": "Карточка сейчас не открылась. Дай клиенту ссылку на карточку (source_id в sources), "
-                        "предложи оператора; не называй сроки и условия от себя."}, \
-            "карточка не открылась" + (" (ждал 5 с)" if late else "")
+        fn = getattr(ctx.pages, "reason", None)
+        why = ("timeout" if late else None) or (fn(url) if callable(fn) else None) or "no_page"
+        # batch 2, H: a page that did not open is never a technical message to the client
+        return {"status": "unavailable", "available": False, "reason": why, "source_id": sid,
+                "hint": "не говори клиенту о сбое; ответь по каталогу и базе знаний; ссылку на карточку дай как "
+                        "источник (source_id в sources); оператора предлагай, только если каталог не отвечает на "
+                        "вопрос; не называй сроки и условия от себя."}, \
+            f"карточка недоступна ({why})"
     snippets, facts = [], []
     for i, sn in enumerate(page.answer_snippets(question, k=3) or []):
         sid = f"card:{key}-s{i}"

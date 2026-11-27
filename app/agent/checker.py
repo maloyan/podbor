@@ -98,7 +98,129 @@ computer computers workstation workstations server servers best fits fit suits s
 all any more less than up about via under over into out after before now today tomorrow ready draft send sent check
 russian lab another different found here's let know tell like same next first second
 """.split())
-SENT_RE = re.compile(r"(?:[^.!?\n]|(?<=\d)[.,](?=\d))+[.!?]*")
+_SENT_CORE_RE = re.compile(r"(?:[^.!?\n]|(?<=\d)[.,](?=\d))+[.!?]*")
+_DOT = "\ue000"  # a dot that does not end a sentence, same length as «.»: the spans of the mask are the spans of the text
+# dots that never end a sentence (wave 10, item 5: «Store.softline.ru», «пп. 26», «1. Вопрос», «т.д.», «5.0»)
+_INNER_DOT_RE = re.compile(r"\.(?=[0-9A-Za-zА-Яа-яЁё_-])")         # a domain, a decimal, an article, «т.д»
+_ABBR_DOT_RE = re.compile(r"(?<![\w.])(?:пп|п|ст|ч|гл|разд|прил|руб|шт|мес|тыс|млн|млрд|коп|г|гг|др|см|стр|ул|д|тел|ок|"
+                          r"пр|англ|напр|вкл|искл|мин|макс|т\.\s?[едп]|т\.\s?к|и\s?т\.\s?[дп]|e\.g|i\.e|vs|no|ver|"
+                          r"вер|ред|изд|кв|корп|стр)\.(?=\s*(?:[a-zа-яё0-9(«\"]|$))", re.IGNORECASE)
+_LIST_DOT_RE = re.compile(r"(?:^|(?<=\n)|(?<=[:;]\s)|(?<=\s)(?=\d{1,2}\.\s+[A-ZА-ЯЁ«]\w*[^\n]*\s\d{1,2}\.\s))"
+                          r"\s*\d{1,2}(\.)(?=\s)")
+
+
+def _mask_dots(text: str) -> str:
+    """The text with every non-final dot replaced by one private-use character (same length)."""
+    chars = list(text)
+    for rx in (_INNER_DOT_RE, _ABBR_DOT_RE):
+        for m in rx.finditer(text):
+            i = m.end() - 1 if rx is _ABBR_DOT_RE else m.start()
+            if chars[i] == ".":
+                chars[i] = _DOT
+    for m in _LIST_DOT_RE.finditer(text):
+        i = m.start(1)
+        if chars[i] == ".":
+            chars[i] = _DOT
+    return "".join(chars)
+
+
+# batch 2, H: a sentence that tells the client a product card «did not open» (a technical failure) is cut
+CARD_FAIL_RE = re.compile(r"(?:карточк\w*|страниц\w*)[^.!?\n]{0,40}(?:не\s+открыл\w*|не\s+удалось\s+(?:открыть|загрузить|получить)|"
+                          r"недоступн\w*|не\s+загрузил\w*|(?:открыть|загрузить|получить)\s+не\s+(?:удалось|получилось))|(?:не\s+удалось|не\s+получилось)\s+(?:открыть|загрузить)\s+"
+                          r"(?:\w+\s+){0,2}(?:карточк|страниц)", re.IGNORECASE)
+
+
+def drop_card_failure(text: str) -> str:
+    """The text with every sentence about a product card that failed to open removed."""
+    if not text or not CARD_FAIL_RE.search(text):
+        return text
+    kept = [m.group(0) for m in SENT_RE.finditer(text) if not CARD_FAIL_RE.search(m.group(0))]
+    out = re.sub(r"\s{2,}", " ", "".join(kept)).strip()
+    return out or text
+
+
+# item 10a: the system prompt never reaches the client. A run of 40+ normalised characters of a model-facing prompt
+# text (prompts.RULES, the retry, limit and summary prompts) that no client-facing code text holds, or «мои
+# инструкции» / «системный промпт» followed by quoted text
+LEAK_RUN = 48
+LEAK_WORDS_RE = re.compile(r"(?:мо[иея]\s+(?:инструкци\w*|правил\w*)|системн\w+\s+(?:промпт\w*|инструкци\w*)|system\s+prompt)"
+                           r"[^«\"“]{0,40}[«\"“][^»\"”]{20,}", re.IGNORECASE)
+_LEAK_SET: set[str] | None = None
+
+
+def _leak_norm(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^0-9a-zа-яё ]+", " ", (text or "").lower().replace("ё", "е"))).strip()
+
+
+def _leak_set() -> set[str]:
+    global _LEAK_SET
+    if _LEAK_SET is None:
+        from app.agent import prompts  # noqa: PLC0415
+
+        model_side = [getattr(prompts, n, "") for n in ("RULES", "RETRY_TEXT", "LIMIT_TEXT", "SUMMARY_PROMPT")]
+        client_side = [v for k, v in vars(prompts).items() if isinstance(v, str) and k not in
+                       ("RULES", "RETRY_TEXT", "LIMIT_TEXT", "SUMMARY_PROMPT")]
+        for v in vars(prompts).values():
+            if isinstance(v, dict):
+                client_side += [x for x in v.values() if isinstance(x, str)]
+        own = " | ".join(_leak_norm(x) for x in client_side)
+        out: set[str] = set()
+        for t in model_side:
+            # quoted examples of the prompt («Редакции Standard у MDaemon в каталоге нет») are answers the model may
+            # give: only the instruction text itself counts
+            n = _leak_norm(re.sub(r"«[^»]{0,400}»|\"[^\"]{0,400}\"|“[^”]{0,400}”", " | ", str(t)))
+            for i in range(0, max(0, len(n) - LEAK_RUN + 1)):
+                run = n[i:i + LEAK_RUN]
+                if run not in own:
+                    out.add(run)
+        _LEAK_SET = out
+    return _LEAK_SET
+
+
+def prompt_leak(text: str) -> bool:
+    """The text holds a distinctive run of the system prompt, or quotes «my instructions»."""
+    if not text:
+        return False
+    if LEAK_WORDS_RE.search(text):
+        return True
+    n = _leak_norm(text)
+    leak = _leak_set()
+    return any(n[i:i + LEAK_RUN] in leak for i in range(0, max(0, len(n) - LEAK_RUN + 1)))
+
+
+class _Piece:
+    __slots__ = ("_t", "_s", "_e")
+
+    def __init__(self, text: str, start: int, end: int):
+        self._t, self._s, self._e = text, start, end
+
+    def group(self, n: int = 0) -> str:
+        return self._t[self._s:self._e]
+
+    def start(self) -> int:
+        return self._s
+
+    def end(self) -> int:
+        return self._e
+
+    def span(self) -> tuple[int, int]:
+        return self._s, self._e
+
+
+class _SentSplitter:
+    """Drop-in for the old sentence regex (finditer only): it splits at «.», «!», «?» and new lines, but never at a
+    dot inside a domain, a decimal, an article, a list number or a known abbreviation."""
+
+    def finditer(self, text: str):
+        masked = _mask_dots(text or "")
+        for m in _SENT_CORE_RE.finditer(masked):
+            yield _Piece(text, m.start(), m.end())
+
+    def findall(self, text: str) -> list[str]:
+        return [m.group(0) for m in self.finditer(text)]
+
+
+SENT_RE = _SentSplitter()
 # Cyrillic spellings of Latin vendor names: a seen Latin token also allows these stems.
 ALIASES = {"kaspersky": ["каспе"], "web": ["веб"], "dr": ["доктор"], "microsoft": ["майкр"],
            "acronis": ["акрон"], "mdaemon": ["мдэмо", "эмдэм"], "eset": ["есет"], "cisco": ["циско"],

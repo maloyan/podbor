@@ -298,3 +298,14 @@ async def test_loop_turns_a_bare_total_into_a_sentence(tmp_path):
     assert "132 500" in ans["text"] and "Kaspersky" in ans["text"]
     assert choice.is_sentence(ans["text"])
     assert json.dumps(ans, ensure_ascii=False).count("{{") == 0
+
+
+# ---------------------------------------------------------------- wave 10, batch 2 (E): consent and requisites together
+
+async def test_consent_with_requisites_in_one_message_builds_the_kp(tmp_path):
+    agent, llm, kp = make_agent(tmp_path)
+    did = seed(agent, {"chosen_offers": ["1002"]}, ("1002",), last_cards=["1002"])
+    ans = answer(await collect(agent, did, "да, оформите КП. Компания ООО «Ромашка», ИНН 7707083893, КПП 770701001"))
+    assert llm.seen == []
+    assert ans["kp_url"] and kp.calls and kp.calls[-1]["items"][0]["offer_id"] == "1002"
+    assert "7707083893" not in ans["text"]

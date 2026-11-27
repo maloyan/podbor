@@ -32,7 +32,8 @@ _PROTECT_RE = re.compile(
     r"|\d+(?:[.,]\d+)+",                              # 5.0, 1.8, 2 579,53
     re.IGNORECASE)
 _ABBR = ("т. е.", "т.е.", "т. д.", "т.д.", "т. п.", "т.п.", "и др.", "руб.", "шт.", "мес.", "г.", "гг.", "др.", "напр.",
-         "см.", "стр.", "ул.", "д.", "тел.", "коп.", "млн.", "тыс.", "ок.", "пр.", "англ.", "e.g.", "i.e.", "vs.")
+         "см.", "стр.", "ул.", "д.", "тел.", "коп.", "млн.", "тыс.", "ок.", "пр.", "англ.", "e.g.", "i.e.", "vs.",
+         "пп.", "п.", "ст.", "ч.", "гл.", "разд.", "прил.", "вкл.", "млрд.")
 _LIST_RE = re.compile(r"^\s*(?:[•\-–—*]|\d{1,2}[.)])\s+")
 _PRONOUN_RE = re.compile(r"^\W*(?:он|она|оно|они|это|там|его|её|ее|их|ему|им|ей|этот|эта|эти|туда|тогда|"
                          r"he|she|it|they|this|there)\b", re.IGNORECASE)
@@ -308,3 +309,57 @@ def defects(text: str) -> list[str]:
     if sents and re.match(r"^\W*(?:он|она|они|его|её|ее|их)\b", sents[0], re.IGNORECASE):
         errs.append("orphan pronoun at start")
     return errs
+
+
+# ---------------------------------------------------------------- batch 2, D: final text defects
+
+_MASK_PAIR_RE = [(re.compile(r"\bИНН\s*[:№]?\s*\[инн\]", re.I), "ваш ИНН"), (re.compile(r"\bКПП\s*[:№]?\s*\[кпп\]", re.I), "ваш КПП"),
+                 (re.compile(r"\bОГРН\s*[:№]?\s*\[огрн\]", re.I), "ваш ОГРН"), (re.compile(r"«\s*\[компания\]\s*»"), "ваша компания")]
+_MASK_WORD = {"компания": "ваша компания", "инн": "ваш ИНН", "кпп": "ваш КПП", "огрн": "ваш ОГРН"}
+_MASK_RE = re.compile(r"\[(?:компания|инн|кпп|огрн|тел|телефон|email|e-mail|почта|адрес|паспорт|имя|фио|номер|карта|счёт|"
+                      r"счет|снилс|банк|бик|р/с|к/с|[а-яё/ -]{2,15})\]", re.IGNORECASE)
+
+
+def unmask(text: str) -> str:
+    """The masking placeholders of app/agent/pii.py («[компания]», «ИНН [инн]») never reach the client: the
+    requisites words become neutral words («ваша компания», «ваш ИНН»); a sentence with any other placeholder
+    («[email]», «[паспорт]») is cut."""
+    if not text or "[" not in text:
+        return text
+    out = text
+    for rx, word in _MASK_PAIR_RE:
+        out = rx.sub(word, out)
+    out = re.sub(r"\[(компания|инн|кпп|огрн)\]", lambda m: _MASK_WORD[m.group(1).lower()], out, flags=re.I)
+    if _MASK_RE.search(out):
+        out = drop_sentences(out, lambda x: bool(_MASK_RE.search(x)), keep_if_empty=False)
+    return out
+
+
+_ORPHAN_RE = re.compile(r"^(\W*)(Он|Она)(\s+(?:свяж\w+|ответ\w+|перезвон\w+|напиш\w+|подготов\w+|уточн\w+))")
+_SUBJECT_RE = re.compile(r"менеджер|оператор|специалист|коллег|manager|operator", re.IGNORECASE)
+
+
+def fix_orphan_subject(text: str) -> str:
+    """«Он свяжется с вами» with no person named before it: «Менеджер свяжется с вами»."""
+    sents = split(text)
+    if not sents:
+        return text
+    changed = False
+    for i, st in enumerate(sents):
+        m = _ORPHAN_RE.match(st.text)
+        if m and not any(_SUBJECT_RE.search(p.text) for p in sents[:i]):
+            sents[i] = Sent(_ORPHAN_RE.sub(lambda mm: mm.group(1) + "Менеджер" + mm.group(3), st.text, count=1),
+                            st.line, st.list_item)
+            changed = True
+    return join(sents) if changed else text
+
+
+_CARD_REF_ANY_RE = re.compile(r"(?:см\.|смотрите|смотри|указан\w*|подробн\w*)\s+(?:\w+\s+){0,2}(?:в\s+)?карточк\w*|"
+                              r"в\s+карточк\w*\s+(?:ниже|выше)|карточк\w*\s+ниже", re.IGNORECASE)
+
+
+def drop_card_ref(text: str, has_cards: bool) -> str:
+    """A sentence that points at a card («см. карточку», «в карточке ниже») is cut when the answer has no card."""
+    if has_cards or not text or not _CARD_REF_ANY_RE.search(text):
+        return text
+    return drop_sentences(text, lambda x: bool(_CARD_REF_ANY_RE.search(x)))

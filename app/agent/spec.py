@@ -63,7 +63,16 @@ WORD_NUMS = {"один": 1, "два": 2, "три": 3, "пять": 5}
 GENERIC = {"лицензия", "лицензии", "лицензий", "лицензию", "лицензиями", "базовая", "базовой", "электронная",
            "электронный", "ключ", "ключа", "ключи", "подписка", "подписки", "подписку", "версия", "версии", "редакция",
            "редакции", "новая", "новой", "новые", "продление", "продления", "для", "бизнеса", "на", "по", "и", "с",
-           "шт", "штук", "год", "года", "лет", "месяцев", "мес", "коммерческая", "коммерческой", "box", "esd", "oem"}
+           "шт", "штук", "год", "года", "лет", "месяцев", "мес", "коммерческая", "коммерческой", "box", "esd", "oem",
+           "бессрочная", "бессрочной", "бессрочную", "бессрочный", "годовая", "годовую", "годовой", "perpetual"}
+# short forms of a list row that the feed spells out («РС» = рабочая станция)
+ROW_ABBR = [(re.compile(r"(?<![\w])(?:рс|арм)(?![\w])", re.I), "рабочая станция"),
+            (re.compile(r"(?<![\w])(?:сс|срв)(?![\w])", re.I), "сервер")]
+# an offer for a private person or for home use: never in a row of an organisation's list (batch 2, C)
+HOME_RE = re.compile(r"для\s+дома(?!\s+и\s+бизнеса)|\bhome\b(?!\s*(?:&|and)\s*business)|домашн\w*|"
+                     r"для\s+физическ\w*|физическ\w+\s+лиц|персональн\w*|для\s+семьи|\bpersonal\b|\bfamily\b|"
+                     r"для\s+учеб\w*\s+и\s+дома|для\s+дома\s+и\s+учеб\w*", re.IGNORECASE)
+PRIVATE_LIST_RE = re.compile(r"физ\.?\s*лиц|физлиц|частн\w+\s+лиц|для\s+себя|домашн\w+\s+(?:пк|компьютер)", re.I)
 
 
 def _clean(s: str) -> str:
@@ -117,7 +126,8 @@ def _qty(text: str) -> tuple[int | None, str | None, tuple[int, int] | None]:
             if 0 < v < 100000:
                 return v, (unit.strip().lower() if unit else None), m.span()
     m = QTY_TAIL_RE.search(text)
-    if m and not re.search(r"(?:windows|office|server|сервер|версия|version|v)\s*$", text[:m.start()].strip(), re.I):
+    sep = bool(m and re.search(r"[-–—:|,=]\s*\d{1,5}\s*\.?\s*$", text))
+    if m and (sep or not re.search(r"(?:windows|office|server|сервер|версия|version|v)\s*$", text[:m.start()].strip(), re.I)):
         v = int(m.group(1))
         prev = text[:m.start()].strip()
         # «Server 2022 Standard - 4»: a separator before the number; «Office 2021»: a version year, no separator
@@ -129,6 +139,8 @@ def _qty(text: str) -> tuple[int | None, str | None, tuple[int, int] | None]:
 
 def parse_row(line: str) -> dict:
     """One row of the client's list: {raw, article, name, quantity, unit_word, term_months, license_kind, org_type}."""
+    # «Нужно КП на список: 1) Kaspersky …»: the lead-in before the first list number is not the product name
+    line = re.sub(r"^[^:\n]{0,80}:\s*(?=(?:№\s*)?\d{1,3}\s*[.)]\s)", "", line or "")
     raw = mask_pii(" ".join((line or "").split()))
     cells = [c.strip() for c in (line or "").split("\t")]
     body = BULLET_RE.sub("", (line or "").strip()) if len(cells) <= 1 else ""
@@ -195,10 +207,81 @@ def _segments(text: str) -> list[str]:
     return out
 
 
-def detect(text: str) -> dict | None:
-    """{items, overflow, free} of a pasted list, or None when the message is not a list (fewer than 2 items)."""
-    if not text or ("\n" not in text and ";" not in text):
+# a count with a cart unit that closes one item of a list typed on one line («… 2019\t6 штук kerio …»)
+INLINE_QTY_RE = re.compile(r"(?<![\w.,/-])(\d{1,5})\s*(?:шт\b\.?|штук[аи]?\b|штуки\b|лицензи\w*|копи\w*|pcs\b|экз\b\.?|"
+                           r"комплект\w*|ед\b\.?)", re.IGNORECASE)
+
+
+def _name_tail(piece: str) -> tuple[str, str]:
+    """(free text before the product name, the product name) of one inline piece: the name starts after the last
+    sentence end or colon; a long clause keeps its product phrase only."""
+    m = None
+    for m in re.finditer(r"[.!?:](?=\s)|\?", piece):
+        pass
+    head, name = (piece[:m.end()], piece[m.end():]) if m else ("", piece)
+    name = _clean(name)
+    tail = re.search(r"(?:(?<=\s)|^)((?:[A-Za-z0-9][\w.+()/-]*\s*)+)$", name)
+    if len(name.split()) > 4 and tail and re.search(r"[A-Za-z]{3}", tail.group(1)) and tail.start(1) > 0:
+        # «… подскажите, какие поставляются по счету microsoft windows 11»: the Latin product words at the end
+        head, name = (head + " " + name[:tail.start(1)]).strip(), _clean(tail.group(1))
+    if len(name.split()) > 7:
+        from app.agent.prefetch import product_query  # noqa: PLC0415
+
+        q = product_query(name, None)
+        if q and len(q) < len(name):
+            idx = name.lower().rfind(q.split()[0].lower())
+            if idx > 0:
+                head, name = head + " " + name[:idx], name[idx:]
+    return head.strip(), _clean(name)
+
+
+def _inline_items(text: str) -> tuple[list[dict], str] | None:
+    """A list typed on one line: 3+ comma-separated items with a count each, or 3+ pieces closed by «N шт/штук».
+    Returns (rows, free text) or None."""
+    parts = [p for p in re.split(r"\s*,\s*(?=\S)", text) if p.strip()]
+    if len(parts) >= 3 and sum(bool(_articles(p)) for p in parts) < 2:  # articles: the lookup path of the model
+        rows = [parse_row(p) for p in parts]
+        if sum(_is_item(r) for r in rows) >= 3 and sum(_is_item(r) for r in rows) >= len(rows) - 1:
+            return [r for r in rows if _is_item(r)], " ".join(p for p, r in zip(parts, rows) if not _is_item(r))
+    ms = list(INLINE_QTY_RE.finditer(text))
+    if len(ms) < 3:
         return None
+    rows, free, start = [], [], 0
+    for m in ms:
+        head, name = _name_tail(text[start:m.start()])
+        if head:
+            free.append(head)
+        start = m.end()
+        if not re.search(r"[A-Za-zА-Яа-яЁё]{3,}", name):
+            free.append(name)
+            continue
+        row = parse_row(name)
+        if row["quantity"] is not None:  # a number inside the name is a version here: the count stands after it
+            row["name"] = _clean(_strip_terms(ARTICLE_WORD_RE.sub(" ", BULLET_RE.sub("", name))))
+        row["quantity"] = int(m.group(1))
+        row["raw"] = mask_pii(" ".join(f"{name} {m.group(0)}".split()))[:CLIENT_CHARS]
+        rows.append(row)
+    tail = text[start:].strip(" ,.;")
+    if tail:
+        free.append(tail)
+    return (rows, " ".join(free)) if len(rows) >= 3 else None
+
+
+def detect(text: str) -> dict | None:
+    """{items, overflow, free} of a pasted list, or None when the message is not a list (fewer than 2 items on
+    several lines, fewer than 3 items on one line)."""
+    if not text:
+        return None
+    if "\n" not in text.strip() and ";" not in text:
+        got = _inline_items(text)
+        if got is None:
+            return None
+        rows, free = got
+        if PRIVATE_LIST_RE.search(text):
+            for r in rows:
+                r["private"] = True
+        return {"items": rows[:MAX_ROWS], "overflow": [r["raw"] for r in rows[MAX_ROWS:]],
+                "free": mask_pii(" ".join(free.split()))[:400]}
     items: list[dict] = []
     free: list[str] = []
     overflow: list[str] = []
@@ -217,6 +300,9 @@ def detect(text: str) -> dict | None:
             free.append(" ".join(seg.split()))
     if len(items) + len(overflow) < 2:
         return None
+    if PRIVATE_LIST_RE.search(text):
+        for r in items:
+            r["private"] = True
     return {"items": items, "overflow": overflow, "free": mask_pii(" ".join(free))[:400]}
 
 
@@ -592,55 +678,102 @@ def _by_article(catalog: Any, row: dict, row_in: dict) -> dict | None:
     return _from_price(row, _price(catalog, _oid(o), qty, unit), o, qty)
 
 
-def _strict_hit(name: str, hits: list[dict]) -> tuple[dict | None, float]:
-    """The first line whose title holds every significant word of the client's name (prefix match), and the share
-    of matched words of the best line (for a close «проверьте» match)."""
+def _word_hit(w: str, title: str) -> bool:
+    """One client word names a word of the title (+ vendor): the catalog's strict coverage (both scripts, brand
+    aliases: «cryptopro» = «КриптоПро»), else a shared 5-letter start."""
     try:
-        from app.catalog.search import cyr2lat  # noqa: PLC0415
-    except Exception:  # noqa: BLE001
-        cyr2lat = None
-    words = [w for w in _tokens(name) if w not in GENERIC and not (w.isdigit() and len(w) < 2)]
+        from app.catalog.search import cyr2lat, tokens  # noqa: PLC0415
+        from app.catalog.store import _strict_cov  # noqa: PLC0415
+    except Exception:  # noqa: BLE001  module A not importable
+        cyr2lat = tokens = _strict_cov = None
+    tt = _tokens(title)
+    if w.isdigit():
+        return w in tt or bool(tokens and w in tokens(title))
+    if _strict_cov is not None and _strict_cov(w, tokens(title)):
+        return True
+    forms = set(tt) | ({cyr2lat(x) for x in tt} if cyr2lat else set())
+    cands = [w] + ([cyr2lat(w)] if cyr2lat and re.match(r"[а-я]", w) else [])
+    return any(f.startswith(c[:5]) or c.startswith(f[:5]) for c in cands for f in forms if len(f) >= 2)
+
+
+def _name_words(name: str) -> list[str]:
+    return [w for w in _tokens(name) if w not in GENERIC and not w.isdigit()]
+
+
+def _strict_hit(name: str, hits: list[dict]) -> tuple[dict | None, float]:
+    """The first line whose title holds every significant word of the client's name, and the share of matched words
+    of the best line (for a close «проверьте» match). Numbers are not counted here: a version that is not in the
+    title is checked against the offers (_edition_hit)."""
+    words = _name_words(name)
     if not words:
         return None, 0.0
     best = 0.0
+    nums = [w for w in re.findall(r"(?<![\w.])\d{1,4}(?![\w.])", name or "")]  # «windows 7» is not Windows 11
     for h in hits:
         title = " ".join([str(g(h, "title", default="")), str(g(h, "vendor", default=""))])
-        tt = _tokens(title)
-        forms = set(tt) | ({cyr2lat(x) for x in tt} if cyr2lat else set())
-
-        def hit(w: str) -> bool:
-            cands = [w] + ([cyr2lat(w)] if cyr2lat and re.match(r"[а-я]", w) else [])
-            if w.isdigit():
-                return w in forms
-            return any(f.startswith(c[:5]) or c.startswith(f[:5]) for c in cands for f in forms if len(f) >= 2)
-        share = sum(hit(w) for w in words) / len(words)
-        if share == 1.0:
+        share = sum(_word_hit(w, title) for w in words) / len(words)
+        if share == 1.0 and all(_word_hit(n, title) for n in nums):
             return h, 1.0
-        best = max(best, share)
+        best = max(best, share if share < 1.0 else 0.99)
     return None, best
 
 
 def _edition_hit(catalog: Any, name: str, hits: list[dict]) -> dict | None:
     """A line whose title holds the product words and whose offers hold the rest («AnyDesk Standard»: the title is
-    «AnyDesk», «Standard» is an edition of its offers)."""
+    «AnyDesk», «Standard» is an edition of its offers; «Astra Linux SE 1.8 Воронеж»: «Воронеж» is in the offer
+    names). The rest words are kept in h["_rest"] for the offer choice."""
     fn = getattr(catalog, "line_variants", None)
     if not callable(fn):
         return None
-    words = [w for w in _tokens(name) if w not in GENERIC and not w.isdigit()]
-    for h in hits[:3]:
-        title = set(_tokens(str(g(h, "title", default="")) + " " + str(g(h, "vendor", default=""))))
-        rest = [w for w in words if not any(t.startswith(w[:5]) or w.startswith(t[:5]) for t in title if len(t) >= 2)]
-        if not rest or len(rest) == len(words):
+    words = [w for w in _tokens(name) if w not in GENERIC and not (w.isdigit() and len(w) < 2)]
+    for h in hits[:4]:
+        title = str(g(h, "title", default="")) + " " + str(g(h, "vendor", default=""))
+        rest = [w for w in words if not _word_hit(w, title)]
+        core = [w for w in words if w not in rest and not w.isdigit()]
+        if not rest or not core:
             continue
         try:
             vm = as_dict(fn(str(g(h, "line_id")))) or {}
         except Exception:  # noqa: BLE001
             continue
-        hay = set(_tokens(" ".join(str(v) for v in (g(vm, "dimensions", default={}) or {}).get("edition") or [])
-                          + " " + " ".join(str(g(o, "display_name", "name", default="")) for o in g(vm, "offers", default=[]) or [])))
-        if all(any(t.startswith(w[:5]) for t in hay) for w in rest):
-            return h
+        names = [str(g(o, "display_name", "name", default="")) for o in _line_offers(catalog, str(g(h, "line_id")), vm)]
+        hay = " ".join(str(v) for v in (g(vm, "dimensions", default={}) or {}).get("edition") or []) + " " + " ".join(names)
+        if all(_word_hit(w, hay) for w in rest):
+            return {**h, "_rest": rest}
     return None
+
+
+def _line_offers(catalog: Any, lid: str, vm: dict) -> list[dict]:
+    fn = getattr(catalog, "line_offers", None)
+    if callable(fn):
+        try:
+            return [as_dict(o) for o in fn(lid) or []]
+        except Exception:  # noqa: BLE001
+            pass
+    return [as_dict(o) for o in g(vm, "offers", default=[]) or []]
+
+
+def _rest_offer(catalog: Any, lid: str, rest: list[str], row_in: dict) -> dict | None:
+    """The priced offer of the line whose name holds every rest word of the client's row (edition, version,
+    objects count, «Воронеж»), fitting the row's term, kind and organisation; cheapest first. None when none fits."""
+    fn = getattr(catalog, "line_variants", None)
+    if not callable(fn) or not rest:
+        return None
+    try:
+        vm = as_dict(fn(str(lid))) or {}
+    except Exception:  # noqa: BLE001
+        return None
+    offers = _line_offers(catalog, str(lid), vm)
+    fit = [o for o in offers if all(_word_hit(w, str(g(o, "display_name", "name", default=""))) for w in rest)
+           and _slots_fit(o, row_in) and _dec(g(o, "price")) is not None
+           and (row_in.get("private") or not HOME_RE.search(str(g(o, "display_name", "name", default=""))))
+           and (row_in.get("license_kind") or g(o, "license_kind") in (None, "new", "subscription", "other"))
+           and (row_in.get("org_type") or g(o, "org_type") in (None, "", "commercial"))]
+    qty = row_in.get("quantity")
+    if qty:
+        fit = [o for o in fit if _holds(o, int(qty))] or fit
+    fit.sort(key=lambda o: _dec(g(o, "price")) or Decimal(0))
+    return fit[0] if fit else None
 
 
 def _pick(catalog: Any, lid: str, row_in: dict) -> dict:
@@ -716,6 +849,13 @@ def _outside(catalog: Any, name: str) -> str | None:
     return f"{g(hit, 'product')} в каталоге нет; продукты того же класса ({g(hit, 'class_title')}): " + ", ".join(titles)
 
 
+def _search(catalog: Any, name: str) -> list[dict]:
+    try:
+        return [as_dict(h) for h in (catalog.search_lines(name, limit=6) or [])]
+    except TypeError:
+        return [as_dict(h) for h in (catalog.search_lines(name) or [])]
+
+
 def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
     """One row of the list against the catalog. The result holds exactly one status of STATUSES."""
     row = _base(n, row_in)
@@ -725,26 +865,97 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
         if row_in.get("article"):
             done = _by_article(catalog, row, row_in)
         if done is None and row_in.get("name"):
-            try:
-                hits = [as_dict(h) for h in (catalog.search_lines(row_in["name"], limit=5) or [])]
-            except TypeError:
-                hits = [as_dict(h) for h in (catalog.search_lines(row_in["name"]) or [])]
-            h, share = _strict_hit(row_in["name"], hits)
-            if h is None and hits and share >= 0.5:
-                h = _edition_hit(catalog, row_in["name"], hits)
+            name = row_in["name"]
+            for rx, full in ROW_ABBR:
+                name = rx.sub(full, name)
+            hits = _search(catalog, name)
+            used = str(g(hits[0], "query_used", default="") or "") if hits else ""
+            if used and "преемник" in str(g(hits[0], "note", default="") or ""):
+                name = used  # a successor name («Acronis Cyber Protect» → «кибер бэкап»): fit on the catalog's name
+            elif used:  # the catalog found the line by the product words: fit on the client's words minus filler
+                try:
+                    from app.catalog.search import FILLER, STOP  # noqa: PLC0415
+                except Exception:  # noqa: BLE001
+                    FILLER, STOP = set(), set()
+                name = " ".join(w for w in name.split() if w.lower().strip(",.") not in FILLER | STOP) or name
+            if not row_in.get("private"):
+                # an organisation's row: a home or private-person line goes after the business lines (batch 2, C)
+                hits = sorted(hits, key=lambda h: bool(HOME_RE.search(str(g(h, "title", default="")))))
+            h, share = _strict_hit(name, hits)
+            if h is None and hits and (share >= 0.5 or (used and share > 0)):
+                h = _edition_hit(catalog, name, hits)
             if h is not None:
                 done = _by_line(catalog, row, row_in, str(g(h, "line_id")), strict=True)
-            elif hits and share >= 0.6 and not row_in.get("article"):
+                rest = h.get("_rest") or []
+                if rest and not (done.get("offer_id") and all(_word_hit(w, str(done.get("name") or "")) for w in rest)):
+                    # the pick of the line is not the edition the client named («Severcart 50 объектов»): the offer
+                    # whose name holds those words
+                    off = _rest_offer(catalog, str(g(h, "line_id")), rest, row_in)
+                    if off is not None:
+                        qty = row_in.get("quantity")
+                        row = _base(n, row_in)
+                        row["_catalog"] = catalog
+                        done = _from_price(row, _price(catalog, _oid(off), qty, row_in.get("unit_word")), off, qty)
+            elif done is None and hits and share >= 0.6 and not row_in.get("article"):
                 done = _by_line(catalog, row, row_in, str(g(hits[0], "line_id")), strict=False)
+                done["close_match"] = True  # not the named line itself: never proof that the named product exists
         if done is None:
             row["status"] = "not_found"
             row["hint"] = _outside(catalog, row_in.get("name") or "")
+        elif not row_in.get("private") and HOME_RE.search(str(row.get("name") or "")):
+            # only a home or private-person offer was found for an organisation: never shown as the answer
+            row.update(status="check", slot="variant", offer_id=None, unit_price=None, total=None,
+                       ask="для организации подходящей редакции в каталоге нет, есть только домашняя: уточнит менеджер")
     except Exception as e:  # noqa: BLE001  one bad row never breaks the table
         row.update(status="check", ask="не удалось сверить строку: проверит менеджер", hint=str(e)[:120])
     row.pop("_catalog", None)
     if row["status"] not in ("check",):
         row.pop("_values", None)
     return row
+
+
+def named_offer(catalog: Any, phrase: str | None, quantity: int | None = None, *, private: bool = False,
+                term_months: int | None = None, license_kind: str | None = None,
+                org_type: str | None = None) -> dict:
+    """The state of the product a client names, by scanning the WHOLE named line (all editions, packs, bands, terms),
+    for the code guard of every «нет цены» / «нет в каталоге» answer (batch 2, B):
+    {"state": "priced" | "no_price" | "not_in_catalog", "offer_id", "name" (offer), "title" (line), "row"}.
+    priced = an offer of the named line fits the quantity and the slots the client named and has a price."""
+    out: dict = {"state": "not_in_catalog", "offer_id": None, "name": None, "title": None, "row": None}
+    if not phrase or not phrase.strip():
+        return out
+    row_in = parse_row(phrase)
+    if row_in.get("quantity") and quantity is None:
+        quantity = row_in["quantity"]
+    row_in.update(quantity=int(quantity) if quantity else 1, private=private)
+    for k, v in (("term_months", term_months), ("license_kind", license_kind), ("org_type", org_type)):
+        if v is not None and row_in.get(k) is None:
+            row_in[k] = v
+    if not row_in.get("name"):
+        return out
+    row = resolve_row(catalog, row_in, 1)
+    out["row"] = row
+    title = None
+    if row.get("offer_id"):
+        title = g(_offer(catalog, row["offer_id"]), "line_title")
+        try:
+            off = catalog.get_offer(str(row["offer_id"]))
+            line = catalog.get_line(str(g(as_dict(off), "line_id"))) if off is not None else None
+            title = g(as_dict(line), "title") if line is not None else title
+        except Exception:  # noqa: BLE001
+            pass
+    out.update(offer_id=row.get("offer_id"), name=row.get("name"), title=title)
+    if row.get("close_match"):
+        out.update(state="not_in_catalog", offer_id=None)
+        return out
+    if row["status"] in ("exact", "check", "needs_unit") and row.get("offer_id") and (row.get("total") or row.get("unit_price")):
+        out["state"] = "priced" if row["status"] == "exact" else "priced_check"
+        return out
+    if row["status"] == "no_price" or (row.get("offer_id") and not row.get("unit_price")):
+        out["state"] = "no_price"
+        return out
+    out.update(offer_id=None)
+    return out
 
 
 def resolve(catalog: Any, items: list[dict], start: int = 1) -> list[dict]:

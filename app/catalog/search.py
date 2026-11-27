@@ -45,7 +45,45 @@ BRAND_ALIASES: dict[str, list[str]] = {
     "kriptopro": ["криптопро"], "kripto": ["крипто"], "криптоарм": ["криптоарм", "kriptoarm"],
     "kriptoarm": ["криптоарм"], "family": ["семьи"], "семьи": ["family"],
     "kes": ["kaspersky endpoint security"], "кес": ["kaspersky endpoint security"],
+    # short names clients use (wave 10, item 6; from the 495 real requests of the replay triage)
+    "ksc": ["kaspersky security center"], "ксц": ["kaspersky security center"],
+    "ksos": ["kaspersky small office security"], "ksws": ["kaspersky security для windows server"],
+    "kesb": ["kaspersky endpoint security для бизнеса"], "kav": ["kaspersky anti-virus"],
+    "crypto": ["крипто"], "se": ["special edition"], "devexpress": ["developer express"], "dx": ["developer express"], "cryptoarm": ["криптоарм"], "rhel": ["red hat enterprise linux"], "редхат": ["red hat"], "redhat": ["red hat"],
+    "ms": ["microsoft"], "мс": ["microsoft"], "мелкософт": ["microsoft"],
+    "ворд": ["word"], "эксель": ["excel"], "excell": ["excel"], "аутлук": ["outlook"], "визио": ["visio"],
+    "винду": ["windows"], "виндоус": ["windows"], "вин": ["windows"], "win": ["windows"],
+    "офиса": ["office"], "офис365": ["office 365"], "о365": ["office 365"], "m365": ["microsoft 365"],
+    "1c": ["1с"], "1с": ["1c"], "эцп": ["электронной подписи"],
+    "автокада": ["autocad"], "ревит": ["revit"], "солидворкс": ["solidworks"], "компаса": ["компас"],
+    "астры": ["astra"], "астру": ["astra"], "доктора": ["dr"], "drweb": ["dr web"], "др.веб": ["dr web"],
+    "континента": ["континент"], "випнет": ["vipnet"], "vipnet": ["випнет"],
 }
+# Renamed vendors and products (batch 2, B): the client's name -> the catalog's successor, with the note shown to
+# the client. Applied only when the client's own words find no line. Never silent: every hit carries the note.
+SUCCESSORS: list[tuple[re.Pattern, str, str]] = [
+    (re.compile(r"\bacronis\s+(?:cyber\s+)?(?:protect|backup|бэкап)\b|\bакронис\w*\s+(?:бэкап|backup)", re.I), "кибер бэкап",
+     "преемник Acronis в России: Киберпротект «Кибер Бэкап» (российская версия)"),
+    (re.compile(r"\bacronis\s+(?:cyber\s+)?files\b|\bacronis\s+access\b", re.I), "кибер файлы",
+     "преемник Acronis в России: Киберпротект «Кибер Файлы» (российская версия)"),
+    (re.compile(r"\bacronis\s+(?:cyber\s+)?infrastructure\b", re.I), "кибер инфраструктура",
+     "преемник Acronis в России: Киберпротект «Кибер Инфраструктура» (российская версия)"),
+    (re.compile(r"\bacronis\s+(?:cyber\s+)?storage\b", re.I), "кибер хранилище",
+     "преемник Acronis в России: Киберпротект «Кибер Хранилище» (российская версия)"),
+    (re.compile(r"\bacronis\b|\bакронис\w*", re.I), "кибер бэкап",
+     "преемник Acronis в России: Киберпротект (российская версия)"),
+    (re.compile(r"\bmyoffice\b|\bmy\s+office\b", re.I), "мойофис", "MyOffice = «МойОфис»"),
+]
+
+
+def successor(query: str | None) -> tuple[str, str] | None:
+    """(rewritten query, note) when the query names a renamed vendor or product of SUCCESSORS, else None."""
+    for rx, to, note in SUCCESSORS:
+        if query and rx.search(query):
+            return rx.sub(" " + to + " ", query, count=1), note
+    return None
+
+
 # Words a client adds that feed titles often lack («alt linux workstation» -> «Альт Рабочая станция»).
 SOFT = {"linux", "линукс", "os", "ос", "software", "по", "программа", "лицензия", "license", "edition", "версия"}
 # Licence words of a request («бессрочная на одно рабочее место»): they live in offer names, not in line titles,
@@ -150,10 +188,20 @@ def alias_text(*parts: str) -> str:
     return " ".join(dict.fromkeys(extra))
 
 
+def alias_of(tok: str) -> list[str]:
+    """Brand aliases of a token, also with a version glued to it («rhel7» = rhel + 7, «win10» = win + 10)."""
+    if tok in BRAND_ALIASES:
+        return BRAND_ALIASES[tok]
+    m = re.fullmatch(r"([a-zа-я]{2,})(\d{1,2})", tok)
+    if m and m.group(1) in BRAND_ALIASES:
+        return [f"{a} {m.group(2)}" for a in BRAND_ALIASES[m.group(1)]] + [m.group(1)]
+    return []
+
+
 def variants(tok: str) -> list[str]:
     """Search forms of one query token."""
     out = [tok]
-    out.extend(BRAND_ALIASES.get(tok, []))
+    out.extend(alias_of(tok))
     if has_cyr(tok) and not has_lat(tok):
         out.append(cyr2lat(tok))
     elif has_lat(tok) and not has_cyr(tok) and len(tok) > 2:
@@ -181,9 +229,27 @@ def fts_term(v: str) -> str:
     return f'"{v}"'
 
 
+# Conversational words of a client message that never name a product (wave 10, item 1): «хотела» must not reach the
+# index, where its transliteration «hotela» matches a hotel module.
+FILLER = set("""хотел хотела хотели хотелось хотим хотелосьбы хочется хотят пока только сейчас данный момент меня нас
+нам мне вам вас наш наша нашей нашего нашу ваш ваша вашей нашем свой своей своего свою свои это эта
+этот эту этой такой такая такую такие также тоже прошу просим подскажите подскажи скажите пожалуйста пожлуйста
+здравствуйте здраствуйте добрый день вечер утро спасибо можно можете могли бы будет будут было были был быть
+достаточно нужен нужна нужно нужны надо требуется интересует интерисует интересуют интересно вопрос вопросу вопросы
+консультация консультацию консультации помощь помочь получить приобрести приобрести приобести приобритении
+приобретении приобретение приобретения приобретаем купить закупить закупки закупка заказать заказа оформить
+выставить выслать прислать узнать уточнить хотелось какой какая какую какие каким каких который которая которые
+сколько стоит стоимость цена цену цены почем стоить будет если чтобы когда где куда как так уже еще ещё очень
+именно прямая прямую прямой конкретной конкретный выбору выбор поставку поставка поставки использование
+использования пользование пользования организацию организации компании компанию фирму фирмы год года лет
+месяц месяца месяцев штук шт один одна одну одно два две три чем что это как где при без под над или но да нет все
+вот тут там его ее её их им они она оно мы вы ты он кто зачем почему какой у к о а я""".split())
+
+
 def query_tokens(query: str) -> list[str]:
     toks = [t for t in tokens(query) if t not in STOP]
-    return toks or tokens(query)
+    core = [t for t in toks if t not in FILLER]
+    return core or toks or tokens(query)
 
 
 def build_match(toks: list[str], mode: str = "and") -> str:

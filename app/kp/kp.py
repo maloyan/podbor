@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -74,6 +74,17 @@ ART_FONT, ART_FONT_MIN = 8.0, 6.0
 CELL_PAD = 3  # points, left and right
 
 HEADERS = ["Артикул", "Наименование", "Кол-во", "Цена, руб.", "Сумма, руб.", "В т.ч. НДС,<br/>руб."]
+
+MSK = timezone(timedelta(hours=3))  # Europe/Moscow, UTC+3 all year since 2014 (no tz database needed)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def today_msk() -> date:
+    """Today in Moscow: every date of the КП and of the answers (the shop works in Moscow time)."""
+    return _utcnow().astimezone(MSK).date()
 
 
 @dataclass
@@ -303,10 +314,10 @@ def _letterhead(c, customer: dict | None, client_name: str | None, issue: date, 
     c.setFont(FONT, BIG)
     right = 560.1
     if customer:
-        line = customer_line(customer)
-        head, _, tail = line.partition(", ИНН ")
-        # «графа Заказчик» (the organizer, 2026-11-26): the requisites take the place of «Куда: […]»
-        lines = _split(f"{head},", FONT, BIG, 250.0) + [f"ИНН {tail}"]
+        # the template's own label «Куда: [Наименование заказчика]» with the organizer's fields (2026-11-26: ИНН, КПП,
+        # название компании «для графы Заказчик»): «Куда: <company>,» then «ИНН …, КПП …», right-aligned
+        tail = customer_line(customer).partition(", ИНН ")[2]
+        lines = _split(f"Куда: {customer['company']},", FONT, BIG, 250.0) + [f"ИНН {tail}"]
     else:
         lines = _split(f"Куда: {client_name or MANAGER}", FONT, BIG, 250.0)
     y = 66.7
@@ -352,7 +363,7 @@ def build_kp(
     lines, total, vat_total = compute_lines(items)
     disc = discount_rows(total, discount, lines)
     _register_fonts()
-    issue = issue_date or date.today()
+    issue = issue_date or today_msk()
     kp_id = f"KP-{issue:%Y%m%d}-{uuid.uuid4().hex[:6]}"
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
