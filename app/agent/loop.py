@@ -4523,6 +4523,20 @@ class Agent:
                 PH_RE.sub("", x))), keep_if_empty=False) or prompts.CARDS_FOUND_TEXT.format(
                 names=", ".join(f"«{c['name']}»" for c in cards[:2]))
             quick_extra.append(OPERATOR_BUTTON)
+        elif not cards and self._model_handoff_droppable(ctx, answer, code, masked, was_handoff, post_sale, refuse):
+            # wave 27 (final run, cust-2-mdaemon-standard dialog 2): the model handed off «Нужно на 20. Нужно: MDaemon
+            # Messaging Server.» after pick_offer = ambiguous (term missing), with NO card. The tools of this turn hold
+            # priced lines of the named product: the code serves the turn (one priced pick → its card; else the one
+            # missing slot of the tool result; else the named product's priced fit), never a hand-off here
+            served = await self._serve_refused_handoff(ctx, masked, qty, coupon)
+            if served is not None:
+                yield self._code_step(ctx, state, "handoff_refused",
+                                      {"code": code or (ctx.handoff or {}).get("code"), "by": served["how"]},
+                                      "передача менеджеру отменена: в каталоге есть позиции с ценой", 0)
+                handoff, code, ctx.handoff = False, None, None
+                cards, card_ids, text = served["cards"], [c["offer_id"] for c in served["cards"]], served["text"]
+                answer["quick_replies"], quick = [], list(served["quick"])
+                quick_extra.append(OPERATOR_BUTTON)
         if handoff:
             code = code if code in policy.HANDOFF_CODES else reason_code(reason or text, masked)
             if (code == "not_in_catalog" and not ctx.list_items and not product_named(masked, self.vendors())
@@ -4950,6 +4964,15 @@ class Agent:
         """True when the hand-off of this turn came from the model's handoff tool and the priced cards of the answer
         serve the client: (1) a priced card with a total; (2) no operator, special-terms, tender, documents or
         after-sale ask and no question in the client's message; (3) a «could not serve» code."""
+        if not any(c.get("price") and c.get("total") for c in cards):
+            return False
+        return self._model_handoff_droppable(ctx, answer, code, masked, was_handoff, post_sale, refuse)
+
+    def _model_handoff_droppable(self, ctx: ToolContext, answer: dict, code: str | None, masked: str,
+                                 was_handoff: bool, post_sale: bool, refuse: bool) -> bool:
+        """The shared conditions of waves 26-27: the hand-off came from the model's handoff tool with a «could not
+        serve» code, and the client's message is a slot answer or a product request (no operator, special-terms,
+        tender, documents or after-sale ask, no question)."""
         if ctx.handoff is None or was_handoff or refuse or post_sale:
             return False
         if answer.get("_code") or answer.get("_keep_handoff") or ctx.list_items or ctx.kp_url:
@@ -4957,12 +4980,48 @@ class Agent:
         model_code = ctx.handoff.get("code") if isinstance(ctx.handoff, dict) else None
         if code not in self.MODEL_HANDOFF_DROP_CODES or model_code not in self.MODEL_HANDOFF_DROP_CODES:
             return False
-        if not any(c.get("price") and c.get("total") for c in cards):
-            return False
         if ("?" in masked or wants_operator(masked) or discount_ask(masked) or policy.TENDER_RE.search(masked)
                 or policy.DOCS_RE.search(masked) or aftersale.topic(masked)):
             return False
         return True
+
+    async def _serve_refused_handoff(self, ctx: ToolContext, masked: str, qty: Any, coupon: Any) -> dict | None:
+        """Wave 27: what the code can show instead of a model hand-off with no card, when the tools of this turn hold
+        priced lines of the product the client named. None: nothing priced is known, the hand-off stays."""
+        def priced(oid: Any) -> bool:
+            return g(self._offer(str(oid)), "price") not in (None, "", 0, "0")
+
+        exact = [o for o in dict.fromkeys(ctx.turn_exact) if priced(o)]
+        if len(exact) == 1:  # (1) one priced pick of this turn for the client's slots
+            got = [c for c in (render_card(self.catalog, exact[0], ctx.picks, None, coupon),) if c and c.get("price")]
+            if got:
+                return {"how": "card", "cards": got, "quick": [],
+                        "text": prompts.CARDS_FOUND_TEXT.format(names=f"«{got[0]['name']}»")}
+        sp = ctx.split or {}
+        cands = [str(o) for o in sp.get("candidates") or [] if priced(o)]
+        if cands and sp.get("slot") in prompts.SLOT_QUESTIONS and sp.get("values"):
+            # (2) pick_offer of this turn found priced offers of the client's line and names the one missing slot
+            line = self.catalog.get_line(g(self._offer(cands[0]), "line_id")) if hasattr(self.catalog, "get_line") \
+                else None
+            title = str(g(as_dict(line) if line is not None else {}, "title", default="") or "").strip()
+            q = prompts.SLOT_QUESTIONS[sp["slot"]]
+            return {"how": "slot", "cards": [], "quick": [slot_label(sp["slot"], v) for v in sp["values"]][:4],
+                    "text": prompts.CODE_LINE_ASK_TEXT.format(title=title, q=q) if title else q}
+        try:  # (3) the named product's priced fit over its whole line
+            alt = await self._priced_named(ctx, masked, qty)
+        except Exception as e:  # noqa: BLE001  the hand-off stays
+            log.warning("refused hand-off line scan failed: %s", e)
+            return None
+        if alt is not None and alt["state"] in ("priced", "priced_check") and alt.get("offer_id"):
+            got = [c for c in (render_card(self.catalog, alt["offer_id"], ctx.picks, None, coupon),) if c]
+            if got and got[0].get("price"):
+                title = str(alt.get("title") or alt.get("name") or got[0]["name"]).strip()
+                ask = str((alt.get("row") or {}).get("ask") or "").strip()
+                text = prompts.PRICED_NAMED_TEXT.format(title=title)
+                if alt["state"] == "priced_check" and ask:
+                    text = compose.compose(text, [ask[:1].upper() + ask[1:] + ("" if ask.endswith("?") else "?")])
+                return {"how": "line", "cards": got, "quick": [], "text": text}
+        return None
 
     def _dependencies(self, ctx: ToolContext, masked: str, card_ids: list[str], state: dict) -> list[str]:
         """Wave 11, item 4: a dependent part (1С client licences, a MDaemon add-on) and the client lacks the base:
