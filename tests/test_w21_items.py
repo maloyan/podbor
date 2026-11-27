@@ -23,6 +23,16 @@ def test_infra_named_is_what_the_client_has(text):
     assert infra_named(text)
 
 
+def test_need_slot_turn_needs_an_earlier_need():
+    """Regression of wave 21 (j12-101640, r-102824): the need a search of this turn finds is not a need dialog, so the
+    named product's state by code still runs after the deadline."""
+    from app.agent.loop import need_slot_turn
+
+    assert not need_slot_turn({}, None)  # first turn: the need is only in this turn's slot updates
+    assert need_slot_turn({"need_categories": [650]}, None)  # slot answer of a need dialog
+    assert not need_slot_turn({"need_categories": [650]}, "Kaspersky")  # a named vendor is a product ask
+
+
 @real
 @pytest.mark.parametrize("text,need", [
     ("чтобы сотрудники подключались к своим рабочим компьютерам из дома, 15 человек", "remote_access"),

@@ -342,6 +342,14 @@ def os_mismatch(want: list[str], offer: Any) -> bool:
     return not any(any(s in low for s in fam.get(w, (w.lower(),))) for w in want)
 
 
+def need_slot_turn(dialog_slots: dict, named_vendor: str | None) -> bool:
+    """Wave 21: the client's turn answers a slot question of a need dialog that started on an EARLIER turn (its need
+    is in the stored slots) and names no vendor. The need that a search of THIS turn finds («рутокен лайт 100шт» →
+    «Аутентификация и токены») does not count: the named product's state by code still runs (wave 22 regression
+    fix, j12-101640, r-102824: the priced line scan put the card of the turn)."""
+    return bool((dialog_slots or {}).get("need_categories")) and not named_vendor
+
+
 def org_signal(text: str | None, qty: Any = None) -> bool:
     """The buyer is an organisation (batch 2, C): a legal form, ИНН, «для библиотеки / школы / компании», «юрлицо»,
     «организация», or a quantity above 5; never when the client says he buys for himself or for home."""
@@ -1902,8 +1910,7 @@ class Agent:
             # answer shows it
             turn_priced = [o for o, p in ctx.picks.items() if o not in dialog["picks"] and not p.get("candidate")
                            and (p.get("total") or p.get("price"))]
-            need_turn = bool((dialog["slots"].get("need_categories") or ctx.slot_updates.get("need_categories"))
-                             and not self._named_vendor(masked))  # a slot answer of a need dialog names no product
+            need_turn = need_slot_turn(dialog["slots"], self._named_vendor(masked))
             if (answer is None and not ctx.kp_url and not turn_priced and not need_turn
                     and product_named(masked, self.vendors())):
                 # the named product's state by code before the generic text: absent → the honest hand-off
