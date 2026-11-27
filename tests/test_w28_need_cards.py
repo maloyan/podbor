@@ -222,6 +222,38 @@ async def test_owner_first_turn_sets_the_flag(cat, tmp_path):
     assert agent.store.get(did)["slots"].get("need_dialog") is True
 
 
+def _say(text):
+    return {"text": text, "cards": [], "quick_replies": [], "sources": [], "handoff": False, "confidence": "medium"}
+
+
+@real
+@pytest.mark.parametrize("plan", ["Нужно уточнить инфраструктуру одним сообщением (до 3 вопросов).",
+                                  "Количество назвал. Нужно одним сообщением выяснить инфраструктуру."])
+async def test_plan_text_on_turn_one_gets_the_code_question(cat, tmp_path, plan):
+    agent = _agent(cat, tmp_path, [_say(plan)] * 4)
+    did, (a1,) = await _run(agent, [FIRST])
+    assert a1["text"].rstrip().endswith("?") and not a1["cards"] and a1["handoff"] is False, a1
+    assert "почтовый сервер" in a1["text"] and "ОС" in a1["text"]
+    assert "Нужно уточнить" not in a1["text"] and "Количество назвал" not in a1["text"]
+
+
+@real
+async def test_proper_question_on_turn_one_is_kept(cat, tmp_path):
+    q = "Какая у вас почта: свой сервер Exchange или облако, и какая ОС на компьютерах?"
+    agent = _agent(cat, tmp_path, [_say(q)] * 4)
+    _, (a1,) = await _run(agent, [FIRST])
+    assert a1["text"] == q, a1
+
+
+@real
+async def test_statement_in_a_product_dialog_is_untouched(cat, tmp_path):
+    s = "Касперский для школы есть в каталоге в академической версии."
+    agent = _agent(cat, tmp_path, [_say(s)] * 4)
+    did, (a1,) = await _run(agent, ["Для школы нужна защита компьютеров Касперским"])
+    assert not agent.store.get(did)["slots"].get("need_dialog")
+    assert "Чтобы подобрать точно, уточню" not in a1["text"], a1
+
+
 def test_budget_order():
     from app.agent.loop import budget_order
 

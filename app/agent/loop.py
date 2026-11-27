@@ -2507,6 +2507,35 @@ class Agent:
         plan = (state.get("pre") or {}).get("plan") if isinstance(state.get("pre"), dict) else None
         return not (plan is not None and getattr(plan, "product_query", None))
 
+    def _need_question_code(self, ctx: ToolContext, dialog: dict, masked: str, answer: dict | None) -> dict | None:
+        """Wave 28b: in a need_dialog, a turn with no card, no hand-off and no «?» gives the client nothing to answer
+        (the model wrote its plan: «Нужно уточнить инфраструктуру одним сообщением…»). The code asks the open slots
+        itself: the mail server, the OS, the licence kind and term (at most 3, numbered). All known: None (the
+        first-proposal rule shows the pair)."""
+        if answer is None or ctx.kp_url:
+            return None
+        slots = dialog["slots"]
+        if not (slots.get("need_dialog") or ctx.slot_updates.get("need_dialog")) or slots.get("proposed"):
+            return None
+        if (answer.get("cards") or answer.get("handoff") or ctx.handoff is not None or answer.get("kp_url")
+                or "?" in str(answer.get("text") or "")):
+            return None
+        said = " \n".join(self._client_msgs(ctx.dialog_id) + [masked])
+        qs = []
+        if not re.search(r"exchange|почтов\w*\s+сервер|сервер\w*\s+почт|сво\w+\s+(?:почт|сервер)|облак|яндекс\s*360|"
+                         r"google|gmail|mail\.ru|postfix|zimbra", said, re.IGNORECASE):
+            qs.append("Где работает почта: свой почтовый сервер (Exchange, Linux) или облачная почта?")
+        if not re.search(r"windows|виндовс|linux|линукс|astra|астр[аеы]|ред\s*ос|mac", said, re.IGNORECASE):
+            qs.append("Какая ОС на рабочих местах?")
+        if not (re.search(r"нов\w+|продл\w*", said, re.IGNORECASE)
+                and re.search(r"\bгод\w*|\bлет\b|\bмес\w*", said, re.IGNORECASE)):
+            qs.append("Нужна новая лицензия или продление, и на какой срок?")
+        if not qs:
+            return None
+        text = "Чтобы подобрать точно, уточню:\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(qs[:3], 1))
+        # the answer's buttons and flags stay (a deadline answer keeps its «Позвать оператора» button)
+        return {**answer, "text": text, "cards": [], "sources": [], "handoff": False}
+
     def _need_first_cards(self, ctx: ToolContext, dialog: dict, masked: str, answer: dict | None,
                           state: dict) -> dict | None:
         """Wave 28 (R09 fixes 3, 4): the first proposal of a need dialog comes from the code. Conditions: the stored
@@ -4242,6 +4271,13 @@ class Agent:
                 ctx.slot_updates["need_dialog"] = True  # wave 28: set once at turn 1, read by _need_first_cards
         except Exception as e:  # noqa: BLE001  no flag: the rule stays off
             log.warning("need dialog flag failed: %s", e)
+        try:
+            q_ans = self._need_question_code(ctx, dialog, masked, answer)
+            if q_ans is not None:
+                answer = q_ans
+                self._log({"dialog_id": dialog_id, "turn": state.get("turn_no"), "tool": "need_question_code"})
+        except Exception as e:  # noqa: BLE001  the model's text stays
+            log.warning("need question code failed: %s", e)
         try:
             need_ans = self._need_first_cards(ctx, dialog, masked, answer, state)
         except Exception as e:  # noqa: BLE001  the rule never breaks the turn
