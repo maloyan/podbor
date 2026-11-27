@@ -629,7 +629,11 @@ def pack_fact(card: dict, offer_name: str) -> dict | None:
     if not m or int(m.group(1)) <= 1 or qty <= 1 or card.get("total") in (None, ""):
         return None
     n = int(m.group(1))
-    return {"field": "total_unit", "ok": qty < n, "invented": False,
+    # a card may hold several packs (16 packs of 5 for 80 seats): wrong only when the pack price was multiplied
+    # by the client's own unit count, i.e. the card quantity equals the count the client named or the pack size
+    client_nums = card.get("_client_numbers")  # numbers the client wrote (set by summarize); None = unknown
+    bad = qty >= n and (client_nums is None or qty in client_nums or qty == n)
+    return {"field": "total_unit", "ok": not bad, "invented": False,
             "detail": f"pack of {n} in the offer name, card quantity {qty}"}
 
 
@@ -654,10 +658,17 @@ def summarize(rows: list[dict], cv: CatalogView | None, feed=None, records: list
     # facts on the cards, checked by code against the feed (eval/checks.py)
     facts, by_field, wrong = Counter(), Counter(), []
     if feed is not None:
+        rec_nums: dict[str, set[int]] = {}
+        for rec in records or []:
+            rec_nums[str(rec.id)] = {int(x) for x in re.findall(r"\d{1,6}", rec.text or "")}
         for r in t1 + list(t2.values()):
+            # the rule-based second turn names the quantity 10
+            nums = rec_nums.get(str(r["record"]))
+            if nums is not None and r["kind"] != "turn1":
+                nums = nums | {10}
             for c in r["cards"]:
                 o = feed.get(str(c.get("offer_id")))
-                pf = pack_fact(c, o.name if o else "")
+                pf = pack_fact({**c, "_client_numbers": nums}, o.name if o else "")
                 for f in check_card(c, feed) + ([pf] if pf else []):
                     kind = "invented" if f["invented"] else "correct" if f["ok"] else "wrong"
                     facts["stated"] += 1

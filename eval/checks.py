@@ -15,6 +15,8 @@ Fact counting (per distinct card shown in the dialog):
 """
 from __future__ import annotations
 
+import itertools
+
 import io
 import re
 from decimal import Decimal, InvalidOperation
@@ -178,6 +180,17 @@ def allowed_blob(transcript: list[dict], upto: int, feed: FeedIndex) -> tuple[se
             for k in ("price", "total", "quantity"):
                 if c.get(k) not in (None, ""):
                     nums.add(norm_num(str(c[k])))
+        # a variant made of several rows (base + client licences, a bundle) states the sum of its cards:
+        # the sum of the totals of two or more cards of the same answer is computed by code, not invented
+        totals = []
+        for c in ans.get("cards") or []:
+            try:
+                totals.append(Decimal(str(c.get("total")).replace(" ", "").replace(",", ".")))
+            except (InvalidOperation, TypeError, ValueError):
+                pass
+        for n in range(2, min(len(totals), 4) + 1):
+            for combo in itertools.combinations(totals, n):
+                nums.add(norm_num(str(sum(combo))))
             parts += [str(c.get("name") or ""), str(c.get("article") or "")]
             o = feed.get(str(c.get("offer_id")))
             if o:
