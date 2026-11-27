@@ -4,7 +4,7 @@
 - {{MANAGER_TOKEN_FOR_JURY}}: отдельный токен жюри, не рабочий MANAGER_TOKEN; стоит в разделах 1 и 5;
 - {{COST_SHEET_CLOUD_URL}}: загрузить docs/cost/*.xlsx на Яндекс Диск или Google Диск, доступ по ссылке, проверить в окне инкогнито; стоит в разделе 4 первой ссылкой (правила 4.5(5): расчёт «в облачном хранилище»).
 Заполнено 27.11: стенд https://podbor.maloyan.xyz (он же в поле «URL стенда»), страница жюри https://podbor.maloyan.xyz/materials, расчёт https://podbor.maloyan.xyz/materials/cost.xlsx (скачивание без входа), репозиторий https://github.com/maloyan/podbor (открыть до отправки), модель стенда qwen/qwen3.8-27b (поле model в GET /healthz). -->
-<!-- Код агента (app/, web/) = commit 8ec8dde; более поздние коммиты меняют только документы. -->
+<!-- Код агента (app/) = commit 8ec8dde, страницы (web/) = a2584ee; более поздние коммиты меняют только документы. -->
 <!-- Определения долей «закрыто»: таблица «Что значит „закрыто“» в README.md (блок CLOSED_TABLE). -->
 <!-- FORM -->
 ## 1. Что сделано за 48 часов и что нет
@@ -88,7 +88,7 @@ Eval: 78 диалогов (контрольные пробы 31/36, сценар
 
 Команды: cp .env.example .env, docker compose build, загрузка фида (около 40 с), docker compose up -d. Тесты: make test. Eval: make eval, затем make docs. Сервер 2 vCPU / 4 ГБ.
 
-Стенд до 03.12.2026 23:59 МСК: https://podbor.maloyan.xyz; страница для жюри https://podbor.maloyan.xyz/materials; экран менеджера /manager.html, токен {{MANAGER_TOKEN_FOR_JURY}}. Код агента (app/, web/) = commit 8ec8dde; более поздние коммиты меняют только документы. Пример запроса и ответа: раздел 1 и docs/JURY_GUIDE.md.
+Стенд до 03.12.2026 23:59 МСК: https://podbor.maloyan.xyz; страница для жюри https://podbor.maloyan.xyz/materials; экран менеджера /manager.html, токен {{MANAGER_TOKEN_FOR_JURY}}. Код: app/ = commit 8ec8dde, web/ = a2584ee; позже менялись только документы. Пример запроса и ответа: раздел 1 и docs/JURY_GUIDE.md.
 
 ## 6. Ранее созданные наработки и компоненты третьих лиц
 
