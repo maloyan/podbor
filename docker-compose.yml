@@ -12,6 +12,9 @@ services:
       CATALOG_PATH: var/catalog.sqlite
       DIALOGS_PATH: var/dialogs.sqlite
       KP_DIR: var/kp
+      # hidden reasoning off by default (the stand's setting); override in .env
+      REASONING_DEFAULT: ${REASONING_DEFAULT:-off}
+      REASONING_FAST: ${REASONING_FAST:-off}
     volumes:
       - ./var:/app/var
       - ./data:/app/data
