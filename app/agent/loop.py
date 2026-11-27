@@ -359,6 +359,35 @@ def seat_count(text: str | None) -> int | None:
     return n if n > 0 else None
 
 
+# wave 28 (R09 fixes 3, 4): what the client says he HAS («сервер почты у нас свой, Microsoft Exchange 2019», «на Linux
+# (Postfix)») is infrastructure: never a card, never a no-price hand-off
+OWN_INFRA_RE = re.compile(r"\bсво[йеяиё]\w*|\bу\s+нас\b|\bиспольз\w*|\bпользуемся|\bстоит\b|работа\w*\s+на\b|"
+                          r"exchange\s*(?:server\s*)?20\d\d|postfix|zimbra|communigate|облак\w*|яндекс\s*360|"
+                          r"google\s+workspace|mail\.ru", re.IGNORECASE)
+BUY_VERB_RE = re.compile(r"\b(?:нуж[еноа]\w*|куп\w*|приобр\w*|посчита\w*|закаж\w*|заказа\w*)", re.IGNORECASE)
+FIRST_CARDS_CODES = NEED_GUARD_CODES | {"no_price"}
+
+
+def own_infra(text: str | None) -> bool:
+    """Wave 28: the message describes the client's own infrastructure (own or cloud mail server, a server product with
+    a version)."""
+    return bool(OWN_INFRA_RE.search(text or ""))
+
+
+def budget_order(pair: list[str], totals: dict, budget: Any) -> list[str]:
+    """Wave 28: a variant inside the client's budget comes first; the code's order stays otherwise (stable)."""
+    if not budget:
+        return list(pair)
+
+    def over(oid: str) -> bool:
+        try:
+            return Decimal(str(totals.get(oid))) > Decimal(str(budget))
+        except Exception:  # noqa: BLE001  no total: keep the place
+            return False
+
+    return sorted(pair, key=over)
+
+
 def need_slot_turn(dialog_slots: dict, named_vendor: str | None) -> bool:
     """Wave 21: the client's turn answers a slot question of a need dialog that started on an EARLIER turn (its need
     is in the stored slots) and names no vendor. The need that a search of THIS turn finds («рутокен лайт 100шт» →
@@ -2459,6 +2488,86 @@ class Agent:
             return {**ans, "cards": fix["cards"], "text": fix["text"]}
         return ans
 
+    def _need_first_cards(self, ctx: ToolContext, dialog: dict, masked: str, answer: dict | None,
+                          state: dict) -> dict | None:
+        """Wave 28 (R09 fixes 3, 4): the first proposal of a need dialog comes from the code. Conditions: the stored
+        slots hold a need of an EARLIER turn, no proposal with cards was made, the client's message is a slot answer
+        (no question, operator, special-terms, analog or tender ask, no product named to buy). Then the cards are the
+        top priced variants of need_variants with the dialog's slots, ordered by the client's budget, whatever cards
+        or hand-off (no_price, not_in_catalog, low_confidence) the model produced. The model's text stays only when
+        its cards are exactly these. Returns the new answer, or None (rule off, or the model's answer already fits:
+        state["need_first"] is then set and the budget line goes into the card reasons)."""
+        if ctx.kp_url or answer is None:
+            return None
+        slots = dialog["slots"]
+        cats = slots.get("need_categories") or slots.get("need_hint_categories")  # stored by an earlier turn
+        if not cats or slots.get("proposed"):
+            return None  # (no questions_asked check: a model question with no «?» is not counted, live run 2)
+        if any(m.get("role") == "assistant" and (m.get("meta") or {}).get("cards")
+               for m in self.store.messages(ctx.dialog_id)):
+            return None
+        if ("?" in masked or wants_operator(masked) or discount_ask(masked) or ANALOG_RE.search(masked)
+                or policy.TENDER_RE.search(masked) or not SLOT_ANSWER_RE.search(masked)):
+            return None
+        hcode = (ctx.handoff or {}).get("code") if isinstance(ctx.handoff, dict) else None
+        if (ctx.handoff is not None and hcode not in FIRST_CARDS_CODES) or answer.get("_code") not in FIRST_CARDS_CODES:
+            return None
+        for earlier in self._client_msgs(ctx.dialog_id):
+            if earlier == masked:
+                continue  # the current message is judged below (own infrastructure may name a vendor)
+            ev = self._named_vendor(earlier)
+            if ev and not INFRA_VENDOR_RE.search(ev):
+                return None  # «нужен MDaemon Standard» → «25 пользователей на год»: a product dialog, not a need one
+        nv = self._named_vendor(masked)
+        if nv and not INFRA_VENDOR_RE.search(nv) and not (own_infra(masked) and not BUY_VERB_RE.search(masked)):
+            return None  # «нужен MDaemon Standard на 25» names a product to buy: the product path answers
+        if nv and BUY_VERB_RE.search(masked) and not own_infra(masked):
+            return None
+        had_cards = bool(answer.get("cards"))
+        had_handoff = bool(answer.get("handoff") or ctx.handoff is not None)
+        qty = seat_count(masked) or slots.get("quantity")
+        if (not had_cards and not had_handoff and str(answer.get("text") or "").rstrip().endswith("?")
+                and not (qty and SLOT_INFRA_RE.search(masked)
+                         and (seat_count(masked) or codeflow.client_budget(masked)
+                              or re.search(r"\bгод\w*|\bлет\b|\bмес\w*|лиценз\w*", masked, re.IGNORECASE)))):
+            # a further clarifying question is a full turn while the count or the infrastructure is still open; with
+            # both known (live run: the model asked the mail server again after «Postfix, Windows») it is a lost turn
+            return None
+        from app.agent.tools import _need_variants  # noqa: PLC0415
+        try:
+            data, _ = _need_variants({"category_ids": list(cats), **({"quantity": int(qty)} if qty else {})}, ctx)
+        except Exception as e:  # noqa: BLE001  the old behaviour stays
+            log.warning("need first cards need_variants failed: %s", e)
+            return None
+        views = [v for v in (data.get("variants") or []) if v.get("offer") and not v.get("bundle")
+                 and v.get("status") == "exact" and g(self._offer(str(v["offer"]["offer_id"])), "price")]
+        totals = {str(v["offer"]["offer_id"]): v.get("total") for v in views}
+        pair = list(dict.fromkeys(totals))[:2]
+        if not pair or (len(pair) < 2 and len(answer.get("cards") or []) >= 2):
+            return None  # one code variant never replaces the model's two cards
+        budget = self._real_budget(ctx.dialog_id, ctx, None)
+        pair = budget_order(pair, totals, budget)
+        state["need_first"] = True
+        ctx.need_budget = budget
+        self._log({"dialog_id": ctx.dialog_id, "turn": state.get("turn_no"), "tool": "need_first_cards",
+                   "pair": pair, "model_cards": list(answer.get("cards") or []), "budget": budget})
+        text = str(answer.get("text") or "")
+        if (list(answer.get("cards") or []) == pair and not had_handoff and text.strip() and not cut_text(text)
+                and answer.get("confidence") != "low" and not NOT_FOUND_RE.search(text)):
+            return None  # the model's cards are the code's, its text describes them
+        ctx.handoff = None  # infrastructure is no reason for a hand-off: the code's variants are the answer
+        if len(pair) == 2:
+            text = self._pair_text(ctx, pair)
+        else:
+            from app.agent.tools import cover_reason  # noqa: PLC0415
+            cov, miss = ctx.cover_needs.get(pair[0]) or [], ctx.missing_needs.get(pair[0]) or []
+            reason = cover_reason(cov, miss) if (cov or miss) else self._variant_reason(pair[0])
+            text = (prompts.CODE_VARIANT_ONE_HEAD + "\n" + f"1. {{{{name:{pair[0]}}}}}" + (f": {reason}." if reason
+                                                                                           else ".")
+                    + "\n" + prompts.CODE_VARIANT_ONE_ASK)
+        return {"text": text, "cards": pair, "quick_replies": [], "sources": [], "handoff": False,
+                "confidence": "high", "_need_code": True}
+
     def _need_fallback(self, ctx: ToolContext, dialog: dict, masked: str, answer: dict | None,
                        state: dict) -> dict | None:
         """Wave 20: a need dialog, the client's turn answers the clarifying question, and the model's turn ends with
@@ -3449,6 +3558,14 @@ class Agent:
             parts.append("работает на " + ", ".join(both[:2]))
         if ctx.mismatch.get(oid):
             parts.append("не совпадает: " + "; ".join(ctx.mismatch[oid]))
+        budget = getattr(ctx, "need_budget", None)  # wave 28: set only by the first-proposal rule of a need dialog
+        if budget:
+            try:
+                total = card.get("total_after_coupon") or card.get("total")
+                if total not in (None, "") and Decimal(str(total)) > Decimal(str(budget)):
+                    parts.append(f"выше бюджета {_money(budget)}")
+            except Exception:  # noqa: BLE001  no number: no line
+                pass
         line = ", ".join(parts)
         return (line[:1].upper() + line[1:])[:200] if line else ""
 
@@ -4100,7 +4217,13 @@ class Agent:
         # wave 23: the need guard runs here, where every path of run_turn passes: a slot answer of a need dialog
         # never ends with an absence claim, a not_in_catalog hand-off or zero cards while a priced pair exists
         try:
-            need_ans = self._need_fallback(ctx, dialog, masked, answer, state)
+            need_ans = self._need_first_cards(ctx, dialog, masked, answer, state)
+        except Exception as e:  # noqa: BLE001  the rule never breaks the turn
+            log.warning("need first cards failed: %s", e)
+            need_ans = None
+        try:
+            if need_ans is None and not state.get("need_first"):
+                need_ans = self._need_fallback(ctx, dialog, masked, answer, state)
         except Exception as e:  # noqa: BLE001  the guard never breaks the turn
             log.warning("need guard failed: %s", e)
             need_ans = None
@@ -4669,7 +4792,7 @@ class Agent:
                     state["skip_like"] = prompts.HANDOFF_TEXTS["not_in_catalog"]
         # an unknown vendor next to close real cards (no hand-off): the plain fact first («такого вендора нет»)
         if (not handoff and not refuse and cards and code is None and not NOT_FOUND_RE.search(text)
-                and self._unknown_brand(masked, ctx)):
+                and not state.get("need_first") and self._unknown_brand(masked, ctx)):
             text = compose.compose(prompts.UNKNOWN_VENDOR_HEAD, [text])
         # the client named a platform and a card has no platform data: one line, once per dialog
         if (cards and not handoff and not slots_now.get("platform_note")
@@ -4748,7 +4871,7 @@ class Agent:
         # (after _no_contradiction, which drops «нет» next to priced cards) a known vendor, a product word the catalog does not hold, and close real cards (wave 9, «Kaspersky Quantum
         # Shield» answered with KES cards and no word that Quantum Shield is absent): the plain fact first
         if (not handoff and not refuse and cards and not NOT_FOUND_RE.search(text) and not ctx.list_items
-                and not self._unknown_brand(masked, ctx)):
+                and not state.get("need_first") and not self._unknown_brand(masked, ctx)):
             self._second_product_scan(masked, ctx, cards)  # wave 16: the feed scan runs before any absence sentence
             second = self._second_product_line(ctx, cards)
             if second:
@@ -4759,7 +4882,8 @@ class Agent:
                         else prompts.POSITION_NOT_IN_CATALOG_TEXT + " Ниже близкие по задаче позиции из каталога.")
                 text = compose.compose(head, [text])
         text = self._registry_words(text, [ctx.seen.sources.get(s) or {} for s in sources], cards)
-        if cards and not handoff and not refuse and not NOT_FOUND_RE.search(text):
+        if cards and not handoff and not refuse and not NOT_FOUND_RE.search(text) and not state.get("need_first"):
+            # (wave 28: «Exchange 2019» in a need dialog's slot answer is the client's own server, not a version asked)
             years = [y for y in VERSION_YEAR_RE.findall(masked)
                      if not any(y in str(c.get("name") or "") for c in cards)]
             if years:  # wave 9 (c-version-2027): the client's version is absent, the cards are the nearest ones
