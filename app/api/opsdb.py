@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS copilot_drafts (
   dialog_id TEXT, handoff_key TEXT, status TEXT, text TEXT, source TEXT, code TEXT, created REAL,
   PRIMARY KEY (dialog_id, handoff_key)
 );
+CREATE TABLE IF NOT EXISTS dialog_contour (dialog_id TEXT PRIMARY KEY, contour TEXT, requested TEXT, note TEXT,
+  created REAL);
+CREATE TABLE IF NOT EXISTS msg_feedback (
+  dialog_id TEXT, msg_ts REAL, helpful INTEGER, ts REAL, PRIMARY KEY (dialog_id, msg_ts)
+);
+CREATE TABLE IF NOT EXISTS buy_clicks (id INTEGER PRIMARY KEY AUTOINCREMENT, dialog_id TEXT, offer_id TEXT, ts REAL);
 CREATE INDEX IF NOT EXISTS ix_review_dialog ON review_log(dialog_id);
 CREATE INDEX IF NOT EXISTS ix_turn_costs_ts ON turn_costs(ts);
 """

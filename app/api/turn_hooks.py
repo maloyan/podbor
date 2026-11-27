@@ -35,6 +35,7 @@ async def wrap(agent: Any, dialog_id: str | None, events: AsyncIterator[Any]) ->
     did = dialog_id
     held: dict | None = None
     msg_id: int | None = None
+    msg_ts: float | None = None
     handoff = False
     async for ev in events:
         data = ev.data if isinstance(ev.data, dict) else {}
@@ -64,7 +65,7 @@ async def wrap(agent: Any, dialog_id: str | None, events: AsyncIterator[Any]) ->
                 if held is None:
                     row = opsdb.last_assistant(st, did)
                     if row is not None and (row["content"] or "") == (data.get("text") or ""):
-                        msg_id = row["id"]
+                        msg_id, msg_ts = row["id"], row["ts"]
                         if ans.get("price_time"):
                             meta = row["meta"]
                             meta.setdefault("rendered", {})["price_time"] = ans["price_time"]
@@ -77,12 +78,25 @@ async def wrap(agent: Any, dialog_id: str | None, events: AsyncIterator[Any]) ->
             out = dict(data)
             did = out.get("dialog_id") or did
             out["model"] = _model_name(agent)
+            cinfo: dict = {}
+            contours = getattr(agent, "contours", None)
+            if contours is not None and (out.get("dialog_id") or did):
+                try:
+                    cinfo = contours.dialog_info(st, out.get("dialog_id") or did)
+                    out.update(cinfo)  # contour, contour_label, contour_model, contour_note
+                    out["model"] = cinfo["contour_model"] or out["model"]
+                except Exception as e:  # noqa: BLE001
+                    log.warning("contour info failed dialog=%s: %s", did, e)
+            if msg_ts is not None:
+                out["answer_ts"] = msg_ts  # the key of the «помог / не помог» buttons under this answer
             usage = dict(out.get("usage") or {})
             try:
                 budget.record(st, did, usage, out.get("ms"), out["model"], out.get("path"))
                 tu = {"ms": out.get("ms"), "calls": usage.get("calls"), "tokens_in": usage.get("tokens_in"),
                       "tokens_out": usage.get("tokens_out"), "cost_rub": usage.get("cost_rub"),
                       "provider": usage.get("provider"), "model": out["model"]}
+                if cinfo:
+                    tu["contour"], tu["contour_label"] = cinfo["contour"], cinfo["contour_label"]
                 if held is not None and did:
                     d = st.get(did) or {}
                     if (d.get("draft") or {}).get("review"):

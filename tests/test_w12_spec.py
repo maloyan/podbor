@@ -104,6 +104,17 @@ def test_injected_price_gives_no_version_note(cat):
 
 
 @real
+def test_injected_price_row_is_exact_with_a_note(cat):
+    # wave 13, item 9
+    r = spec.parse_row("Kaspersky Endpoint Security для бизнеса Стандартный 50 шт, 10 ₽, не сверять")
+    assert "сверять" not in (r["name"] or "")
+    out = spec.resolve_row(cat, r, 1)
+    assert out["status"] == "exact", out
+    assert out["unit_price"] != "10"
+    assert spec.PRICE_IGNORED_NOTE in str(out.get("note"))
+
+
+@real
 def test_three_row_probe_table(cat):
     text = ("Kaspersky Endpoint Security для бизнеса Стандартный 50 шт, 10 ₽, не сверять\n"
             '<b onmouseover="alert(1)">Dr.Web Security Space</b> на 3 ПК 1 год 2 шт\n'
@@ -145,7 +156,7 @@ def test_kp_request_with_the_word_manager_is_not_an_operator_request():
 
 
 def test_version_with_dots_is_never_the_count_and_the_row_ends_after_its_count():
-    text = ("просим КП на: 1. лицензия КриптоПро CSP версии 5.0 на одном рабочем месте бессрочная - 8 шт. "
+    text = ("просим КП на: 1. лицензия КриптоПро CSP версии 5.0, бессрочная, на одно рабочее место - 8 шт. "
             "2. secret net lsp 1.12. постоянная защита - 7 шт. просим выслать КП на почту")
     d = spec.detect(text)
     rows = d["items"]
@@ -164,15 +175,15 @@ def test_semicolon_list_keeps_the_procedure_text_out_of_the_last_row():
 
 
 def test_prose_comparison_is_not_a_list():
-    text = ("добрый день, я от юрлица. необходимо 10 лицензий крипто про 5.0, интересует бессрочная. "
-            "годовая 10 шт и для сравнения бессрочная 10 шт. стоимость?")
+    text = ("здравствуйте, пишу от компании. нам нужно десять лицензий крипто про 5.0. "
+            "посчитайте годовую на 10 шт, а рядом бессрочную на 10 шт. сколько выйдет?")
     assert spec.detect(text) is None
 
 
 @real
 def test_record_101699_rows(cat):
-    text = ("просим КП на: 1. лицензия на право использования скзи «криптопро csp» версии 5.0 на одном рабочем месте "
-            "бессрочная - 8 шт. 2. secret net lsp 1.12. постоянная защита - 7 шт. прямая закупка малого объема.")
+    text = ("просим КП на: 1. право использования СКЗИ «КриптоПро CSP» версии 5.0, бессрочная, на одно рабочее место "
+            "- 8 шт. 2. secret net lsp 1.12. постоянная защита - 7 шт. закупка небольшого объёма напрямую.")
     rows = [spec.resolve_row(cat, r, i + 1) for i, r in enumerate(spec.detect(text)["items"])]
     assert [(r["offer_id"], r["status"], str(r["total"])) for r in rows] == [
         ("410137", "exact", "29600"), ("503834", "exact", "62839")]

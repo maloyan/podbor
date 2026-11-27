@@ -103,6 +103,7 @@
   function mountModeSwitch() {
     var slot = $("mode-slot");
     if (!slot) return;
+    if (slot.querySelector(".mode-confirm")) return;  // a one-line confirm is open: the poll must not close it
     var cur = slot.querySelector("select");
     if (cur && document.activeElement === cur) return;
     if (cur && cur.value === (P.mode || "off") && cur.disabled === !!M.demo) return;
@@ -120,14 +121,41 @@
     });
     sel.value = P.mode || "off";
     sel.disabled = M.demo;
-    sel.addEventListener("change", function () {
+    function apply() {
       sel.disabled = true;
-      api("POST", "/api/manager/review/settings", { mode: sel.value }).then(function (r) {
+      return api("POST", "/api/manager/review/settings", { mode: sel.value }).then(function (r) {
         P.mode = r.mode; if (P.rstats) P.rstats.mode = r.mode;
         M.alertMsg("");
         if (state.tab === "review") M.renderList();
       }, function (e) { M.alertMsg("Режим не сохранён: " + e.message); sel.value = P.mode || "off"; })
         .then(function () { sel.disabled = M.demo; });
+    }
+    sel.addEventListener("change", function () {
+      // a mode that holds client answers needs a one-line confirm in the same row (no browser dialog)
+      var turnsOn = sel.value !== "off" && sel.value !== (P.mode || "off");
+      if (!turnsOn) { apply(); return; }
+      var slot = $("mode-slot");
+      var want = sel.value;
+      slot.textContent = "";
+      var box = el("span", "mode-confirm");
+      box.appendChild(el("b", null, "Ответы клиентам будут ждать проверки."));
+      var yes = el("button", "btn sm", "Включить"); yes.type = "button";
+      var no = el("button", "btn ghost sm", "Отмена"); no.type = "button";
+      yes.addEventListener("click", function () {
+        slot.textContent = "";
+        var s2 = modeSelect(); s2.value = want; slot.appendChild(el("label", null, "Ответ проверяет менеджер:")); slot.appendChild(s2);
+        s2.disabled = true;
+        api("POST", "/api/manager/review/settings", { mode: want }).then(function (r) {
+          P.mode = r.mode; if (P.rstats) P.rstats.mode = r.mode;
+          M.alertMsg("");
+          if (state.tab === "review") M.renderList();
+        }, function (e) { M.alertMsg("Режим не сохранён: " + e.message); })
+          .then(function () { slot.textContent = ""; mountModeSwitch(); });
+      });
+      no.addEventListener("click", function () { slot.textContent = ""; mountModeSwitch(); });
+      box.appendChild(yes); box.appendChild(no);
+      slot.appendChild(box);
+      yes.focus();
     });
     return sel;
   }

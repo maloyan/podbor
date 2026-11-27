@@ -37,8 +37,10 @@ from app.agent.gate import QUEUE_CTX, QueueCtx
 from app.agent.repair import repair as code_repair
 from app.agent.stream import TextStreamer
 from app.agent.llm import LLMError, to_rub
+from app.agent.llm_contour import CUR as TURN_LLM
 from app.agent.notify import TelegramNotifier
 from app.agent.pii import mask_pii
+from app.catalog.names import pack_claim_ok
 from app.agent.policy import OPERATOR_BUTTON, OPERATOR_BUTTON_EN, discount_ask, reason_code, wants_operator
 from app.agent.ports import as_dict
 from app.kb.kb import compose_parts, split_parts as kb_split_parts
@@ -485,11 +487,17 @@ class Agent:
         usage = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "tokens_cached": 0, "cost_rub": 0.0}
         state = {"usage_saved": False, "turn_no": 0, "steps": 0, "created": created}
         async with lock:
+            # the model contour of the dialog (app/agent/llm_contour.py): fixed at the first turn; this turn's model
+            # calls go to the client of that contour only
+            contours = getattr(self, "contours", None)
+            if contours is not None:
+                contours.bind(self.store, dialog_id)
             gen = self._turn_body(dialog_id, message, page_url, t0, usage, state)
             try:
                 async for ev in gen:
                     yield ev
             finally:
+                TURN_LLM.set(None)
                 await gen.aclose()
                 if not state["usage_saved"]:  # the client aborted the stream: keep the cost and the trace
                     ms = int((time.monotonic() - t0) * 1000)
@@ -506,14 +514,15 @@ class Agent:
         remaining = self.turn_deadline - (time.monotonic() - t0)
         if remaining <= 0.5:
             raise TimeoutError("turn deadline")
-        stream_fn = getattr(self.llm, "chat_stream", None) if on_text is not None else None
-        fn = stream_fn if callable(stream_fn) else self.llm.chat
+        llm = TURN_LLM.get() or self.llm  # the contour client of this dialog, else the agent's own
+        stream_fn = getattr(llm, "chat_stream", None) if on_text is not None else None
+        fn = stream_fn if callable(stream_fn) else llm.chat
         if reasoning and _accepts(fn, "reasoning"):
             kw["reasoning"] = reasoning
         if fn is stream_fn:
             kw["on_text"] = on_text
         token = None
-        if getattr(self.llm, "gated", False):
+        if getattr(llm, "gated", False):
             # app/agent/gate.py: the wait for a model slot counts against the turn deadline, the per-call timeout
             # starts when the slot is free
             token = QUEUE_CTX.set(QueueCtx(deadline=t0 + self.turn_deadline, call_timeout=self.call_timeout,
@@ -581,7 +590,7 @@ class Agent:
         """One model call. With a streamer, each checked sentence of the answer text goes out as a `delta` event
         while the model writes; the response lands in holder["resp"]. model = a per-call model (FINAL_MODEL)."""
         extra = {"model": model} if model else {}
-        gated = getattr(self.llm, "gated", False)
+        gated = getattr(TURN_LLM.get() or self.llm, "gated", False)
         if streamer is None and not gated:
             holder["resp"] = await self._chat(messages, usage, t0, tools=tools, reasoning=reasoning, **extra)
             return
@@ -993,6 +1002,47 @@ class Agent:
                                            "_reason": f"нет в каталоге: {pre['search_empty']}"}
         return None
 
+    SIMPLE_LIC_RE = re.compile(
+        r"лицензируется|как\s+лицензир|по\s+(?:ядр|сервер|пользовател|устройств|процессор|сокет)\w*\s+(?:или|либо)\s+"
+        r"по\s+\w+|за\s+сколько\s+приходит\s+ключ|как\s+(?:быстро|скоро)\s+приходит\s+ключ", re.IGNORECASE)
+
+    def _simple_licensing(self, ctx: ToolContext, masked: str, lang: str) -> tuple[str, dict] | None:
+        """Wave 13, item 2: a simple licensing or key-delivery question about the product of the page is answered by
+        kb.simple_answer in one turn: the page's licensing text, else the knowledge base, else «в карточке этого нет»
+        with the operator offer (only when the page was read). No price, quantity or article in the message."""
+        simple = getattr(self.kb, "simple_answer", None)
+        url = getattr(ctx, "page_url", None)
+        if (lang == "en" or not callable(simple) or not self.SIMPLE_LIC_RE.search(masked or "")
+                or pf.PRICE_ASK_RE.search(masked) or pf.client_quantity(masked) or article_codes(masked)
+                or masked.count("?") > 1):
+            return None
+        page = None
+        task = getattr(self.pages, "tasks", {}).get(url) if (self.pages is not None and url) else None
+        if task is not None and task.done() and not task.cancelled() and task.exception() is None:
+            page = task.result()
+        try:
+            res = simple(masked, page)
+        except Exception as e:  # noqa: BLE001  the model answers when the shortcut fails
+            log.warning("simple_answer failed: %s", e)
+            return None
+        kind, text = res.get("kind"), " ".join(str(res.get("text") or "").split())
+        if not text or (kind == "none" and page is None):
+            return None
+        if kind == "page":
+            sid, label = "page:licensing", str(res.get("section") or "Правила лицензирования")
+            ctx.seen.add_source(sid, label, res.get("url"))
+            sources = [sid]
+        elif kind == "kb":
+            sid = str(res["source_id"])
+            ctx.seen.add_source(sid, "база знаний", res.get("url"))
+            sources = [sid]
+        else:
+            sources = []
+        ctx.seen.add_words(text)
+        ctx.kb_found = kind == "kb"
+        return "fast_simple", {"text": text, "cards": [], "quick_replies": [OPERATOR_BUTTON] if kind == "none" else [],
+                               "sources": sources, "handoff": False, "confidence": "high" if kind != "none" else "low"}
+
     def _fast_answer(self, ctx: ToolContext, masked: str, slots: dict, pre: dict, lang: str,
                      turn_no: int) -> tuple[str, dict] | None:
         """A deterministic answer with no model call, or None. Each path has a confidence test."""
@@ -1013,6 +1063,9 @@ class Agent:
                                 "sources": [sid], "handoff": False, "confidence": "high"}
         if FAST_BLOCK_RE.search(masked) or discount_ask(masked) or PRIVATE_RE.search(masked) or ANALOG_RE.search(masked):
             return None
+        simple = self._simple_licensing(ctx, masked, lang)
+        if simple is not None:
+            return simple
         plan = pre.get("plan")
         names = [n for n, _, _ in pre["calls"]]
         # 1. one exact priced position by the client's article or link, with the client's quantity
@@ -1238,6 +1291,7 @@ class Agent:
         reason = None
         n = state.get("steps", 0)
         url = page_url or dialog["page_url"]
+        ctx.page_url = url  # read by _simple_licensing (wave 13, item 2)
         page_info = slots.get("page_info") if slots.get("page_checked") == url else None
         if url and page_info is None:  # resolved once per page by code: no model step for it
             page_info = await asyncio.to_thread(page_context, ctx, url)
@@ -1403,7 +1457,14 @@ class Agent:
                     results: dict[str, Any] = {}
 
                     async def _one(call):
-                        return call, await run_tool(call.name, call.arguments, ctx)
+                        # wave 13, item 6: a tool that starts before the deadline ends by it (the turn goes to the
+                        # code answer through the TimeoutError handler below)
+                        left = self.turn_deadline - (time.monotonic() - t0)
+                        try:
+                            return call, await asyncio.wait_for(run_tool(call.name, call.arguments, ctx),
+                                                                timeout=max(left, 0.2))
+                        except asyncio.TimeoutError as e:
+                            raise TimeoutError("turn deadline (tool)") from e
 
                     first = True
                     for fut in asyncio.as_completed([_one(c) for c in resp.tool_calls]):
@@ -1512,12 +1573,12 @@ class Agent:
             self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "deadline", "error": str(e)})
             if usage["calls"] == state.get("calls0", usage["calls"]):
                 # the budget ran out before any model answer: the code candidates of the prefetch, if any
-                answer = await self._degraded(ctx, pre, slots, masked, lang, handoff_ok=False, state=state)
+                answer = await self._degraded_capped(ctx, pre, slots, masked, lang, state)
             elif not ctx.kp_url:
                 # wave 10, item 2: the deadline after model work keeps that work: the priced picks of the turn by
                 # code (never the generic «оператор» text when a card is in hand)
                 try:
-                    code_ans = await self._degraded(ctx, pre, slots, masked, lang, handoff_ok=False, state=state)
+                    code_ans = await self._degraded_capped(ctx, pre, slots, masked, lang, state)
                 except Exception as ee:  # noqa: BLE001  the partial answer follows
                     log.warning("deadline code answer failed: %s", ee)
                     code_ans = None
@@ -1583,6 +1644,17 @@ class Agent:
         if again.answer is not None and set(again.errors) <= set(again.soft):
             return apply_soft_fix(again.answer, again.soft_fix)
         return None
+
+    async def _degraded_capped(self, ctx: ToolContext, pre: dict, slots: dict, masked: str, lang: str,
+                               state: dict | None) -> dict | None:
+        """The code answer AFTER the turn deadline (wave 13, item 6): at most DEADLINE_GRACE_S more seconds (default
+        1.5); past it None, and the caller gives the cards in hand or the neutral operator line."""
+        try:
+            return await asyncio.wait_for(self._degraded(ctx, pre, slots, masked, lang, handoff_ok=False, state=state),
+                                          timeout=float(os.getenv("DEADLINE_GRACE_S", "1.5")))
+        except asyncio.TimeoutError:
+            log.warning("code answer after the deadline timed out")
+            return None
 
     async def _degraded(self, ctx: ToolContext, pre: dict, slots: dict, masked: str, lang: str,
                         handoff_ok: bool, state: dict | None = None) -> dict | None:
@@ -3912,7 +3984,8 @@ class Agent:
             text = compose.drop_sentences(text, lambda x: x.rstrip().endswith("?"), keep_if_empty=True)
         if cards and not handoff and not refuse:
             text = self._names_match_cards(text, cards, ctx)
-            over = self._over_budget(cards, slot_upd.get("budget") or slots_now.get("budget"))
+            text = self._pack_claims(text, cards, masked)
+            over =self._over_budget(cards, slot_upd.get("budget") or slots_now.get("budget"))
             self._log({"dialog_id": dialog_id, "turn": state.get("turn_no"), "tool": "budget_line", "over": over,
                        "budget": slot_upd.get("budget") or slots_now.get("budget")})
             if over:
@@ -4432,6 +4505,37 @@ class Agent:
         line = prompts.CARD_NAMES_TEXT.format(names=", ".join(f"«{c['name']}»" for c in cards[:2]))
         out = [compose.Sent(line if wrong(x.text) else x.text, x.line, x.list_item) for x in sents]
         return compose.join(compose.clean_sents(out))
+
+    PACK_CLAIM_RE = re.compile(r"\bна\s+(\d{1,5})\s+(?:пользовател|пк\b|компьютер|устройств|рабоч\w*\s+мест|"
+                               r"сотрудник|лиценз|мест[оа]?\b)", re.IGNORECASE)
+
+    def _pack_claims(self, text: str, cards: list[dict], masked: str) -> str:
+        """Wave 13, item 1: «линейка … на 3 пользователя» is stated only when an offer of the card's line sells that
+        size (names.pack_claim_ok). A client's own count passes for a per-unit line; the sentence about a size that
+        the line lacks goes (the answer keeps its other sentences)."""
+        offer_dicts = getattr(self.catalog, "offer_dicts", None)
+        if not cards or not callable(offer_dicts) or "линейк" not in (text or "").lower():
+            return text
+        lines = {str(g(self._offer(c["offer_id"]), "line_id", default="") or "") for c in cards} - {""}
+        offers: list = []
+        for lid in lines:
+            try:
+                offers += list(offer_dicts(lid) or [])
+            except Exception:  # noqa: BLE001  an optional check never breaks the answer
+                return text
+        if not offers:
+            return text
+        client_nums = {int(n) for n in re.findall(r"\d{1,5}", masked or "")}
+
+        def bad(sent: str) -> bool:
+            if "линейк" not in sent.lower():
+                return False
+            for m in self.PACK_CLAIM_RE.finditer(sent):
+                n = int(m.group(1))
+                if not pack_claim_ok(offers, n, per_unit_ok=n in client_nums):
+                    return True
+            return False
+        return compose.drop_sentences(text, bad, keep_if_empty=True)
 
     @staticmethod
     def _no_contradiction(text: str, cards: list[dict], unknown_ok: bool = False) -> str:

@@ -201,6 +201,34 @@ async def test_turn_deadline_gives_partial_answer(tmp_path):
     assert ans["quick_replies"][0] == "Позвать оператора"  # wave 4: one button name for the operator
 
 
+class SlowCatalog(FakeCatalog):
+    """A catalog whose search blocks 2.5 s (a loaded stand): the turn deadline must still hold."""
+    slow = False
+
+    def search_lines(self, *a, **kw):
+        import time as _t
+        if self.slow:
+            _t.sleep(2.5)
+        return super().search_lines(*a, **kw)
+
+
+async def test_slow_tool_cannot_pass_the_turn_deadline(tmp_path):
+    # wave 13, item 6: a tool that starts before the deadline and ends after it must not stretch the turn
+    import time as _t
+    llm = ScriptedLLM([[tool("catalog_search", query="почта")], q("никогда")])
+    cat = SlowCatalog()
+    agent = Agent(llm=llm, catalog=cat, kb=FakeKB(), kp_builder=FakeKP(tmp_path / "kp"),
+                  store=DialogStore(tmp_path / "d.sqlite"), log_dir=tmp_path / "logs", turn_deadline=1.0,
+                  call_timeout=0.5)
+    agent.vendors()  # the vendor index is built once per process, not per turn
+    cat.slow = True
+    t0 = _t.monotonic()
+    ev = await collect(agent, None, "нужна защита почты")
+    assert _t.monotonic() - t0 < 1.9, _t.monotonic() - t0
+    ans = answer(ev)
+    assert ans["text"] and "Позвать оператора" in ans["quick_replies"]
+
+
 async def test_abort_keeps_usage_and_steps(tmp_path):
     agent, _ = make_agent(tmp_path, [[tool("catalog_search", query="почта")], q("Сколько ящиков?")])
     gen = agent.run_turn(None, "почта")

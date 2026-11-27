@@ -299,6 +299,13 @@
   var sub = el("div", "pw-sub", "Подбор, цены, ключи и документы");
   sub.title = "ИИ-ассистент магазина: подбор и цены до покупки, ключи и документы после неё";
   ht.appendChild(sub);
+  // the model contour of the dialog (app/agent/llm_contour.py): shown only when the server offers more than one
+  var cBtn = el("button", "pw-contour");
+  cBtn.type = "button"; cBtn.hidden = true;
+  cBtn.setAttribute("aria-haspopup", "true"); cBtn.setAttribute("aria-expanded", "false");
+  ht.appendChild(cBtn);
+  var cMenu = el("div", "pw-cmenu");
+  cMenu.hidden = true;
   var newBtn = el("button", "pw-icon-btn");
   newBtn.type = "button"; newBtn.title = "Новый диалог"; newBtn.setAttribute("aria-label", "Новый диалог");
   newBtn.appendChild(svg(ICON.plus)); newBtn.appendChild(el("span", "pw-newtxt", "Новый диалог"));
@@ -306,6 +313,7 @@
   closeBtn.type = "button"; closeBtn.setAttribute("aria-label", "Свернуть чат");
   closeBtn.appendChild(svg(ICON.close));
   head.appendChild(av); head.appendChild(ht); head.appendChild(newBtn); head.appendChild(closeBtn);
+  head.appendChild(cMenu);
 
   var log = el("div", "pw-log");
   log.setAttribute("role", "log");
@@ -390,6 +398,92 @@
     return h;
   }
 
+  // ---------- model contour: «Контур: облако (демо) ▾» ----------
+  // The choice is made before the first message (or by «Новый диалог») and is fixed for the dialog on the server.
+  var CKEY = KEY + ".contour";
+  var CONTOUR_MENU = { cloud: "Облако (демо): точнее на сложном подборе", ru: "Данные в России: GigaChat" };
+  var contours = MOCK ? [
+    { name: "cloud", label: "Облако (демо)", model: "", "default": true },
+    { name: "ru", label: "Россия", model: "GigaChat-2-Max", "default": false }
+  ] : [];
+  var contour = store("get", CKEY);      // the choice for the next new dialog
+  var dialogContour = null;              // the contour of the current dialog, as the server fixed it
+  var mgrHold = false;                   // a manager holds the dialog
+  function contourLabel(name) {
+    for (var i = 0; i < contours.length; i++) if (contours[i].name === name) return contours[i].label;
+    return name === "ru" ? "Россия" : name === "cloud" ? "Облако (демо)" : String(name || "");
+  }
+  function lowLabel(l) { return String(l || "").replace(/^Облако/, "облако"); }
+  function effectiveContour() {
+    if (dialogContour) return dialogContour;
+    var ok = contours.some(function (c) { return c.name === contour; });
+    if (ok) return contour;
+    var d = contours.filter(function (c) { return c["default"]; })[0] || contours[0];
+    return d ? d.name : null;
+  }
+  function closeContourMenu() { cMenu.hidden = true; cBtn.setAttribute("aria-expanded", "false"); }
+  function renderContour() {
+    cBtn.hidden = contours.length < 2;
+    if (cBtn.hidden) return;
+    var cur = effectiveContour();
+    cBtn.textContent = "Контур: " + lowLabel(contourLabel(cur)) + " ▾";
+    cBtn.title = "Модель отвечает в выбранном контуре. Контур диалога не меняется после первого сообщения.";
+  }
+  function contourMenu(confirmFor) {
+    cMenu.textContent = "";
+    if (confirmFor) {
+      cMenu.appendChild(el("div", "pw-cmenu-note", "Смена контура начнёт новый диалог. Текущий диалог сохранится у менеджера."));
+      var row = el("div", "pw-cmenu-row");
+      var yes = el("button", "pw-cmenu-yes", "Начать новый");
+      yes.type = "button";
+      yes.addEventListener("click", function () {
+        closeContourMenu();
+        if (busy) return;
+        reset();
+        contour = confirmFor; store("set", CKEY, contour); renderContour();
+      });
+      var no = el("button", "pw-cmenu-no", "Отмена");
+      no.type = "button";
+      no.addEventListener("click", closeContourMenu);
+      row.appendChild(yes); row.appendChild(no);
+      cMenu.appendChild(row);
+      return;
+    }
+    var cur = effectiveContour();
+    contours.forEach(function (c) {
+      var b = el("button", "pw-cmenu-item" + (c.name === cur ? " pw-cmenu-on" : ""), CONTOUR_MENU[c.name] || c.label);
+      b.type = "button";
+      b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", c.name === cur ? "true" : "false");
+      if (c.model) b.title = "Модель: " + c.model;
+      b.addEventListener("click", function () {
+        if (c.name === cur) { closeContourMenu(); return; }
+        if (dialogId && !MOCK) { contourMenu(c.name); return; }  // a started dialog keeps its contour
+        contour = c.name; store("set", CKEY, contour); renderContour(); closeContourMenu();
+      });
+      cMenu.appendChild(b);
+    });
+  }
+  cBtn.addEventListener("click", function () {
+    if (!cMenu.hidden) { closeContourMenu(); return; }
+    contourMenu(null);
+    cMenu.hidden = false; cBtn.setAttribute("aria-expanded", "true");
+  });
+  function loadContours() {
+    if (MOCK) { renderContour(); return; }
+    fetch(API + "/healthz").then(function (r) { return r.ok ? r.json() : null; }).then(function (h) {
+      if (!h || !h.contours) return;
+      contours = h.contours;
+      if (!contours.some(function (c) { return c.name === contour; })) contour = h.default_contour || null;
+      renderContour();
+    }).catch(function () { /* no contour control: the server decides */ });
+  }
+  function clientEvent(path, body) {
+    if (MOCK || !dialogId) return Promise.resolve();
+    return fetch(API + "/api/dialogs/" + encodeURIComponent(dialogId) + path, {
+      method: "POST", headers: keyHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body), keepalive: true
+    }).catch(function () { /* a quiet signal: never an error for the client */ });
+  }
+
   function scrollDown() { log.scrollTop = log.scrollHeight; }
   function setBusy(b) {
     busy = b;
@@ -459,12 +553,17 @@
     parts.push(c ? "вызовов модели: " + c : "без вызова модели");
     if (c) parts.push("токены " + nfmt(+u.tokens_in || 0) + " → " + nfmt(+u.tokens_out || 0));
     if (u.cost_rub != null) parts.push((+u.cost_rub).toFixed(2).replace(".", ",") + " ₽");
-    var who = [u.provider, u.model].filter(function (x) { return x; }).join(" · ");
-    if (c && who) parts.push(who);
+    if (u.contour_label) {
+      // «модель: GigaChat-2-Max, контур: Россия»
+      parts.push((c && u.model ? "модель: " + u.model + ", " : "") + "контур: " + lowLabel(u.contour_label));
+    } else {
+      var who = [u.provider, u.model].filter(function (x) { return x; }).join(" · ");
+      if (c && who) parts.push(who);
+    }
     return parts.join(" · ");
   }
   function usageOf(ans, dn) {
-    if (dn && dn.usage) return Object.assign({ ms: dn.ms, model: dn.model }, dn.usage);
+    if (dn && dn.usage) return Object.assign({ ms: dn.ms, model: dn.model, contour_label: dn.contour_label }, dn.usage);
     return (ans && ans.turn_usage) || null;
   }
   function buildStepsToggle(steps, noTotal, usage) {
@@ -615,6 +714,7 @@
     if (url && /^https?:\/\//i.test(url)) {
       var a = el("a", "pw-card-link" + (canBuy ? " pw-buy" : ""), canBuy ? "Купить на Store ↗" : "Открыть на Store ↗");
       a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      if (canBuy) a.addEventListener("click", function () { clientEvent("/buy-click", { offer_id: String(c.offer_id || "") }); });
       row.appendChild(a);
     }
     card.appendChild(row);
@@ -849,6 +949,12 @@
       meta.appendChild(t);
     }
     if (meta.firstChild) m.appendChild(meta);
+    if (opts.done && opts.done.contour_note) {  // the asked contour is not offered: the server used the default
+      var cn = el("div", "pw-ai-note");
+      cn.appendChild(svg(ICON.bot));
+      cn.appendChild(el("span", null, String(opts.done.contour_note)));
+      m.appendChild(cn);
+    }
     // review mode (app/api/review.py): the answer a manager checked, or the one sent by the timeout rule
     if (ans.reviewed) {
       var rv = el("div", "pw-reviewed" + (ans.reviewed.outcome === "auto" ? " pw-reviewed-auto" : ""));
@@ -960,6 +1066,29 @@
       });
       m.appendChild(q);
     }
+    if (ans.text && !ans.pending && !ans.handoff && (opts.ts || MOCK)) m.appendChild(feedbackRow(opts.ts, opts.helpful));
+  }
+
+  // two quiet buttons under an agent answer: one click, kept per answer on the server (POST .../feedback)
+  function feedbackRow(ts, current) {
+    var row = el("div", "pw-fb");
+    var yes = el("button", "pw-fb-btn", "Ответ помог");
+    var no = el("button", "pw-fb-btn", "Не помог");
+    yes.type = no.type = "button";
+    function mark(v) {
+      yes.setAttribute("aria-pressed", v === true ? "true" : "false");
+      no.setAttribute("aria-pressed", v === false ? "true" : "false");
+      row.classList.toggle("pw-fb-done", v === true || v === false);
+    }
+    mark(current);
+    [[yes, true], [no, false]].forEach(function (p) {
+      p[0].addEventListener("click", function () {
+        mark(p[1]);
+        if (ts) clientEvent("/feedback", { ts: ts, helpful: p[1] });
+      });
+    });
+    row.appendChild(yes); row.appendChild(no);
+    return row;
   }
 
   // ---------- «Реквизиты для КП» (company, ИНН, КПП for the «Заказчик» row of the КП) ----------
@@ -1351,7 +1480,8 @@
       if (streamNode) streamNode.classList.remove("pw-streaming");
       if (earlyNode) earlyNode.classList.remove("pw-early");
       renderAnswer(m, answer, steps, doneMs != null ? doneMs : Date.now() - t0,
-                   { firstMs: firstMs, done: doneEv, reuse: reuse });
+                   { firstMs: firstMs, done: doneEv, reuse: reuse, ts: doneEv && doneEv.answer_ts });
+      if (doneEv && doneEv.contour) { dialogContour = doneEv.contour; renderContour(); }
       if (streamNode && !reuse.usedText && streamNode.parentNode) streamNode.remove();
       if (earlyNode && !reuse.usedCards && earlyNode.parentNode) earlyNode.remove();
       if (!answer.pending) serverCount++;
@@ -1400,6 +1530,7 @@
 
     var body = { dialog_id: dialogId || null, message: text, page_url: location.href };
     if (dialogId && dialogKey) body.dialog_key = dialogKey;
+    if (!dialogId && !MOCK && contours.length > 1 && effectiveContour()) body.contour = effectiveContour();
     arm();
     var p = MOCK
       ? loadMock().then(function () { return window.PodborMock.chat(body, onEvent); })
@@ -1437,9 +1568,10 @@
     hoBar.hidden = !wait;
     hoMain.textContent = "";
     if (wait) {
-      hoMain.appendChild(el("b", null, "Диалог у оператора"));
+      hoMain.appendChild(el("b", null, mgrHold ? "Диалог ведёт менеджер" : "Диалог у оператора"));
       var why = REASON_RU[handoffCode];
-      if (HANDOFF_STRIP[handoffCode]) hoMain.appendChild(document.createTextNode(" · " + HANDOFF_STRIP[handoffCode]));
+      if (mgrHold) { /* the manager has the dialog: no reason line */ }
+      else if (HANDOFF_STRIP[handoffCode]) hoMain.appendChild(document.createTextNode(" · " + HANDOFF_STRIP[handoffCode]));
       else if (why) hoMain.appendChild(document.createTextNode(" · причина: " + why));
     }
     opBtn.disabled = busy || wait;
@@ -1513,6 +1645,10 @@
       if (!d) { dialogId = null; dialogKey = null; store("del", KEY); store("del", DKEY); showEmpty(); return; }
       var msgs = d.messages || [];
       kpCustomer = d.kp_customer || null;
+      if (d.contour && d.contour.contour) { dialogContour = d.contour.contour; renderContour(); }
+      mgrHold = !!(d.slots && d.slots.mgr_hold);
+      var fbMap = {};
+      (d.feedback || []).forEach(function (f) { fbMap[Number(f.ts).toFixed(3)] = f.helpful; });
       // Steps carry a turn number; the k-th agent answer gets the k-th group of steps.
       var groups = [], byTurn = {};
       (d.steps || []).forEach(function (s) {
@@ -1533,7 +1669,8 @@
           if (!ans.text) ans = Object.assign({}, ans, { text: txt });
           var st = msg.steps || byTurn[groups[turn]] || [];
           var m = el("div", "pw-msg pw-msg-agent");
-          renderAnswer(m, ans, st);
+          var fbv = msg.ts != null ? fbMap[Number(msg.ts).toFixed(3)] : undefined;
+          renderAnswer(m, ans, st, null, { ts: msg.ts, helpful: fbv });
           log.appendChild(m);
           turn++;
         }
@@ -1652,6 +1789,7 @@
         if (waitState === "pending") { store("del", PENDING_KEY); }
       }
       var status = (d.dialog && d.dialog.status) || d.status;
+      mgrHold = !!(d.slots && d.slots.mgr_hold);
       if (waitState === "pending" && !got && status === "handoff") {
         // review mode, «Не отправлять»: the manager writes the answer himself
         Array.prototype.forEach.call(log.querySelectorAll(".pw-pending-slot"), function (x) {
@@ -1678,6 +1816,10 @@
     waitState = null;
     handoffCode = null;
     dialogKey = null;
+    dialogContour = null;
+    mgrHold = false;
+    closeContourMenu();
+    renderContour();
     store("del", CODE_KEY);
     store("del", DKEY);
     store("del", FORM_KEY);
@@ -1796,6 +1938,12 @@
     });
   }
 
+  loadContours();
+  document.addEventListener("click", function (e) {
+    // composedPath: a menu item that rebuilds the menu is already detached when this runs
+    var path = e.composedPath ? e.composedPath() : [];
+    if (!cMenu.hidden && path.indexOf(cMenu) < 0 && path.indexOf(cBtn) < 0 && e.target !== cBtn) closeContourMenu();
+  });
   if (document.body) mount();
   else document.addEventListener("DOMContentLoaded", mount);
   if (SCENE) {

@@ -192,6 +192,19 @@ def _finish_sentence(s: str) -> str:
     return s
 
 
+_EQUAL_RANGE_RE = re.compile(r"(?<![\d.,])(\d{1,3})\s*[–-]\s*\1(?![\d.,])\s*(раб(?:очих|\.)?\s*дн(?:ей|я|ь|\.)?)", re.IGNORECASE)
+
+
+def _equal_range(text: str) -> str:
+    """Wave 13, item 5: a range with equal ends («срок 5–5 раб. дн.») is one number («5 рабочих дней»)."""
+    def one(m: re.Match) -> str:
+        n = int(m.group(1))
+        word = "рабочий день" if n % 10 == 1 and n % 100 != 11 else \
+            "рабочих дня" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "рабочих дней"
+        return f"{n} {word}"
+    return _EQUAL_RANGE_RE.sub(one, text)
+
+
 def clean_sents(sents: list[Sent], dropped_before: set[int] | None = None) -> list[Sent]:
     """Dedupe, fix glue and brackets, drop orphan pronoun sentences. dropped_before = positions (in `sents`)
     whose predecessor was cut by the caller."""
@@ -203,7 +216,7 @@ def clean_sents(sents: list[Sent], dropped_before: set[int] | None = None) -> li
         if orphan or any(near_dup(s.text, o.text) for o in out):
             prev_dropped = True
             continue
-        t = _finish_sentence(_balance(s.text))
+        t = _equal_range(_finish_sentence(_balance(s.text)))
         if not norm(t):
             prev_dropped = True
             continue

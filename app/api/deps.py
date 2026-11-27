@@ -154,4 +154,7 @@ def build_agent() -> Agent:
         purge(store)
     except Exception as e:  # noqa: BLE001  retention never blocks the start
         log.warning("retention purge failed: %s", e)
-    return Agent(llm=make_llm(), catalog=catalog, kb=kb, kp_builder=kp, store=store, pages=build_pages())
+    agent = Agent(llm=make_llm(), catalog=catalog, kb=kb, kp_builder=kp, store=store, pages=build_pages())
+    from app.agent.llm_contour import Contours  # noqa: PLC0415  (cloud | ru, fixed per dialog)
+    agent.contours = Contours(lambda: agent.llm)
+    return agent

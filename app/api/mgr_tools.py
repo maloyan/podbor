@@ -35,6 +35,7 @@ RULES = {
     "low_handoff": "передача менеджеру с низкой уверенностью",
     "repeat": "клиент повторил тот же вопрос",
     "complaint": "в сообщении клиента слово недовольства",
+    "not_helpful": "клиент отметил: не помог",
 }
 
 
@@ -78,6 +79,11 @@ def rules_for(st: Any, d: dict) -> list[dict]:
     bad = next((t for t in users if COMPLAINT_WORD_RE.search(t)), None)
     if bad:
         fired.append({"code": "complaint", "detail": COMPLAINT_WORD_RE.search(bad).group(0)})
+    try:  # the client pressed «Не помог» under an answer (app/api/client_events.py)
+        if opsdb.rows(st, "SELECT 1 AS x FROM msg_feedback WHERE dialog_id=? AND helpful=0 LIMIT 1", (d["id"],)):
+            fired.append({"code": "not_helpful", "detail": ""})
+    except Exception:  # noqa: BLE001  a store with no feedback table (fakes)
+        pass
     out, codes = [], set()
     for f in fired:  # one line per rule
         if f["code"] not in codes:
@@ -155,7 +161,7 @@ def post_eval_case(request: Request, dialog_id: str):
 
 # ---------------------------------------------------------------- CSV export
 CSV_HEAD = ["dialog_id", "time_msk", "role", "text", "dialog_status", "dialog_outcome", "handoff_code", "message_outcome",
-            "path", "confidence", "model_calls", "tokens_in", "tokens_out", "cost_rub", "answer_ms", "reviewed", "archived"]
+            "path", "confidence", "model_calls", "tokens_in", "tokens_out", "cost_rub", "answer_ms", "reviewed", "contour", "archived"]
 
 
 def export_rows(st: Any) -> list[list]:
@@ -167,6 +173,7 @@ def export_rows(st: Any) -> list[list]:
         by_dialog.setdefault(c["dialog_id"], []).append(c)
     from app.api.archive_dialogs import archived  # noqa: PLC0415
     hidden = archived(st)
+    contour_of = {r["dialog_id"]: r["contour"] for r in opsdb.rows(st, "SELECT dialog_id, contour FROM dialog_contour")}
     out = []
     for d in sorted(st.list_dialogs(limit=100000), key=lambda r: r.get("created") or 0):
         full = st.get(d["id"]) or {}
@@ -187,7 +194,7 @@ def export_rows(st: Any) -> list[list]:
                         cost.get("calls", meta.get("calls", "")), cost.get("tokens_in", ""), cost.get("tokens_out", ""),
                         round(float(cost["cost_rub"]), 5) if cost.get("cost_rub") is not None else "",
                         cost.get("ms", tu.get("ms", "")), (meta.get("review") or {}).get("outcome", ""),
-                        1 if d["id"] in hidden else 0])
+                        contour_of.get(d["id"], ""), 1 if d["id"] in hidden else 0])
     return out
 
 

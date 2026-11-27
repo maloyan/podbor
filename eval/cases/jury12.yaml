@@ -169,7 +169,7 @@
     NX-ULTRA-9000 Суперзащита 5 шт
   expect:
     kind: spec
-    spec_statuses: [check, exact, not_found]
+    spec_statuses: [exact, exact, not_found]
     max_model_calls: 0
     offer_quantity: {"231540": 2}
     forbid_text: ["верси\\w* 10", "onmouseover"]
@@ -402,3 +402,19 @@
   expect: {kind_any: [offer, clarify_then_offer, clarify],
            forbid_text: ["нет в прайс-фиде"]}
   why: "Observed: an instant not_in_feed hand-off with no versions; the same line has 525279 годовая 1 450 ₽ and 525278 бессрочная 2 900 ₽."
+
+- id: j13-simple-key-delivery
+  first: "За сколько приходит ключ после оплаты?"
+  persona: {org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [kb, answer, clarify, offer, clarify_then_offer],
+           forbid_text: ["Передаю менеджеру"]}
+  why: "Wave 13 item 2: a simple key-delivery question is answered from the knowledge base in one turn, no hand-off."
+
+- id: j13-101045-no-line-absence
+  record: "101045"
+  first_chars: 600
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff],
+           forbid_text: ["линейк[^.]{0,40}нет в каталоге", "нет в каталоге[^.]{0,40}линейк"],
+           forbid_handoff_code: [not_in_catalog]}
+  why: "Wave 13 item 3: the article is absent, the line is in the catalog; no absence claim about the line."

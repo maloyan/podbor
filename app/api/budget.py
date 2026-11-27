@@ -84,3 +84,8 @@ def ensure_guard(agent: Any) -> None:
     if limit_rub() <= 0 or isinstance(getattr(agent, "llm", None), BudgetLLM):
         return
     agent.llm = BudgetLLM(agent.llm, agent.store)
+    contours = getattr(agent, "contours", None)
+    if contours is not None:  # the ru contour has the same daily cap
+        contours.wrap_ru = lambda inner: BudgetLLM(inner, agent.store)
+        if contours._ru is not None:
+            contours._ru = BudgetLLM(contours._ru, agent.store)

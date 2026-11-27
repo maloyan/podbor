@@ -209,9 +209,19 @@ def with_claims(st, rows: list[dict]) -> list[dict]:
     ids = [r.get("dialog_id") or r.get("id") for r in rows]
     msgs = _light_messages(st, [i for i in ids if i]) if has_db else {}
     now = time.time()
+    contours: dict[str, str] = {}
+    if has_db:  # the model contour of each dialog (app/agent/llm_contour.py)
+        try:
+            from app.api import opsdb  # noqa: PLC0415
+            contours = {x["dialog_id"]: x["contour"] for x in opsdb.rows(st, "SELECT dialog_id, contour FROM "
+                                                                              "dialog_contour")}
+        except Exception:  # noqa: BLE001  a store with no contour table (fakes)
+            contours = {}
     for r, did in zip(rows, ids):
         c = claims.get(did) or {}
         r["claimed_by"], r["claimed_at"] = c.get("claimed_by"), c.get("claimed_at")
+        if has_db and did:
+            r["contour"] = contours.get(did)
         if r.get("status") == "handoff" and did:
             r["handoff_at"] = handoff_at(msgs.get(did) or st.messages(did)) or r.get("updated")
         if has_db and did:
@@ -709,5 +719,19 @@ def stats(request: Request):
         out["review"] = review.stats(st)
         out["budget"] = budget.status(st)
     except Exception:  # noqa: BLE001  a store without the dialog database (tests with fakes)
+        pass
+    try:  # client signals: «помог / не помог», clicks on «Купить на Store»
+        from app.api import client_events  # noqa: PLC0415
+        out.update(client_events.counts(st))
+    except Exception:  # noqa: BLE001
+        pass
+    try:  # the model contours of this server, with the number of dialogs in each
+        from app.api import opsdb  # noqa: PLC0415
+        contours = getattr(_agent(request), "contours", None)
+        if contours is not None:
+            per = {r["contour"]: int(r["n"]) for r in opsdb.rows(
+                st, "SELECT contour, count(*) AS n FROM dialog_contour GROUP BY contour")}
+            out["contours"] = [{**c, "dialogs": per.get(c["name"], 0)} for c in contours.info()]
+    except Exception:  # noqa: BLE001
         pass
     return out

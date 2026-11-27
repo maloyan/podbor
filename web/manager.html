@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>var WEB_VERSION = "w11-20261127mg1"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
+<script>var WEB_VERSION = "w13-20261127b1"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
   document.write('<link rel="stylesheet" href="brand.css?v=' + WEB_VERSION + '">');</script>
 <noscript><link rel="stylesheet" href="brand.css"></noscript>
 <title>Экран менеджера · Подбор · Софтлайн</title>
@@ -278,6 +278,15 @@
   .demo-link { font-size: 12px; white-space: nowrap; }
   .layout.pl-tab .search, .layout.pl-tab .filter { display: none; }
   .demo-link[hidden], .tok[hidden] { display: none; }
+  /* after a successful login the token and name fields fold into one line: «Анна · выйти» */
+  .login-line { display: none; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
+  .tok.logged > label, .tok.logged > input, .tok.logged > button[type=submit], .tok.logged > .demo-link { display: none; }
+  .tok.logged > .login-line { display: inline-flex; }
+  .linkbtn { border: 0; background: transparent; padding: 4px 2px; min-height: 28px; font: inherit; color: var(--accent, var(--sl-crimson)); cursor: pointer; text-decoration: underline; }
+  .fb-slot { display: inline-flex; gap: 10px; margin-left: auto; font-size: 12px; color: var(--muted, var(--sl-graphite)); align-items: center; }
+  .fb-n { white-space: nowrap; }
+  .contour-chip { font-weight: 500; }
+  .mode-confirm { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; flex-wrap: wrap; }
   .demo-banner { margin: 10px 20px 0; padding: 8px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--text); font-size: 13px; font-weight: 600; }
   .demo-banner[hidden], .alert[hidden] { display: none; }
   .alert.budget { background: var(--err); color: #fff; font-weight: 600; }
@@ -402,6 +411,7 @@
       <input id="mgr-name" type="text" autocomplete="name" placeholder="Ваше имя" maxlength="80">
       <button class="btn ghost" type="submit">Войти</button>
       <a class="demo-link" id="demo-link" href="manager.html?demo=1">Посмотреть экран менеджера без входа (демо)</a>
+      <span class="login-line" id="login-line" hidden><span id="login-name"></span> · <button type="button" class="linkbtn" id="logout">выйти</button></span>
     </form>
     <span class="status" id="status" aria-live="polite"></span>
   </div>
@@ -430,6 +440,7 @@
   <div class="subtabs" data-for="dialogs" role="tablist" aria-label="Диалоги" hidden>
     <button class="tab chip" type="button" role="tab" data-tab="all" aria-selected="false">все<span class="n" id="n-all">0</span></button>
     <button class="tab chip" type="button" role="tab" data-tab="problems" aria-selected="false" title="Диалоги, где сработало правило кода: оператор после ответа, ответ без модели, повтор вопроса, слово недовольства и другие">проблемные<span class="n" id="n-problems">0</span></button>
+    <span class="fb-slot" id="fb-slot" title="Отметки клиентов под ответами агента и нажатия «Купить на Store»"></span>
     <button class="btn ghost sm" type="button" id="export-csv" title="Одна строка на сообщение, текст клиента замаскирован">Выгрузить CSV</button>
   </div>
   <div class="subtabs" data-for="know" role="tablist" aria-label="Знания и спрос" hidden>

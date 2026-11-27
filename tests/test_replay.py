@@ -277,3 +277,17 @@ def test_summary_classes_and_no_oracle_without_catalog():
     assert s["outcomes"]["timeout_fallback"] == 1
     assert s["answered_without_manager"] == 2  # 4 records - 1 hand-off - 1 turn-cap fallback
     assert s["true_success"] is None and s["classes"]["turn_cap_fallback"] == "timeout_fallback"
+
+
+# wave 13, item 8: the knowledge-base class of the code oracle needs a how-to / order / key / invoice / documents
+# intent AND no product to price. Synthetic messages.
+@pytest.mark.parametrize("msg, want", [
+    ("Ключ не пришёл после оплаты, что делать?", True),
+    ("Как получить закрывающие документы?", True),
+    ("Нужен антивирус, нужно установить на 50 ПК, сколько стоит", False),     # install word + price ask
+    ("Нужен договор поставки и цена на KL4863RAKFS", False),                  # article in the message
+    ("Цена с НДС на лицензию Касперский на 20 ПК?", False),                   # VAT word only
+    ("Подготовьте реквизиты для КП на 10 лицензий", False),                   # requisites word only
+])
+def test_oracle_kb_intent(msg, want):
+    assert rp.kb_intent(msg) is want

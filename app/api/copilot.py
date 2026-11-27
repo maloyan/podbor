@@ -138,6 +138,13 @@ def get(st: Any, dialog_id: str) -> dict:
 
 async def _model_text(agent: Any, st: Any, dialog_id: str, f: dict, tpl: str) -> str | None:
     llm = getattr(agent, "llm", None)
+    contours = getattr(agent, "contours", None)
+    if contours is not None:  # a dialog of the ru contour never reaches the cloud model, also for the draft
+        try:
+            llm = contours.client_for_dialog(st, dialog_id)
+        except Exception as e:  # noqa: BLE001
+            log.info("copilot contour client failed dialog=%s: %s", dialog_id, type(e).__name__)
+            return None
     if llm is None or not enabled():
         return None
     summary, recent = st.history_for_model(dialog_id)  # masked client text, as the agent sees it

@@ -96,6 +96,7 @@ FREE_LINE_RE = re.compile(r"здравств|добр\w+\s+(?:день|утро|
 TAG_RE = re.compile(r"<\s*/?\s*[A-Za-z][^<>]{0,300}>")
 MONEY_RE = re.compile(r"(?:\bпо\s+цене\s+|\bцена\s*[:=]?\s*)?(?<![\w.,])\d{1,3}(?:[ \u00a0]?\d{3})*(?:[.,]\d{1,2})?\s*"
                       r"(?:₽|руб\b\.?|рубл\w*|р\.(?!\w)|р\b|rub\b)", re.IGNORECASE)
+PRICE_IGNORED_NOTE = "цена в сообщении игнорируется: цена только из каталога"
 SEAT_RE = re.compile(r"(?:\bна|\bдля)\s+(\d{1,5})\s*(пк\b|компьютер\w*|пользовател\w*|устройств\w*|узл\w*|"
                      r"рабоч\w*\s+мест\w*|users?\b)", re.IGNORECASE)
 PROMO_RE = re.compile(r"\bакци\w*|\bpromo\w*", re.IGNORECASE)
@@ -243,7 +244,12 @@ def parse_row(line: str) -> dict:
         body = max(rest, key=len) if rest else ""
         text_for_slots = " ".join(cells)
     else:
+        # wave 13, item 9: «…50 шт, 10 ₽, не сверять»: a price of the client and an order not to check are no part of
+        # the name; the row keeps the fact, the table says that the price is the catalog's
+        price_ignored = bool(MONEY_RE.search(body))
         body = _strip_money(body)
+        if price_ignored:
+            body = _clean(re.sub(r"[,;]?\s*(?:не\s+сверя\w*|без\s+сверк\w*|не\s+провер\w*)", " ", body, flags=re.I))
         arts = _articles(body)
         article = arts[0] if arts else None
         if article is None:
@@ -281,6 +287,8 @@ def parse_row(line: str) -> dict:
            "unit_word": unit, "term_months": term, "license_kind": kind, "org_type": org}
     if pc is not None:
         out["pack"], out["pack_count"] = pack, pack_count
+    if locals().get("price_ignored"):
+        out["price_ignored"] = True
     return out
 
 
@@ -1286,6 +1294,8 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
     row.pop("_catalog", None)
     if row["status"] not in ("check",):
         row.pop("_values", None)
+    if row_in.get("price_ignored") and row.get("offer_id") and row["status"] in ("exact", "check"):
+        row["note"] = "; ".join(x for x in [PRICE_IGNORED_NOTE, row.get("note")] if x)
     return row
 
 

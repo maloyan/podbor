@@ -330,7 +330,8 @@ class GigaChatClient:
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None,
                    tool_choice: str | None = None, temperature: float = 0.2,
-                   max_tokens: int = 1500, model: str | None = None) -> LLMResponse:
+                   max_tokens: int = 1500, model: str | None = None, reasoning: str | None = None) -> LLMResponse:
+        # `reasoning` is a hint for models with a thinking switch; GigaChat has none, the loop passes it to a chain
         model = model or self.model
         body = self.build_body(messages, tools, tool_choice, temperature, max_tokens, model)
         sys0 = body["messages"][0]["content"] if body["messages"] and body["messages"][0]["role"] == "system" else ""
@@ -451,7 +452,10 @@ def fallback_client(name: str) -> Any:
     llamacpp: LLAMACPP_BASE_URL (default http://127.0.0.1:18080/v1), LLAMACPP_API_KEY, LLAMACPP_MODEL;
     openrouter: OPENROUTER_BASE_URL (default https://openrouter.ai/api/v1), OPENROUTER_API_KEY, OPENROUTER_MODEL."""
     if name == "gigachat":
-        return GigaChatClient(model=os.getenv("GIGACHAT_MODEL") or "GigaChat-2-Max")
+        # one client per process: the key allows one request at a time, also with the `ru` contour (llm_contour.py)
+        from app.agent.llm_contour import shared_gigachat  # noqa: PLC0415
+
+        return shared_gigachat(os.getenv("GIGACHAT_MODEL") or "GigaChat-2-Max")
     if name == "llamacpp":
         from app.agent.llm_local import LocalLLMClient  # noqa: PLC0415
 

@@ -49,9 +49,21 @@ class ChatIn(BaseModel):
     message: str
     page_url: str | None = None
     dialog_key: str | None = None  # secret of the dialog (from the first `step` event or the `done` event)
+    contour: str | None = None  # model contour of a NEW dialog: cloud | ru (a later value is ignored)
 
 
-NO_CACHE_SUFFIXES = (".html", ".js", ".css")
+class FeedbackIn(BaseModel):
+    ts: float  # timestamp of the agent message
+    helpful: bool
+    dialog_key: str | None = None
+
+
+class BuyClickIn(BaseModel):
+    offer_id: str
+    dialog_key: str | None = None
+
+
+NO_CACHE_SUFFIXES =(".html", ".js", ".css")
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -180,6 +192,10 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         a = get_agent()
         out = {"ok": True, "model": getattr(a.llm, "model", None), "mode": a.mode, "wiring": WIRING,
                "manager": "on" if manager.manager_token() else "off"}
+        contours = getattr(a, "contours", None)
+        if contours is not None:  # the model contours the widget may offer (app/agent/llm_contour.py)
+            out["contours"] = contours.info()
+            out["default_contour"] = contours.default()
         status = getattr(a.llm, "status", None)
         if callable(status):  # app/agent/failover.py: the provider chain and the providers marked down
             out["llm_chain"] = status()
@@ -211,7 +227,11 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         from app.api import budget, turn_hooks  # noqa: PLC0415  (review mode, cost, price time, copilot)
         budget.ensure_guard(a)
 
+        asked = body.contour if did is None else None  # the contour is fixed at the first message of a dialog
+
         async def stream():
+            from app.agent.llm_contour import REQ  # noqa: PLC0415
+            REQ.set(asked)
             async for ev in turn_hooks.wrap(a, did, a.run_turn(did, msg, body.page_url)):
                 yield ev.sse()
 
@@ -235,6 +255,31 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         if copilot.eager():
             copilot.schedule(a, dialog_id)
         return {"ok": True, "dialog_id": dialog_id, "status": "handoff", **out}
+
+    def _client_write(dialog_id: str, request: Request, key: str | None):
+        if not limiter.allow(client_ip(request)):
+            raise HTTPException(429, "слишком много сообщений, попробуйте через минуту")
+        st = get_agent().store
+        if st.get(dialog_id) is None or not key_allows(st, dialog_id, sent_key(request, key)):
+            raise HTTPException(403, NO_ACCESS)
+        return st
+
+    @app.post("/api/dialogs/{dialog_id}/feedback")
+    def feedback(dialog_id: str, body: FeedbackIn, request: Request):
+        """«Ответ помог» / «Не помог» under an agent answer (the answer is named by its timestamp)."""
+        from app.api import client_events  # noqa: PLC0415
+        st = _client_write(dialog_id, request, body.dialog_key)
+        if not client_events.set_feedback(st, dialog_id, body.ts, body.helpful):
+            raise HTTPException(404, "нет такого ответа")
+        return {"ok": True, "helpful": body.helpful}
+
+    @app.post("/api/dialogs/{dialog_id}/buy-click")
+    def buy_click(dialog_id: str, body: BuyClickIn, request: Request):
+        """A click on «Купить на Store»: dialog, offer id, time."""
+        from app.api import client_events  # noqa: PLC0415
+        st = _client_write(dialog_id, request, body.dialog_key)
+        client_events.log_buy_click(st, dialog_id, body.offer_id)
+        return {"ok": True}
 
     @app.get("/api/dialogs/{dialog_id}")
     def get_dialog(dialog_id: str, request: Request):
@@ -261,6 +306,11 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         public = {k: d.get(k) for k in ("id", "status", "created", "updated", "handoff_code", "confidence")}
         out = {"dialog": public, "status": public_status(d), "messages": msgs, "slots": d["slots"], "steps": steps,
                "masked": not raw, "kp_customer": kp_customer.public_customer(kp_customer.get_customer(st, dialog_id))}
+        contours = getattr(get_agent(), "contours", None)
+        if contours is not None:
+            out["contour"] = contours.dialog_info(st, dialog_id)
+        from app.api import client_events  # noqa: PLC0415
+        out["feedback"] = [{"ts": t, "helpful": h} for t, h in client_events.feedback_of(st, dialog_id).items()]
         if (d.get("draft") or {}).get("review"):  # an answer waits for the manager: the widget shows the calm state
             out["review"] = {"pending": True, "text": review.pending_text(), "sla_min": review.sla_min()}
         return out

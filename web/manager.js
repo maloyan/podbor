@@ -242,8 +242,17 @@
       box.appendChild(c);
     });
   }
+  var statContours = [];
   function renderStats(s) {
     if (!s) return;
+    statContours = s.contours || [];
+    // two small numbers in the header of the section «Диалоги»: the client's marks and the clicks on «Купить на Store»
+    var fb = $("fb-slot");
+    if (fb) {
+      fb.textContent = "";
+      fb.appendChild(el("span", "fb-n", "помог " + (s.helpful || 0) + " · не помог " + (s.not_helpful || 0)));
+      fb.appendChild(el("span", "fb-n", "«Купить на Store»: " + (s.buy_clicks || 0)));
+    }
     var n = s.dialogs != null ? s.dialogs : s.n_dialogs;
     $("s-dialogs").textContent = n != null ? n : "-";
     // closed with no manager = ended with an offer, a knowledge base answer or a refusal, no hand-off
@@ -317,6 +326,14 @@
   // ---------- list ----------
   function isKp(it) { return it.kind === "kp" || it.status === "kp_draft" || (!!it.kp_url && it.status !== "kp_approved"); }
   function isHandoff(it) { return it.kind === "handoff" || it.status === "handoff" || it.handoff === true; }
+  // the model contour of a dialog (app/agent/llm_contour.py): cloud | ru
+  var CONTOUR_RU = { cloud: "облако (демо)", ru: "Россия" };
+  function contourChip(c) {
+    if (!c) return null;
+    var s = el("span", "badge contour-chip", "контур: " + (CONTOUR_RU[c] || c));
+    s.title = c === "ru" ? "Диалог идёт на модели в России (GigaChat), облачная модель не вызывается" : "Диалог идёт на облачной модели стенда";
+    return s;
+  }
   function badgeFor(it) {
     if (isKp(it)) return el("span", "badge kp", "Черновик КП");
     if (it.kind === "draft" || it.has_draft) return el("span", "badge kp", "Черновик ответа");
@@ -488,6 +505,7 @@
       var idEl = el("span", "item-id", "#" + String(it.dialog_id || "").slice(0, 6));
       idEl.title = it.dialog_id;
       top2.appendChild(idEl);
+      if (it.contour === "ru") top2.appendChild(contourChip(it.contour));  // the default contour stays quiet
       var wc = waitChip(it);
       if (wc) {
         // waiting since the hand-off: amber after the target (2 min), red after 10 min
@@ -529,8 +547,18 @@
     chosen_offers: "Выбрано", page_url: "Страница", coupon: "Купон 5 %", lang: "Язык",
     edition: "Редакция", need_hint: "Задача со слов клиента"
   };
-  var VAL_RU = { new: "новая", renewal: "продление", upgrade: "переход", commercial: "коммерческая",
-                 government: "государственная", education: "образование", nonprofit: "некоммерческая", home: "для дома" };
+  // slot values the summary can show (app/agent/checker.py, loop.py KIND_LABELS and ORG_LABELS, app/catalog/units.py);
+  // a value that is not here shows as it is
+  var VAL_RU = { new: "новая", renewal: "продление", upgrade: "переход", crossgrade: "кросс-грейд", support: "техподдержка",
+                 subscription: "подписка", perpetual: "бессрочная", other: "другое",
+                 commercial: "коммерческая", academic: "образовательная", government: "государственная", education: "образование",
+                 nonprofit: "некоммерческая", home: "для дома",
+                 workstation: "рабочее место", node: "узел", user: "пользователь", mailbox: "почтовый ящик", server: "сервер",
+                 core: "ядро", device: "устройство", admin: "администратор", session: "сессия", organization: "организация",
+                 piece: "штука", unknown: "не указано",
+                 windows: "Windows", linux: "Linux", macos: "macOS", android: "Android", ios: "iOS",
+                 true: "да", false: "нет" };
+  function valRu(v) { var k = String(v); return Object.prototype.hasOwnProperty.call(VAL_RU, k) ? VAL_RU[k] : k; }
 
   function renderDetail(d) {
     var box = $("detail");
@@ -550,6 +578,8 @@
     meta.appendChild(document.createTextNode([when(d.created_at), d.page_url ? "страница: " + d.page_url : ""].filter(Boolean).join(" · ")));
     var dc = confChip(d.confidence, d.handoff_code);
     if (dc) { meta.appendChild(document.createTextNode(" ")); meta.appendChild(dc); }
+    var cc = contourChip(d.contour);
+    if (cc) { meta.appendChild(document.createTextNode(" ")); meta.appendChild(cc); }
     box.appendChild(meta);
     if (waitsForManager(d) || d.mgr_state === "answered_by_manager" || d.mgr_state === "handoff_unanswered") box.appendChild(claimBar(d));
     var kpTop = kpTopLine(d, d.kp || (d.kp_url ? { url: d.kp_url } : null) || state.kpFor[d.dialog_id]);
@@ -620,7 +650,7 @@
       keys.forEach(function (k2) {
         var v = slots[k2];
         dl.appendChild(el("dt", null, SLOT_RU[k2] || k2));
-        dl.appendChild(el("dd", null, Array.isArray(v) ? v.join(", ") : (typeof v === "object" ? JSON.stringify(v) : (VAL_RU[v] || String(v)))));
+        dl.appendChild(el("dd", null, Array.isArray(v) ? v.join(", ") : (typeof v === "object" ? JSON.stringify(v) : valRu(v))));
       });
       sb.appendChild(dl);
     }
@@ -773,7 +803,34 @@
   }
 
   // «Взять в работу» / «Вернуть в очередь»: 6-8 managers share one queue; the name comes from the header field
+  // «Вернуть агенту»: the agent answers the next client message again (POST .../return); the status follows
+  function canReturn(d) {
+    if (d.status === "closed" || d.mgr_state === "closed_by_manager" || d.mgr_state === "closed_by_agent") return false;
+    return !!((d.slots || {}).mgr_hold) || (d.claimed_by && !d.claim_expired) ||
+      d.mgr_state === "answered_by_manager" || d.mgr_state === "client_replied";
+  }
+  function returnBtn(d) {
+    var b = el("button", "btn ghost sm return-agent", "Вернуть агенту");
+    b.type = "button";
+    b.title = "Агент снова отвечает клиенту на его следующее сообщение. Менеджер больше не держит диалог.";
+    b.addEventListener("click", function () {
+      if (!myName()) { alertMsg("Введите своё имя в поле «Имя» вверху."); $("mgr-name").focus(); return; }
+      b.disabled = true;
+      api("POST", "/api/manager/dialogs/" + encodeURIComponent(d.dialog_id) + "/return", { name: myName() }).then(function () {
+        alertMsg(""); state.currentJson = ""; $("status").textContent = "диалог возвращён агенту"; return refresh();
+      }, function (e) {
+        b.disabled = false;
+        alertMsg(e.status === 409 ? e.message : "Не удалось вернуть диалог агенту: " + e.message);
+      });
+    });
+    return b;
+  }
   function claimBar(d) {
+    var bar = claimBar0(d);
+    if (canReturn(d) && !DEMO) bar.appendChild(returnBtn(d));
+    return bar;
+  }
+  function claimBar0(d) {
     var bar = el("div", "claim-bar");
     var w = waitChip(d);
     var me = myName();
@@ -990,7 +1047,7 @@
       } else if (k === "Параметры") {
         dd.textContent = parts[k].split(/,\s*/).map(function (kv) {
           var m = /^([a-z_]+)=(.*)$/.exec(kv);
-          return m ? (SLOT_RU[m[1]] || m[1]) + ": " + (VAL_RU[m[2]] || m[2]) : kv;
+          return m ? (SLOT_RU[m[1]] || m[1]) + ": " + valRu(m[2]) : kv;
         }).join(", ");
       } else if (k === "Черновик КП для менеджера") {
         // the link itself is at the top of the card; a signed URL as text helps nobody
@@ -1347,6 +1404,14 @@
 
   // ---------- poll ----------
   var pollTimer = null;
+  // after a successful login the token and name fields fold into one line «Анна · выйти»
+  function setLogged(on) {
+    var f = $("tok-form");
+    if (!f || MOCK || DEMO) return;
+    f.classList.toggle("logged", !!on);
+    $("login-line").hidden = !on;
+    if (on) $("login-name").textContent = myName() || "менеджер";
+  }
   function refresh() {
     return Promise.all([
       api("GET", "/api/manager/stats"),
@@ -1357,6 +1422,7 @@
       state.q ? api("GET", "/api/manager/dialogs?q=" + encodeURIComponent(state.q)) : Promise.resolve(null)
     ]).then(function (r) {
       alertMsg("");
+      setLogged(true);
       renderStats(r[0]);
       var q = r[1] || {};
       if (q.now) clockSkew = +q.now - Date.now() / 1000;
@@ -1381,7 +1447,7 @@
       }
       if (state.current && state.current.dialog_id) return loadDialog(state.current.dialog_id);
     }).catch(function (e) {
-      if (e.auth) alertMsg("Неверный токен. Введите X-Manager-Token и нажмите «Войти».");
+      if (e.auth) { setLogged(false); alertMsg("Неверный токен. Введите X-Manager-Token и нажмите «Войти»."); }
       else alertMsg("Сервер не отвечает (" + e.message + "). Повтор через 5 с.");
     });
   }
@@ -1454,6 +1520,11 @@
     function row(k, v, cls) { dl.appendChild(el("dt", null, k)); dl.appendChild(el("dd", cls || null, v == null || v === "" ? "-" : String(v))); }
     row("Модель", health.model);
     row("Режим агента", health.mode === "assist" ? "черновик для менеджера" : health.mode === "auto" ? "отвечает сам" : health.mode);
+    (health.contours || []).forEach(function (c) {
+      var n = (statContours.filter(function (x) { return x.name === c.name; })[0] || {}).dialogs;
+      row("Контур: " + (CONTOUR_RU[c.name] || c.name), (c.model || "модель не названа") + (c.default ? " · по умолчанию" : "") +
+        (n != null ? " · диалогов: " + n : ""));
+    });
     var ch = health.llm_chain;
     if (ch && ch.providers) {
       ch.providers.forEach(function (p, i) {
@@ -1489,7 +1560,15 @@
   $("mgr-name").addEventListener("change", function () {
     var n = $("mgr-name").value.replace(/\s+/g, " ").trim();
     if (n) setName(n);
+    if ($("tok-form").classList.contains("logged")) $("login-name").textContent = n || "менеджер";
     if (state.current) { state.currentJson = ""; refresh(); }
+  });
+  $("logout").addEventListener("click", function () {
+    store("set", TOKEN_KEY, "");
+    clearInterval(pollTimer);
+    $("tok").value = "";
+    setLogged(false);
+    alertMsg("Вы вышли. Введите токен менеджера, чтобы открыть очередь.");
   });
   $("tok").value = store("get", TOKEN_KEY) || "";
   $("tok-form").addEventListener("submit", function (e) {

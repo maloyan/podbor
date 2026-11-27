@@ -472,9 +472,23 @@ ORACLE_RIGHT = {"offer": {"offer"}, "offer_or_question": {"offer", "question"}, 
 PRICE_ASK = re.compile(r"сколько\s+(?:\w+\s+){0,3}сто|стоимост|цен[аыуе]\b|цены|прайс|почём|почем|price|cost|"
                        r"купить|приобрес|приобрет|заказать|закуп|оформить|в\s+наличии|наличи|есть\s+ли|есть\s+у\s+вас|"
                        r"продаете|продаёте|интересует|нужн[аоы]?\b|нужен|требуется|счет|счёт|кп\b|коммерческ", re.I)
-KB_Q = re.compile(r"ключ|активац|скачат|дистрибутив|установ|доставк|получ\w+\s+(?:лиценз|ключ|товар)|заказ\s*№|"
-                  r"статус\w*\s+заказ|оплат|закрывающ|упд|акт\b|возврат|личн\w+\s+кабинет|"
-                  r"как\s+(?:оформить|купить|оплатить)|ндс|счет[- ]оферт|договор|реквизит", re.I)
+# wave 13, item 8: the knowledge-base class needs a how-to / order / key / invoice / documents intent. A product
+# question that only holds a weak word (установ, договор, реквизит, НДС, оплата) is not a knowledge-base question.
+KB_Q = re.compile(r"ключ|активац|скачат|дистрибутив|доставк|получ\w+\s+(?:лиценз|ключ|товар)|заказ\s*№|"
+                  r"статус\w*\s+заказ|закрывающ|упд|акт\b|возврат|личн\w+\s+кабинет|"
+                  r"как\s+(?:оформить|купить|оплатить)|счет[- ]оферт", re.I)
+KB_WEAK = re.compile(r"оплат|ндс", re.I)
+KB_HOWTO = re.compile(r"как\s+(?:оплат|получ|оформ|купить|скач|актив)|не\s+(?:пришл|приш[её]л|получ)|где\s+(?:ключ|скач|взять)|"
+                      r"когда\s+(?:придет|придёт|будет)|куда\s+(?:придет|придёт)|что\s+делать", re.I)
+
+
+def kb_intent(msg: str) -> bool:
+    """True when the message is a how-to / order / key / invoice / documents question with no product to price
+    (no article code). A strong word is enough; a weak word (оплата, НДС) needs a how-to phrase."""
+    from app.agent.loop import article_codes  # noqa: PLC0415
+    if article_codes(msg):
+        return False
+    return bool(KB_Q.search(msg)) or (bool(KB_WEAK.search(msg)) and bool(KB_HOWTO.search(msg)))
 
 
 class Oracle:
@@ -532,7 +546,7 @@ class Oracle:
             tgt, src = text_line, "text"
         elif not tgt and page_line:
             tgt, src = page_line, "page_line"
-        price_ask, kbq = bool(PRICE_ASK.search(msg)), bool(KB_Q.search(msg))
+        price_ask, kbq = bool(PRICE_ASK.search(msg)), kb_intent(msg)
         if p.TENDER_RE.search(msg) or p.DEFER_RE.search(msg) or p.wants_operator(msg) or p.is_complaint(msg):
             return "handoff"
         m = re.search(r"(\d+)\s*%", msg)
