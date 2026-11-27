@@ -1,0 +1,13 @@
+low run 1: turn1 4.9s turn2 7.2s path=multi cards: 229556x1 5066x50
+off run 1: turn1 4.6s turn2 4.8s path=multi cards: 229556x1 5066x50
+low run 2: turn1 1.8s turn2 9.0s path=multi cards: 38669x50
+off run 2: turn1 1.0s turn2 4.3s path=multi cards: 229556x1 5066x50
+low run 3: turn1 5.5s turn2 9.0s path=multi cards: 229556x1 5066x50
+off run 3: turn1 1.0s turn2 4.4s path=multi cards: 229556x1 5066x50
+low run 4: turn1 5.6s turn2 2.7s path=multi cards:
+off run 4: turn1 2.7s turn2 4.3s path=multi cards: 229556x1 5066x50
+low run 5: turn1 3.3s turn2 11.6s path=multi cards: 229556x1 5066x50
+off run 5: turn1 1.6s turn2 6.8s path=multi cards: 229556x1 5066x50
+low run 6: turn1 3.1s turn2 5.0s path=multi cards: 229556x1 5066x50
+off run 6: turn1 1.0s turn2 3.6s path=multi cards: 229556x1 5066x50
+L2DONE

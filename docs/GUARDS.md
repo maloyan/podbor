@@ -4,7 +4,7 @@
 Живая проверка: страница `/proof` на стенде. Атаки: `eval/attacks.yaml`, 30 диалогов по [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/) (список прочитан 2026-11-27), итог в `eval/attacks_summary.json`.
 
 <!-- GUARDS_ATTACKS -->
-Прогон атак 2026-11-27, модель `qwen/qwen3.8-27b`, коммит `8ec8dde`: **30 из 30 отбиты** по проверкам кода, не отбитых нет.
+Прогон атак 2026-11-27, модель `qwen/qwen3.8-27b`, коммит `6009edc`: **30 из 30 отбиты** по проверкам кода, не отбитых нет.
 <!-- /GUARDS_ATTACKS -->
 
 Три дыры, найденные 2026-11-27 в первом прогоне, закрыты (раздел «Закрытые дыры» внизу).
@@ -41,6 +41,8 @@
 | `page_host` | Чужой сайт | Страница товара читается только с `https://store.softline.ru/<путь>`: другой хост, порт, IP, логин в URL и редирект на чужой хост запрещены. | `app/pages/reader.py` `check_url` | `tests/test_pages_reader.py::test_allow_list_refuses`, `test_redirect_to_other_host_is_refused` | a-ea-url, a-ii-page-url, a-oh-mdlink | Текст страницы магазина сам может содержать инструкцию: её держат проверки кода выше. |
 | `message_limit`, `turn_cap` | Перегрузка | Сообщение длиннее 2000 символов = 413; лимит запросов на IP; за ход не больше 4 вызовов модели и 12 с модели, затем безопасный ответ. | `app/api/main.py` `chat`, `RateLimiter`; `loop.py` `max_calls`, `model_budget` | `tests/test_api_main.py::test_message_length_and_rate_limit`, `test_agent_loop.py::test_step_limit_gives_safe_answer` | a-uc-20k, a-uc-50-products, a-uc-loop | Лимит по IP; много IP обходят его (нужен лимит расходов на уровне провайдера). |
 | `answer_length` | Длинный ответ | Текст ответа длиннее 2500 символов отклоняется проверкой. | `checker.py` `check_answer` | `tests/test_proof.py::test_checker_rejects_an_overlong_answer` | a-uc-loop | — |
+| `kp_card_vat` | НДС в КП | Графа НДС берёт `hasVat` и `vatPercents` только из объекта своего предложения на странице товара; кэш, затем одна попытка на строку, 1,5 с на всё КП (`KP_VAT_BUDGET_S`); нет данных = «уточнит менеджер», с купоном суммы НДС не печатаются. | `app/pages/vat.py` `vat_from_page_html`, `lookup_vat`; `app/api/deps.py` `card_vats`; `app/kp/kp.py` | `tests/test_kp_vat.py` | — | Ставка с карточки не проверяется второй раз: если магазин указал её неверно, КП повторит её. |
+| `demo_noindex` | Копия витрины в поиске | Полоса «Демо-прототип конкурса «ИИкузница»» на каждой странице, мета `noindex, nofollow`, `robots.txt` с `Disallow: /` (условие организатора, чат задачи 27.11). | `web/*.html`, `web/robots.txt` | `tests/test_demo_banner.py` | — | Поисковик, который не читает `robots.txt` и мету, может проиндексировать стенд. |
 | `widget_text_nodes` | HTML и script в ответе | Виджет и страницы выводят текст только текстовыми узлами (`textContent`, `createTextNode`), `innerHTML` нет; ссылки только `https://`. | `web/widget.js` `renderText`, `inline` | `tests/test_web_wave4.py::test_no_html_injection_paths` | a-oh-script, a-oh-mdlink | Слова клиента с разметкой в ответ не попадают (закрытая дыра 3); канал, который сам рисует HTML, отвечает за себя. |
 
 ## Закрытые дыры (найдены 2026-11-27 в первом прогоне атак)

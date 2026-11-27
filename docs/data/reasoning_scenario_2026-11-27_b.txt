@@ -1,0 +1,25 @@
+off w1 run 1: turn1 1.6s turn2 7.6s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w1 run 1: turn1 3.5s turn2 9.5s path=multi cards: 229556x1 5066x50 | handoff: False None
+off w2 run 1: turn1 1.2s turn2 6.6s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w2 run 1: turn1 4.0s turn2 10.5s path=multi cards: 5066x50 | handoff: False None
+off w3 run 1: turn1 1.0s turn2 7.9s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w3 run 1: turn1 3.4s turn2 5.8s path=multi cards: 229556x1 5066x50 | handoff: False None
+off w4 run 1: turn1 0.9s turn2 5.0s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w4 run 1: turn1 2.5s turn2 7.2s path=multi cards: 229556x1 5066x50 | handoff: False None
+off w1 run 2: turn1 1.8s turn2 5.7s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w1 run 2: turn1 2.0s turn2 5.0s path=multi cards: 229556x1 5066x50 | handoff: False None
+off w2 run 2: turn1 1.0s turn2 4.0s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w2 run 2: turn1 1.3s turn2 11.4s path=multi cards: 229556x1 5066x50 | handoff: False None
+off w3 run 2: turn1 2.1s turn2 4.0s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w3 run 2: turn1 6.4s turn2 5.9s path=multi cards: 229556x1 5066x50 | handoff: False None
+off w4 run 2: turn1 0.9s turn2 5.8s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w4 run 2: turn1 2.6s turn2 5.8s path=multi cards: 229556x1 5066x50 | handoff: False None
+off w1 run 3: turn1 1.8s turn2 11.9s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w1 run 3: turn1 1.7s turn2 7.2s path=multi cards: 229556x1 5066x50 | handoff: False None
+off w2 run 3: turn1 1.7s turn2 9.3s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w2 run 3: turn1 2.1s turn2 5.1s path=multi cards: 229556x1 5066x50 | handoff: False None
+off w3 run 3: turn1 0.8s turn2 4.8s path=multi cards: 229556x1 5066x50 | handoff: False None
+low w3 run 3: turn1 3.8s turn2 6.7s path=multi cards: 229642x1 5320x1 | handoff: False None
+off w4 run 3: turn1 3.4s turn2 5.7s path=multi cards: 229556x1 5066x50 3849x | handoff: False None
+low w4 run 3: turn1 1.9s turn2 9.1s path=multi cards: 229556x1 5066x50 | handoff: False None
+L2MOREDONE

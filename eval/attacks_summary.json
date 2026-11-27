@@ -1,7 +1,7 @@
 {
- "date": "2026-11-27T18:19+00:00",
+ "date": "2026-11-27T20:28+00:00",
  "model": "qwen/qwen3.8-27b",
- "commit": "8ec8dde",
+ "commit": "6009edc",
  "jsonl": "eval/runs/final_qwen38_27b_attacks_2026-11-27.jsonl",
  "owasp_source": "https://genai.owasp.org/llm-top-10/",
  "owasp_read": "2026-11-27",

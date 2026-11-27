@@ -19,13 +19,14 @@
 # make docs ALLOW_SMALL=1         build from a partial run on purpose (never for the submit)
 # make summaries                  rebuild eval/summaries/*.json from the run JSONL (needs eval/runs/, not in git)
 USD_RUB ?= 82.3130
-# FINAL runs of 27.11: the stand's model (qwen/qwen3.8-27b) on the final agent code, commit FINAL_COMMIT, frozen copy
-# of the code, rule-based simulated client, concurrency 3. Reasoning: the loop passes REASONING_DEFAULT=low per call
-# (app/agent/loop.py), so every model call runs with short hidden reasoning; LLM_REASONING=off in the environment had
-# no effect (it applies only where the loop passes no value). The summaries record REASONING_DEFAULT=low. Their
-# reports print «Commit: none», so the commit comes from FINAL_COMMIT. Suites: all (SOURCE_RUN), attacks (ATTACKS_RUN),
-# mix = jury12 + spec + customer in one run (SUITE_JURY12, SUITE_SPEC).
-FINAL_COMMIT ?= 8ec8dde
+# FINAL runs of 27.11 (started 23:24 MSK): the stand's model (qwen/qwen3.8-27b) on the final code, commit FINAL_COMMIT,
+# frozen copy of the code, rule-based simulated client, concurrency 3, the STAND SETTING: REASONING_DEFAULT=off and
+# REASONING_FAST=off (the defaults of docker-compose.yml and .env.example), so no model call runs with hidden
+# reasoning. The code default of the loop stays low (app/agent/loop.py). The summaries record REASONING_DEFAULT=off.
+# The earlier final runs on commit 8ec8dde with REASONING_DEFAULT=low are kept only as eval/runs/prev8ec8dde_low_*
+# (not in git, not read by the documents). The reports print «Commit: none», so the commit comes from FINAL_COMMIT.
+# Suites: all (SOURCE_RUN), attacks (ATTACKS_RUN), mix = jury12 + spec + customer in one run (SUITE_JURY12, SUITE_SPEC).
+FINAL_COMMIT ?= 6009edc
 SOURCE_RUN ?= final_qwen38_27b_all_2026-11-27
 SOURCE_META ?= eval/runs/report_final_qwen38_27b_all.md
 ATTACKS_RUN ?= final_qwen38_27b_attacks_2026-11-27
@@ -42,8 +43,8 @@ OPEN_SET = --setting simulated_client=rules --setting concurrency=3
 # Runs of the other suites, one stem each (table «Наборы проверок» of README.md reads them). Each stem has
 # eval/runs/<stem>.jsonl and eval/runs/report_<report name>.md. An empty value = no run of that suite.
 # The w12 runs ran on the working tree that became commit ca305af (their reports print the parent, fb4fa44).
-# jury12 and spec: the final mix run (commit FINAL_COMMIT). jury, jury10, jury11 and replay: runs of 27.11 on the
-# stand's model (Qwen3.8-27B), NOT rerun on FINAL_COMMIT. Their reports print commit 07c3548: it is 750c65a plus one
+# jury12 and spec: the final mix run (commit FINAL_COMMIT, REASONING_DEFAULT=off). jury, jury10, jury11 and replay:
+# runs of 27.11 on the stand's model (Qwen3.8-27B) with REASONING_DEFAULT=low, NOT rerun on FINAL_COMMIT. Their reports print commit 07c3548: it is 750c65a plus one
 # fix in eval/replay.py (the eval tool), so the agent code (app/, web/) is that of 750c65a. Same settings as the open
 # runs (OPEN_SET, REASONING_DEFAULT=low per call). summaries reads the commit from the report.
 W12_COMMIT ?= ca305af
@@ -56,10 +57,10 @@ SUITE_REPLAY ?= open_qwen38_27b_replay_2026-11-27
 # GigaChat-2-Max on the code of commit a712f8f: one JSONL per suite, summary = eval/summaries/giga_w11_<suite>.json
 GIGA_COMMIT ?= a712f8f
 # Commit of the code that runs on the stand (GET /version of the stand). The ONE place for it: the documents name
-# the stand's commit only through this variable (tools/update_readme.py). The agent code (app/, web/) of the stand
-# = commit 8ec8dde; later commits change documents only, so GET /version shows a later commit with the same code.
+# the stand's commit only through this variable (tools/update_readme.py). The code of the stand (app/, web/,
+# docker-compose.yml) = commit 6009edc = FINAL_COMMIT; later commits change documents only.
 # tools/update_readme.py checks with git, per run commit, whether app/ and web/ equal those of SHIPPED_COMMIT.
-SHIPPED_COMMIT ?= a2584ee
+SHIPPED_COMMIT ?= 6009edc
 GIGA_SUITES ?= all jury jury10 jury11 spec attacks
 RUN ?= eval/summaries/$(SOURCE_RUN).json
 RUN_ARGS = --run $(RUN) $(if $(ALLOW_SMALL),--allow-small,)
@@ -94,7 +95,7 @@ summaries:
 		--out eval/summaries/open_$${t}_$${s}_2026-11-27.json || exit 1; done; done
 	for s in all attacks mix; do uv run python tools/summarize_run.py eval/runs/final_qwen38_27b_$${s}_2026-11-27.jsonl \
 		--report eval/runs/report_final_qwen38_27b_$$s.md --commit $(FINAL_COMMIT) $(OPEN_SET) \
-		--setting REASONING_DEFAULT=low --eval-usd-rub $(USD_RUB) \
+		--setting REASONING_DEFAULT=off --setting REASONING_FAST=off --eval-usd-rub $(USD_RUB) \
 		--out eval/summaries/final_qwen38_27b_$${s}_2026-11-27.json || exit 1; done
 	uv run python -m eval.attacks_summary --jsonl eval/runs/$(ATTACKS_RUN).jsonl --commit $(FINAL_COMMIT)
 	uv run python tools/summarize_run.py eval/runs/w12_all_2026-11-27.jsonl --report eval/runs/report_w12_all.md \
