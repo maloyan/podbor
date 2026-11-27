@@ -24,7 +24,7 @@ REAL = [
     ("как купить отечественное по на перепродажу на маркетплейсе", "resale_marketplace"),
     ("могу ли я купить astra linux как физ. лицо?", "private_person_buy"),
     ("самозанятый может купить эту лицензию?", "self_employed_ip"),
-    ("как долго вы будете выставлять счёт?", "request_waiting"),
+    ("как долго вы будете выставлять счёт?", "invoice_timing"),  # 2026-11-27: its own entry (was request_waiting)
     ("нужен счёт за программу, покупаем на юр. лицо", "get_invoice"),
     ("покупаю у вас не первый раз, возможна персональная скидка?", "discounts"),
     ("купили антивирус для дома, как отказаться от пользования и вернуть деньги?", "refund"),
@@ -90,15 +90,15 @@ def _page_urls():
 def test_every_entry_has_fetched_source():
     entries = yaml.safe_load(ENTRIES.read_text(encoding="utf-8"))
     urls = _page_urls()
-    # 45: room for the post-purchase entries added after the kick-off (2026-11-26).
-    assert 20 <= len(entries) <= 45
+    # 60: room for the post-purchase entries (2026-11-26) and the replay themes (2026-11-27).
+    assert 20 <= len(entries) <= 60
     ids = [e["id"] for e in entries]
     assert len(ids) == len(set(ids))
     for e in entries:
         assert e["source_url"] in urls, e["id"]
         assert 3 <= len(e["question_forms"]) <= 6, e["id"]
         assert e["answer"].strip() and e["source_title"].strip()
-        assert str(e["read_date"]) == "2026-11-26"
+        assert str(e["read_date"]) in ("2026-11-26", "2026-11-27")
         if e.get("handoff"):
             assert "уточнит менеджер" in e["answer"], e["id"]
 

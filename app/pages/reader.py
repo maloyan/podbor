@@ -142,6 +142,7 @@ class ProductPages:
         self._transport = transport
         self._async_transport = async_transport
         self.requests_made = 0
+        self._why: dict[str, str | None] = {}  # canonical URL → reason of the last miss (see unavailable_reason)
         self._db_lock = threading.Lock()
         d = os.path.dirname(self.cache_path)
         if d:
@@ -155,9 +156,10 @@ class ProductPages:
 
     # ------------------------------------------------------------------ cache
     def _row(self, url: str) -> tuple | None:
+        """(fetched_at, status, sha256, data, kind) or None."""
         with self._db_lock:
             return self._db.execute(
-                "SELECT fetched_at, status, sha256, data FROM pages WHERE url=?", (url,)
+                "SELECT fetched_at, status, sha256, data, kind FROM pages WHERE url=?", (url,)
             ).fetchone()
 
     def _put(self, url: str, kind: str, status: int, body: bytes | None, data: dict | None, ts: float):
@@ -175,11 +177,37 @@ class ProductPages:
         return row is not None and (time.time() - row[0]) < max_age_hours * 3600
 
     @staticmethod
-    def _page_from_row(row, *, stale: bool = False) -> ProductPage | None:
+    def _page_from_row(row, url: str, *, stale: bool = False) -> ProductPage | None:
+        """The cached page. A row of kind `family` written before 2026-11-27 holds only the family
+        fields (no url, no title): it is built into a page with the URL of the row. Never raises."""
         if row is None or row[1] != 200 or not row[3]:
             return None
-        page = ProductPage.model_validate(json.loads(row[3]))
+        try:
+            data = json.loads(row[3])
+            if not isinstance(data, dict):
+                return None
+            if not data.get("url"):
+                data = {k: v for k, v in data.items() if k in ProductPage.model_fields}
+                data["url"] = url
+                data.setdefault("family_url", url)
+                if data.get("licensing_rules"):
+                    data.setdefault("licensing_url", url)
+                data.setdefault("fetched_at", _iso(row[0]))
+            page = ProductPage.model_validate(data)
+        except Exception as e:  # noqa: BLE001  a bad cache row is a miss, not a crash
+            log.info("pages: cached row of %s does not validate: %s", url, type(e).__name__)
+            return None
         return page.model_copy(update={"stale": stale}) if stale else page
+
+    @staticmethod
+    def _legacy_family(row) -> bool:
+        """A family row with no page fields (older format): a direct get refetches it for the title."""
+        if row is None or row[1] != 200 or not row[3] or (len(row) > 4 and row[4] != "family"):
+            return False
+        try:
+            return not json.loads(row[3]).get("url")
+        except (ValueError, AttributeError):
+            return False
 
     # ------------------------------------------------------------------ fetch (sync)
     def _budget_ok(self) -> bool:
@@ -255,7 +283,20 @@ class ProductPages:
 
     # ------------------------------------------------------------------ assemble
     def _store_family(self, fam_url: str, status: int, body: bytes, ts: float) -> dict | None:
-        data = parse_family(body.decode("utf-8", "replace")) if status == 200 else None
+        """Store the family page as a whole page (title, buyer, delivery and the family tabs), so that a
+        client who opens the family URL itself gets a page too. The family fields win over the offer-style
+        parse, so offers merge the same licensing, description and compare table as before."""
+        if status != 200:
+            self._put(fam_url, "family", status, body, None, ts)
+            return None
+        html = body.decode("utf-8", "replace")
+        data = family_page_data(html, fam_url)
+        data.update(fetched_at=_iso(ts), http_status=status)
+        try:
+            data = ProductPage.model_validate(data).model_dump(mode="json")
+        except Exception as e:  # noqa: BLE001  keep the family fields even if the page fields fail
+            log.info("pages: family page %s does not validate: %s", fam_url, type(e).__name__)
+            data = parse_family(html)
         self._put(fam_url, "family", status, body, data, ts)
         return data
 
@@ -270,7 +311,13 @@ class ProductPages:
             self._put(url, "offer", status, body, None, ts)
             return None
         offer = parse_offer(body.decode("utf-8", "replace"), url)
-        data = merge(offer, family, offer.get("family_url"))
+        fam_url = offer.get("family_url")
+        fam = parse_family(body.decode("utf-8", "replace")) if not fam_url else {}
+        if not fam_url and (fam.get("licensing_rules") or fam.get("versions_compare") or not offer.get("article")):
+            # The URL is itself a family page (own licensing or compare tab, or no article): its tabs win.
+            data = family_page_data(body.decode("utf-8", "replace"), url, offer)
+        else:
+            data = merge(offer, family, fam_url)
         data.update(fetched_at=_iso(ts), http_status=status)
         page = ProductPage.model_validate(data)
         self._put(url, "offer", status, body, page.model_dump(mode="json"), ts)
@@ -282,12 +329,15 @@ class ProductPages:
             canon = check_url(url)
         except ValueError as e:
             log.info("pages: refused url %r: %s", url, e)
+            self._why[str(url)[:512]] = "refused_url"
             return None
         row = None
         try:
             row = self._row(canon)
-            if self._fresh(row, max_age_hours):
-                return self._page_from_row(row)
+            if self._fresh(row, max_age_hours) and not self._legacy_family(row):
+                page = self._page_from_row(row, canon)
+                self._why[canon] = None if page else ("not_found" if row[1] == 404 else "no_page")
+                return page
             status, body = self._fetch(canon)
             ts = time.time()
             family = None
@@ -299,24 +349,32 @@ class ProductPages:
                         try:
                             fs, fb = self._fetch(fam_url)
                             family = self._store_family(fam_url, fs, fb, time.time())
-                        except Exception as e:  # family is optional; keep the stale copy if any
+                        except Exception as e:  # noqa: BLE001  family is optional; keep the stale copy if any
                             log.info("pages: family fetch failed %s: %s", fam_url, e)
-            return self._finish(canon, status, body, family, ts)
+            page = self._finish(canon, status, body, family, ts)
+            self._why[canon] = None if page else ("not_found" if status == 404 else f"http_{status}")
+            return page
         except Exception as e:
             log.info("pages: fetch failed %s: %s", canon, e)
-            return self._page_from_row(row, stale=True)
+            fresh = self._fresh(row, max_age_hours)
+            page = self._page_from_row(row, canon, stale=not fresh)
+            self._why[canon] = None if page else "fetch_failed"
+            return page
 
     async def aget(self, url: str, *, max_age_hours: int = 24) -> ProductPage | None:
         try:
             canon = check_url(url)
         except ValueError as e:
             log.info("pages: refused url %r: %s", url, e)
+            self._why[str(url)[:512]] = "refused_url"
             return None
         row = None
         try:
             row = self._row(canon)
-            if self._fresh(row, max_age_hours):
-                return self._page_from_row(row)
+            if self._fresh(row, max_age_hours) and not self._legacy_family(row):
+                page = self._page_from_row(row, canon)
+                self._why[canon] = None if page else ("not_found" if row[1] == 404 else "no_page")
+                return page
             status, body = await self._afetch(canon)
             ts = time.time()
             family = None
@@ -330,14 +388,56 @@ class ProductPages:
                             family = self._store_family(fam_url, fs, fb, time.time())
                         except Exception as e:
                             log.info("pages: family fetch failed %s: %s", fam_url, e)
-            return self._finish(canon, status, body, family, ts)
+            page = self._finish(canon, status, body, family, ts)
+            self._why[canon] = None if page else ("not_found" if status == 404 else f"http_{status}")
+            return page
         except Exception as e:
             log.info("pages: fetch failed %s: %s", canon, e)
-            return self._page_from_row(row, stale=True)
+            fresh = self._fresh(row, max_age_hours)
+            page = self._page_from_row(row, canon, stale=not fresh)
+            self._why[canon] = None if page else "fetch_failed"
+            return page
+
+    def unavailable_reason(self, url: str) -> str | None:
+        """Why the last get/aget of this URL returned None: refused_url, not_found, http_<n>, fetch_failed,
+        no_page. None when the last call returned a page or the URL was not asked."""
+        try:
+            key = check_url(url)
+        except ValueError:
+            key = str(url)[:512]
+        return self._why.get(key)
+
+    def read(self, url: str, *, max_age_hours: int = 24) -> dict:
+        """get() as a result for a tool: {"available": True, "page": ProductPage} or
+        {"available": False, "reason": ...}. The reason is for the log, not for the client."""
+        page = self.get(url, max_age_hours=max_age_hours)
+        if page is not None:
+            return {"available": True, "page": page}
+        return {"available": False, "reason": self.unavailable_reason(url) or "no_page"}
+
+    async def aread(self, url: str, *, max_age_hours: int = 24) -> dict:
+        page = await self.aget(url, max_age_hours=max_age_hours)
+        if page is not None:
+            return {"available": True, "page": page}
+        return {"available": False, "reason": self.unavailable_reason(url) or "no_page"}
 
     def close(self) -> None:
         with self._db_lock:
             self._db.close()
+
+
+def family_page_data(html: str, url: str, offer: dict | None = None) -> dict:
+    """A family page as page data: the offer-style parse (title, vendor, buyer, delivery, price block)
+    with the family tabs (licensing, description, compare table, requirements, FAQ) on top."""
+    data = dict(offer) if offer is not None else parse_offer(html, url)
+    data["url"] = url
+    data["family_url"] = url
+    fam = parse_family(html)
+    for k, v in fam.items():
+        data[k] = v
+    if fam.get("licensing_rules"):
+        data["licensing_url"] = url
+    return data
 
 
 def parse_offer_family_url(body: bytes, url: str) -> str | None:

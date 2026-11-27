@@ -112,11 +112,15 @@ def test_kbhit_default_kind():
     assert hit.kind == "entry"
 
 
+# Product card copies: the source of an entry only, not indexed as page chunks (<!-- index: no -->).
+INDEX_NO = {"store-microsoft-365-personal", "store-kripto-pro-cryptopro-csp", "store-microsoft-windows-professional-11"}
+
+
 def test_chunks_shape(kb):
     chunks = kb.chunks
     assert 40 <= len(chunks) <= 200
     files = {p.stem for p in PAGES.glob("*.md")}
-    assert {c["stem"] for c in chunks} == files
+    assert {c["stem"] for c in chunks} == files - INDEX_NO
     for c in chunks:
         assert len(c["text"]) <= 1200, c["id"]
         assert "<!--" not in c["text"]

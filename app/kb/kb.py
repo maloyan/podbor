@@ -312,6 +312,10 @@ class KnowledgeBase:
         self.chunks: list[dict] = []
         if pages_dir and Path(pages_dir).is_dir():
             for path in sorted(Path(pages_dir).glob("*.md")):
+                # A product card copy (<!-- index: no -->) is the source of an entry only: indexing its chunks
+                # would answer product questions from the knowledge base instead of the catalog.
+                if re.search(r"<!--\s*index:\s*no\s*-->", path.read_text(encoding="utf-8")[:400]):
+                    continue
                 self.chunks.extend(_page_chunks(path))
         self._fts.execute(
             "CREATE VIRTUAL TABLE pages USING fts5(id UNINDEXED, head, body, "
