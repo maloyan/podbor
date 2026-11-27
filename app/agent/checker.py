@@ -379,6 +379,48 @@ REASONING_TEXT_RE = re.compile(
     re.IGNORECASE)
 
 
+def json_objects(s: str) -> list[dict]:
+    """The complete top-level JSON objects in a text, in order (text before, between and after them is skipped)."""
+    dec, out, i = json.JSONDecoder(), [], 0
+    while True:
+        j = s.find("{", i)
+        if j < 0:
+            return out
+        try:
+            obj, end = dec.raw_decode(s, j)
+        except json.JSONDecodeError:
+            i = j + 1
+            continue
+        if isinstance(obj, dict):
+            out.append(obj)
+        i = end
+
+
+def final_shape(raw: Any) -> dict:
+    """The structure of a model message that did not parse, for the log: lengths, finish data and the keys of each
+    JSON object. Never the text itself (the model output can echo the client's words)."""
+    s = raw if isinstance(raw, str) else ""
+    spans, dec, i = [], json.JSONDecoder(), 0
+    while True:
+        j = s.find("{", i)
+        if j < 0:
+            break
+        try:
+            obj, end = dec.raw_decode(s, j)
+        except json.JSONDecodeError as e:
+            spans.append({"at": j, "error": str(e)[:60]})
+            i = j + 1
+            if len(spans) >= 6:
+                break
+            continue
+        spans.append({"at": j, "end": end, "keys": ",".join(sorted(obj))[:80] if isinstance(obj, dict) else "?"})
+        i = end
+    objs = [x for x in spans if "keys" in x]
+    return {"len": len(s), "blank": not s.strip(), "objects": len(objs), "spans": spans[:6],
+            "head_len": objs[0]["at"] if objs else None, "tail_len": len(s) - objs[-1]["end"] if objs else None,
+            "extra_text": bool(objs) and bool(s[:objs[0]["at"]].strip() or s[objs[-1]["end"]:].strip())}
+
+
 def parse_final(raw: str | dict | None) -> tuple[dict | None, str | None]:
     """Extract the JSON object of the final answer from the model text."""
     if isinstance(raw, dict):
@@ -389,6 +431,15 @@ def parse_final(raw: str | dict | None) -> tuple[dict | None, str | None]:
     m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", s, re.DOTALL)
     if m:
         s = m.group(1)
+    answers = [o for o in json_objects(s) if isinstance(o.get("text"), str)]
+    if answers:
+        # wave 25 (replay of the 495 first requests, group E): the model sometimes writes more than one JSON object or
+        # an extra «}» after the answer (log of r-102952: one complete answer object, then «}»). Equal objects = one.
+        # Different objects: the LAST object with the final answer schema (a string `text`), because a second answer
+        # object is the model's own correction; an object in the shape of a tool call ({"name", "arguments"}) is not
+        # run as a tool (the loop takes tool calls only from the API field) and is ignored. No answer object: the old
+        # parse below (its error asks the model again).
+        return answers[-1], None
     start, end = s.find("{"), s.rfind("}")
     if start < 0 or end <= start:
         if REASONING_TEXT_RE.search(s):

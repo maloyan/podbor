@@ -31,7 +31,8 @@ from app.agent import spec as specmod
 from app.agent import why
 from app.agent.checker import drop_card_failure, prompt_leak
 from app.agent.checker import (COMMON_LATIN, EN_COMMON, PH_RE, SENT_RE, STRONG_NEG_RE, _check_text, apply_soft_fix,
-                               check_answer, norm_tokens, vocab_of, CLIENT_VER_RE, _stem)
+                               check_answer, final_shape, json_objects, norm_tokens, vocab_of, CLIENT_VER_RE,
+                               _stem)
 from app.agent import policy
 from app.agent import prefetch as pf
 from app.agent.gate import QUEUE_CTX, QueueCtx
@@ -1772,13 +1773,64 @@ class Agent:
                 # answer; any rejected answer goes back to the main model
                 final_model = os.getenv("FINAL_MODEL", "").strip() if (step == 0 and pre["enough"]
                                                                        and pre["cards"]) else ""
-                async for ev in self._call(messages, usage, t0, holder, tools=None if forced else TOOL_SCHEMAS,
-                                           streamer=streamer, model=final_model or None,
-                                           reasoning=((fast_reasoning or default_reasoning or None)
-                                                      if (step == 0 or (wide and not state.get("retries")))
-                                                      else (default_reasoning or None))):
+                call_kw = {"tools": None if forced else TOOL_SCHEMAS, "streamer": streamer,
+                           "model": final_model or None,
+                           "reasoning": ((fast_reasoning or default_reasoning or None)
+                                         if (step == 0 or (wide and not state.get("retries")))
+                                         else (default_reasoning or None))}
+                async for ev in self._call(messages, usage, t0, holder, **call_kw):
                     yield ev
-                resp = holder["resp"]
+                resp = self._drop_nameless(holder["resp"], dialog_id, turn_no)
+                cut = self._cut_final(resp, forced)
+                if self._empty_final(resp, forced) or cut:
+                    # wave 25 (replay group E): empty content and no tool call, or an answer cut by the token limit that
+                    # does not parse. The log showed finish=length with all 1 500 output tokens spent and no content
+                    # (hidden reasoning). ONE retry per turn with the same messages (an empty assistant message in the
+                    # history makes the next answer empty too) and reasoning off, so the whole limit goes to the answer;
+                    # only while the turn has 5+ s of model time and a call left; else the code answer from the tool
+                    # results in hand (empty) or the old checker path (cut)
+                    self._log_shape(resp, dialog_id, turn_no, "cut" if cut else "empty")
+                    room = min(self.model_budget - usage.get("model_ms", 0) / 1000,
+                               self.model_deadline - (time.monotonic() - t0))
+                    if not state.get("retry_empty") and room >= 5 and usage["calls"] - calls0 < self.max_calls:
+                        state["retry_empty"] = 1
+                        n += 1
+                        state["steps"] = n
+                        self.store.add_step(dialog_id, turn_no, n, "retry_empty", {}, "пустой ответ модели: повтор",
+                                            0, 0, resp.usage.tokens_in, resp.usage.tokens_out,
+                                            to_rub(resp.usage.cost, resp.usage.currency),
+                                            int(getattr(resp.usage, "cached", 0) or 0))
+                        self._log({"dialog_id": dialog_id, "turn": turn_no, "n": n, "tool": "retry_empty",
+                                   "room_s": round(room, 2), "llm_ms": resp.ms})
+                        yield Event("step", {"n": n, "tool": "retry_empty", "args": {}, "ms": 0,
+                                             "result_summary": "пустой ответ модели: повтор",
+                                             "label": policy.step_label("retry_empty", {}, {})})
+                        async for ev in self._call(messages, usage, t0, holder, **{**call_kw, "reasoning": "off"}):
+                            yield ev
+                        resp = self._drop_nameless(holder["resp"], dialog_id, turn_no)
+                        self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "retry_empty_result",
+                                   "ok": not (self._empty_final(resp, forced) or self._cut_final(resp, forced)),
+                                   "finish": resp.finish_reason, "tokens_out": resp.usage.tokens_out})
+                    if self._empty_final(resp, forced):
+                        if state.get("retry_empty"):
+                            self._log_shape(resp, dialog_id, turn_no, "empty_again")
+                        n += 1
+                        state["steps"] = n
+                        state["checker_fail"] = state.get("checker_fail", 0) + 1
+                        err = "пустой ответ: нужен JSON-объект"
+                        self.store.add_step(dialog_id, turn_no, n, "checker", {"errors": [err]},
+                                            "ответ отклонён: 1 ошибок", 0, 0, resp.usage.tokens_in,
+                                            resp.usage.tokens_out, to_rub(resp.usage.cost, resp.usage.currency),
+                                            int(getattr(resp.usage, "cached", 0) or 0))
+                        self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "checker", "errors": [err],
+                                   "path": "empty_code"})
+                        yield Event("step", {"n": n, "tool": "checker", "args": {}, "ms": 0,
+                                             "result_summary": "проверка ответа: " + err,
+                                             "label": policy.step_label("checker", {}, {})})
+                        # the code answer after the loop (priced picks in hand, the need pair, else the hand-off)
+                        answer = state.pop("last_safe", None)
+                        reason = "пустой ответ модели"
+                        break
                 if streamer is not None and streamer.sent:
                     state["streamed"] = state.get("streamed", "") + streamer.streamed
                 cost_rub = to_rub(resp.usage.cost, resp.usage.currency)
@@ -1836,6 +1888,12 @@ class Agent:
                     continue
                 check = check_answer(resp.content or "", ctx.seen, client_text=masked, base_vocab=self._base_vocab,
                                      picks=ctx.picks, lang=lang)
+                if check.answer is None:
+                    self._log_shape(resp, dialog_id, turn_no, "unparsable")
+                elif isinstance(resp.content, str) and "{" in resp.content:
+                    shape = final_shape(resp.content)
+                    if shape["objects"] > 1 or shape["extra_text"]:  # parsed object by object (wave 25)
+                        self._log_shape(resp, dialog_id, turn_no, "multi" if shape["objects"] > 1 else "extra_text")
                 errors = list(check.errors)
                 fix: dict = {}
                 cand = check.answer
@@ -1990,6 +2048,40 @@ class Agent:
                       "_reason": reason, "_code": "checker_fallback"}  # the closing line of the code says it
         async for ev in self._finish(dialog_id, ctx, answer, usage, t0, dialog, masked, state):
             yield ev
+
+    @staticmethod
+    def _empty_final(resp: Any, forced: bool) -> bool:
+        """No text and no tool call the loop will run (a forced final call runs no tools)."""
+        return not (resp.content or "").strip() and (forced or not resp.tool_calls)
+
+    @staticmethod
+    def _cut_final(resp: Any, forced: bool) -> bool:
+        """Text cut by the token limit (finish=length) with no complete answer object in it, and no tool call to run
+        (a cut object with no «}» would otherwise pass as a plain-text answer)."""
+        return (getattr(resp, "finish_reason", None) == "length" and bool((resp.content or "").strip())
+                and (forced or not resp.tool_calls)
+                and not any(isinstance(o.get("text"), str) for o in json_objects(resp.content)))
+
+    def _drop_nameless(self, resp: Any, dialog_id: str, turn_no: int) -> Any:
+        """Wave 25: a tool call with an empty function name never enters the history (the provider answers HTTP 400
+        on the next call). With no other call the message counts as empty content."""
+        bad = [c for c in resp.tool_calls or [] if not str(c.name or "").strip()]
+        if bad:
+            resp.tool_calls = [c for c in resp.tool_calls if str(c.name or "").strip()]
+            log.info("dropped %d tool call(s) with an empty name dialog=%s kept=%d", len(bad), dialog_id,
+                     len(resp.tool_calls))
+            self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "drop_nameless", "dropped": len(bad),
+                       "kept": len(resp.tool_calls)})
+        return resp
+
+    def _log_shape(self, resp: Any, dialog_id: str, turn_no: int, kind: str) -> None:
+        """Wave 25: the structure of a final model message that is empty or does not parse (lengths, finish reason,
+        keys of each JSON object), never its text: the model output can echo the client's words."""
+        shape = {"kind": kind, "finish": getattr(resp, "finish_reason", None), "tool_calls": len(resp.tool_calls or []),
+                 "tokens_out": resp.usage.tokens_out, **final_shape(resp.content)}
+        line = json.dumps(shape, ensure_ascii=False)[:600]
+        log.info("model final %s dialog=%s shape=%s", kind, dialog_id, line)
+        self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "final_shape", "shape": line})
 
     def _repair(self, cand: dict, check: Any, ctx: ToolContext, masked: str, lang: str) -> dict | None:
         """app/agent/repair.py on the checked answer (after the soft fix), then the checker once more."""
