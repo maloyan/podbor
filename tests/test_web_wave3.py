@@ -43,7 +43,7 @@ def test_manager_learning_loop_and_stats():
                    "outcomes", "handoff_summary", "Открытый вопрос клиента", "Предложено"):
         assert needle in m, needle
     h = _t("manager.html")
-    for needle in ("База знаний: ответы менеджеров", 'data-tab="kb"', "o-offer", "o-kb", "o-clarify",
+    for needle in ("Ответы менеджеров в базе", 'data-tab="kb"', "o-offer", "o-kb", "o-clarify",
                    "o-handoff", "o-refuse", "s-cache"):
         assert needle in h, needle
 

@@ -34,8 +34,10 @@
     no_price: "цены нет на сайте", not_in_catalog: "продукта нет в каталоге", special_terms: "особые условия",
     tender: "закупка по тендеру", documents: "нужны документы", client_request: "вы позвали оператора",
     low_confidence: "нужна проверка человеком", checker_fallback: "нужна проверка человеком",
-    model_unavailable: "ответит человек"
+    model_unavailable: "ответит человек", not_in_feed: "нет в прайс-фиде"
   };
+  // hand-off strip: a code with its own sentence for the client (app/agent/policy.py HANDOFF_CODES)
+  var HANDOFF_STRIP = { not_in_feed: "Этого товара нет в прайс-фиде, цену уточнит менеджер" };
   var PATH_RU = {
     fast_exact: "быстрый путь, без модели", fast_kb: "быстрый путь, без модели", fast_operator: "быстрый путь, без модели",
     fast_refuse: "быстрый путь, без модели", spec: "сверка списка кодом, без модели", spec_kp: "КП по списку, без модели",
@@ -922,8 +924,10 @@
       f.target = "_blank"; f.rel = "noopener";
       f.appendChild(el("div", "pw-file-ico", "PDF"));
       var ft = el("div");
-      ft.appendChild(el("div", "pw-file-name", "Черновик КП (PDF)"));
-      ft.appendChild(el("div", "pw-file-sub", "Менеджер проверит и пришлёт финальную версию"));
+      var kpm = /\/kp\/([0-9a-f]{32})\.pdf/.exec(ku);
+      if (kpm) f.setAttribute("data-kp", kpm[1]);
+      ft.appendChild(el("div", "pw-file-name", ans.kp_approved ? "КП, проверено менеджером (PDF)" : "Черновик КП (PDF)"));
+      ft.appendChild(el("div", "pw-file-sub", ans.kp_approved ? "Подпись и печать ставит менеджер" : "Менеджер проверит и пришлёт финальную версию"));
       if (ans.coupon && ans.coupon.code) {
         ft.appendChild(el("div", "pw-file-coupon", "Купон " + ans.coupon.code + " применён: −" + (ans.coupon.percent || 5) + " % в КП"));
       }
@@ -1435,7 +1439,8 @@
     if (wait) {
       hoMain.appendChild(el("b", null, "Диалог у оператора"));
       var why = REASON_RU[handoffCode];
-      if (why) hoMain.appendChild(document.createTextNode(" · причина: " + why));
+      if (HANDOFF_STRIP[handoffCode]) hoMain.appendChild(document.createTextNode(" · " + HANDOFF_STRIP[handoffCode]));
+      else if (why) hoMain.appendChild(document.createTextNode(" · причина: " + why));
     }
     opBtn.disabled = busy || wait;
     opTxt.textContent = "Позвать оператора";
@@ -1575,6 +1580,21 @@
       return r.json();
     });
   }
+  // a КП the manager approved (GET /api/dialogs/{id}: rendered.kp_approved): the card opens the rebuilt PDF (?v=)
+  function markApprovedKp(msgs) {
+    (msgs || []).forEach(function (msg) {
+      var r = msg.rendered;
+      var m = r && r.kp_approved && /\/kp\/([0-9a-f]{32})\.pdf/.exec(String(r.kp_url || ""));
+      if (!m) return;
+      Array.prototype.forEach.call(log.querySelectorAll('.pw-file[data-kp="' + m[1] + '"]'), function (f) {
+        var ku = String(r.kp_url);
+        f.href = ku.charAt(0) === "/" ? API + ku : ku;
+        var nm = f.querySelector(".pw-file-name"), sb = f.querySelector(".pw-file-sub");
+        if (nm) nm.textContent = "КП, проверено менеджером (PDF)";
+        if (sb) sb.textContent = "Подпись и печать ставит менеджер";
+      });
+    });
+  }
   function stopPoll() { clearTimeout(pollTimer); pollTimer = null; }
   function startPoll() {
     stopPoll();
@@ -1625,6 +1645,7 @@
           got = true;
         }
       });
+      markApprovedKp(msgs);
       if (msgs.length > serverCount) serverCount = msgs.length;
       if (got) {
         scrollDown();

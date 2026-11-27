@@ -357,7 +357,8 @@ def put_settings(request: Request, body: ModeIn, x_manager_name: str | None = He
 def review_queue(request: Request):
     st = _store(request)
     auto_send_due(st)
-    return {"items": queue_items(st), "stats": stats(st), "now": time.time()}
+    from app.api.archive_dialogs import visible  # noqa: PLC0415
+    return {"items": visible(st, queue_items(st), "dialog_id"), "stats": stats(st), "now": time.time()}
 
 
 @router.post("/{dialog_id}/send", dependencies=[Depends(require_token)])

@@ -139,7 +139,8 @@ def get_problems(request: Request):
     st = request.app.state.get_agent().store
     folder = cases_dir()
     done = {p.stem for p in folder.glob("cand-*.yaml")} if folder.exists() else set()
-    items = problems(st)
+    from app.api.archive_dialogs import visible  # noqa: PLC0415
+    items = visible(st, problems(st), "dialog_id")
     for it in items:
         it["in_eval"] = f"cand-{it['dialog_id'][:10]}" in done
     return {"items": items, "rules": RULES, "now": time.time()}
@@ -154,7 +155,7 @@ def post_eval_case(request: Request, dialog_id: str):
 
 # ---------------------------------------------------------------- CSV export
 CSV_HEAD = ["dialog_id", "time_msk", "role", "text", "dialog_status", "dialog_outcome", "handoff_code", "message_outcome",
-            "path", "confidence", "model_calls", "tokens_in", "tokens_out", "cost_rub", "answer_ms", "reviewed"]
+            "path", "confidence", "model_calls", "tokens_in", "tokens_out", "cost_rub", "answer_ms", "reviewed", "archived"]
 
 
 def export_rows(st: Any) -> list[list]:
@@ -164,6 +165,8 @@ def export_rows(st: Any) -> list[list]:
     by_dialog: dict[str, list[dict]] = {}
     for c in costs:
         by_dialog.setdefault(c["dialog_id"], []).append(c)
+    from app.api.archive_dialogs import archived  # noqa: PLC0415
+    hidden = archived(st)
     out = []
     for d in sorted(st.list_dialogs(limit=100000), key=lambda r: r.get("created") or 0):
         full = st.get(d["id"]) or {}
@@ -183,7 +186,8 @@ def export_rows(st: Any) -> list[list]:
                         meta.get("outcome") or "", meta.get("path") or "", meta.get("confidence") or "",
                         cost.get("calls", meta.get("calls", "")), cost.get("tokens_in", ""), cost.get("tokens_out", ""),
                         round(float(cost["cost_rub"]), 5) if cost.get("cost_rub") is not None else "",
-                        cost.get("ms", tu.get("ms", "")), (meta.get("review") or {}).get("outcome", "")])
+                        cost.get("ms", tu.get("ms", "")), (meta.get("review") or {}).get("outcome", ""),
+                        1 if d["id"] in hidden else 0])
     return out
 
 

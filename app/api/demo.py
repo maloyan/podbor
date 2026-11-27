@@ -13,10 +13,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from app.api import review
-from app.api.manager import fix_summary, kb_question, with_claims, with_questions
+from app.api.manager import fix_summary, in_queue, kb_question, state_stats, with_claims, with_questions
 
 router = APIRouter(prefix="/api/manager/demo")
 DEMO_OFF = "демо-режим: действия отключены"
@@ -93,8 +93,8 @@ def queue():
     st = store()
     if st is None:
         return {"dialogs": [], "kps": [], "now": time.time(), "demo": True}
-    rows = with_claims(st, [d for d in _rows(st) if d["status"] == "handoff" or d["has_draft"]])
-    rows.sort(key=lambda d: d.get("handoff_at") or d.get("updated") or 0)
+    rows = [d for d in with_claims(st, _rows(st)) if in_queue(d)]
+    rows.sort(key=lambda d: d.get("wait_since") or d.get("handoff_at") or d.get("updated") or 0)
     return {"dialogs": with_questions(st, rows), "kps": [], "now": time.time(), "demo": True}
 
 
@@ -118,7 +118,28 @@ def dialog(dialog_id: str):
     with_claims(st, [d])
     d["handoff_summary"] = fix_summary(d.get("handoff_summary"), msgs)
     return {"dialog": d, "messages": msgs, "steps": st.steps(dialog_id),
-            "kb_question": kb_question(d.get("handoff_summary"), msgs), "kp": None, "kp_customer": None, "demo": True}
+            "kb_question": kb_question(d.get("handoff_summary"), msgs), "kp": _kp_of(st, dialog_id),
+            "kp_customer": None, "demo": True}
+
+
+def _kp_of(st: Any, dialog_id: str) -> dict | None:
+    rows = [k for k in st.kps() if k["dialog_id"] == dialog_id]
+    if not rows:
+        return None
+    k = max(rows, key=lambda r: r["ts"])
+    return {"id": k["id"], "url": f"/api/manager/demo/kp/{k['id']}.pdf", "status": k["status"]}
+
+
+@router.get("/kp/{name}")
+def kp_file(name: str):
+    """The КП PDF of a seeded demo dialog only (made-up dialog, real feed offers); any other id: 404."""
+    from fastapi.responses import FileResponse  # noqa: PLC0415
+    st = store()
+    kp = st.get_kp(name.removesuffix(".pdf")) if st is not None else None
+    if kp is None or kp["dialog_id"] not in marked(st) or not Path(kp["path"]).exists():
+        raise HTTPException(404, "нет демо-КП")
+    return FileResponse(kp["path"], media_type="application/pdf", filename="KP_demo.pdf",
+                        headers={"Cache-Control": "no-cache"})
 
 
 @router.get("/dialogs/{dialog_id}/copilot")
@@ -138,6 +159,9 @@ def stats():
     if st is None:
         return {"dialogs": 0, "demo": True}
     out = st.stats()
+    from app.api.manager import cost_units  # noqa: PLC0415
+    out.update(cost_units(st, out))
+    out.update(state_stats(st, with_claims(st, _rows(st))))
     out["review"] = review.stats(st)
     out["review"]["mode"] = "selective"
     out["demo"] = True
@@ -179,6 +203,18 @@ def catalog_status():
     return {**catalog_ops.status(), "path": None, "demo": True}
 
 
+@router.get("/replay")
+def replay():
+    """The replay summary (eval/replay_summary.json): numbers, record ids, codes and catalog names only, no text of
+    a request (eval/replay.py checks it before the write), so the read-only demo may show it."""
+    from app.api import analytics  # noqa: PLC0415
+    p = analytics.summary_path()
+    if not p.is_file():
+        raise HTTPException(404, analytics.NO_REPLAY)
+    import json  # noqa: PLC0415
+    return {**json.loads(p.read_text(encoding="utf-8")), "demo": True}
+
+
 @router.get("/unanswered")
 def unanswered():
     return {"items": [], "demo": True}
@@ -191,6 +227,22 @@ def kb():
         return {"items": [], "demo": True}
     ids = marked(st)
     return {"items": [e for e in st.kb_added() if e.get("dialog_id") in ids], "demo": True}
+
+
+@router.get("/offer/{offer_id}")
+def offer(request: Request, offer_id: str):
+    """Public feed facts of one offer (name, article, price, band) for the static product block of the demo page,
+    so the page never shows a price the stand catalog does not have."""
+    cat = getattr(request.app.state.get_agent(), "catalog", None)
+    get = getattr(cat, "get_offer", None)
+    o = get(offer_id[:40]) if callable(get) else None
+    if o is None:
+        raise HTTPException(404, "нет такой позиции в каталоге")
+    d = o if isinstance(o, dict) else o.model_dump()
+    price = d.get("price")
+    return {"id": str(d.get("id") or d.get("offer_id") or offer_id), "name": d.get("name"), "article": d.get("article"),
+            "url": d.get("url"), "price": float(price) if price not in (None, "") else None,
+            "band_from": d.get("band_from"), "band_to": d.get("band_to"), "band_unit": d.get("band_unit")}
 
 
 @router.api_route("/{path:path}", methods=["POST", "PUT", "PATCH", "DELETE"])

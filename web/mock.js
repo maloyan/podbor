@@ -697,7 +697,7 @@
     p = p.replace(/\?.*$/, "");
     if (p === "/stats") {
       // same keys as GET /api/manager/stats (app/agent/memory.py stats)
-      var codes = { no_price: 7, not_in_catalog: 3, special_terms: 5, tender: 2, documents: 1, client_request: 4, low_confidence: 1, checker_fallback: 0 };
+      var codes = { no_price: 7, not_in_catalog: 1, special_terms: 5, tender: 2, documents: 1, client_request: 4, low_confidence: 1, checker_fallback: 0, not_in_feed: 2 };
       // avg_first_text_ms: not in the real stats yet (the widget measures it per turn); the manager hides it when absent
       return { dialogs: 128, handoff: 23, avg_first_text_ms: 1900, handoff_share: 0.18, closed_without_manager: 74, closed_without_manager_share: 0.617,
                outcomes: { offer: 52, kb: 19, clarify: 31, handoff: 23, refuse: 3 }, turns: 301, avg_turn_ms: 6400,

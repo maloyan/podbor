@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 import re
 import time
@@ -10,6 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/manager")
+log = logging.getLogger("podbor.manager")
 
 
 WEAK_TOKENS = {"change-me", "changeme", "manager", "password", "secret"}
@@ -129,8 +131,43 @@ def kb_question(summary: str | None, messages: list[dict]) -> str:
     return users[0] if users else ""
 
 
+OPEN_Q = "Открытый вопрос клиента"
+OPEN_Q_RE = re.compile(r"^Открытый вопрос клиента:.*$", re.MULTILINE)
+NO_OPEN_Q = "открытых вопросов нет"
+
+
+def _answered(m: dict) -> bool:
+    """A message that answers the client: a manager reply, a sent draft, or an agent answer that is not a hand-off."""
+    return _is_manager_msg(m) or (m.get("role") == "assistant" and not _is_handoff_msg(m))
+
+
+def fix_open_question(summary: str | None, messages: list[dict]) -> str | None:
+    """«Открытый вопрос клиента» = the last client message (masked) when nobody answered it yet, else
+    «открытых вопросов нет». The summary was written at the hand-off, so the line goes stale after an answer."""
+    if not summary:
+        return summary
+    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=None)
+    if last_user is None:
+        return summary
+    after = messages[last_user + 1:]
+    # answered = a manager reply after the client, or the dialog ends on an agent answer (a hand-off is no answer:
+    # «Позвать оператора» after an agent answer leaves the client waiting)
+    if any(_is_manager_msg(m) for m in after) or (after and _answered(after[-1])):
+        line = f"{OPEN_Q}: {NO_OPEN_Q}"
+    else:
+        text = " ".join(_masked(messages[last_user]).split())[:300]
+        if not text:
+            return summary
+        line = f"{OPEN_Q}: «{text}»"
+    if OPEN_Q_RE.search(summary):
+        return OPEN_Q_RE.sub(lambda _m: line, summary, count=1)
+    return summary if line.endswith(NO_OPEN_Q) else summary.rstrip("\n") + "\n" + line
+
+
 def fix_summary(summary: str | None, messages: list[dict]) -> str | None:
-    """«Клиенту нужно сейчас: задача не названа» when the client did write a request: show the first client message."""
+    """«Клиенту нужно сейчас: задача не названа» when the client did write a request: show the first client message.
+    The open question line follows the dialog (fix_open_question)."""
+    summary = fix_open_question(summary, messages)
     if not summary or NO_TASK not in summary:
         return summary
     first = next((" ".join(_masked(x).split()) for x in messages if x.get("role") == "user"
@@ -149,16 +186,134 @@ def _low_conf(row: dict) -> dict:
 
 
 def with_claims(st, rows: list[dict]) -> list[dict]:
-    """claimed_by / claimed_at, handoff_at (for the dialogs in the queue) and the corrected confidence label."""
-    claims = _claims(st) if rows and hasattr(st, "db") else {}
-    for r in rows:
-        did = r.get("dialog_id") or r.get("id")
+    """claimed_by / claimed_at, handoff_at (for the dialogs in the queue), the corrected confidence label and the
+    manager-side state of the dialog (`mgr_state`, `mgr_state_ru`, `wait_since`, `claim_expired`)."""
+    has_db = bool(rows) and hasattr(st, "db")
+    claims = _claims(st) if has_db else {}
+    closes = _closes(st) if has_db else {}
+    ids = [r.get("dialog_id") or r.get("id") for r in rows]
+    msgs = _light_messages(st, [i for i in ids if i]) if has_db else {}
+    now = time.time()
+    for r, did in zip(rows, ids):
         c = claims.get(did) or {}
         r["claimed_by"], r["claimed_at"] = c.get("claimed_by"), c.get("claimed_at")
         if r.get("status") == "handoff" and did:
-            r["handoff_at"] = handoff_at(st.messages(did)) or r.get("updated")
+            r["handoff_at"] = handoff_at(msgs.get(did) or st.messages(did)) or r.get("updated")
+        if has_db and did:
+            r.update(dialog_state(r, msgs.get(did) or [], c, closes.get(did), now))
         _low_conf(r)
     return rows
+
+
+# ---------------------------------------------------------------- wave 11: dialog states, claim expiry, closing
+# The state a manager sees, computed by code from the messages, the claim and the close record:
+# waiting → in_work (claimed) → answered_by_manager (manager's reply is the last word) → client_replied (the client
+# wrote after it: back up in the queue) → closed_by_manager («Закрыть диалог», optional outcome).
+# closed_by_agent only when no hand-off happened.
+CLOSES_SQL = ("CREATE TABLE IF NOT EXISTS manager_closes (dialog_id TEXT PRIMARY KEY, closed_by TEXT, closed_at REAL, "
+              "outcome TEXT)")
+CLOSE_OUTCOMES = {"sale": "продажа", "refusal": "отказ", "forwarded": "передано дальше"}
+STATE_RU = {"waiting": "ждёт менеджера", "in_work": "в работе", "answered_by_manager": "отвечено менеджером",
+            "client_replied": "клиент ответил", "closed_by_manager": "закрыт менеджером",
+            "closed_by_agent": "закрыт агентом", "handoff_unanswered": "был передан, менеджер не ответил"}
+QUEUE_STATES = ("waiting", "in_work", "client_replied")
+
+
+def claim_ttl_s() -> float:
+    """A claim with no manager action for this long (CLAIM_TTL_MIN, default 30 min) shows «бронь истекла»."""
+    try:
+        return max(1.0, float(os.getenv("CLAIM_TTL_MIN", "30"))) * 60
+    except ValueError:
+        return 1800.0
+
+
+def _closes(st) -> dict[str, dict]:
+    with st.lock:
+        st.db.execute(CLOSES_SQL)
+        got = st.db.execute("SELECT dialog_id, closed_by, closed_at, outcome FROM manager_closes").fetchall()
+    return {r[0]: {"closed_by": r[1], "closed_at": r[2], "outcome": r[3]} for r in got}
+
+
+def _light_messages(st, ids: list[str]) -> dict[str, list[dict]]:
+    """role, ts and the hand-off / approval marks of the messages of these dialogs, in one query."""
+    import json as _json  # noqa: PLC0415
+    out: dict[str, list[dict]] = {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        with st.lock:
+            got = st.db.execute(f"SELECT dialog_id, role, ts, meta FROM messages WHERE dialog_id IN "
+                                f"({','.join('?' * len(part))}) ORDER BY id", part).fetchall()
+        for did, role, ts, meta in got:
+            try:
+                mt = _json.loads(meta or "{}") or {}
+            except ValueError:
+                mt = {}
+            rd = mt.get("rendered") or {}
+            out.setdefault(did, []).append({"role": role, "ts": ts, "meta": {
+                "handoff": mt.get("handoff"), "approved_by_manager": mt.get("approved_by_manager"),
+                "rendered": {"handoff": rd.get("handoff")} if isinstance(rd, dict) else {}}})
+    return out
+
+
+def _is_manager_msg(m: dict) -> bool:
+    return m.get("role") == "manager" or bool((m.get("meta") or {}).get("approved_by_manager"))
+
+
+def claim_expired(claim: dict | None, msgs: list[dict], now: float | None = None) -> bool:
+    """True when the claim is older than the TTL and no manager message came after it was taken."""
+    if not claim or not claim.get("claimed_at"):
+        return False
+    last = float(claim["claimed_at"])
+    for m in msgs:
+        if _is_manager_msg(m) and (m.get("ts") or 0) > last:
+            last = float(m["ts"])
+    return (now or time.time()) - last > claim_ttl_s()
+
+
+def dialog_state(row: dict, msgs: list[dict], claim: dict | None, close: dict | None, now: float | None = None) -> dict:
+    users = [m for m in msgs if m.get("role") == "user"]
+    out: dict = {"claim_expired": claim_expired(claim, msgs, now), "wait_since": None, "closed_by": None,
+                 "close_outcome": None}
+    late_user = close and any((m.get("ts") or 0) > (close.get("closed_at") or 0) for m in users)
+    last_mgr = max((i for i, m in enumerate(msgs) if _is_manager_msg(m)), default=None)
+    handed = row.get("status") == "handoff" or bool(row.get("handoff_code")) or any(_is_handoff_msg(m) for m in msgs)
+    if close and not late_user:
+        st_ = "closed_by_manager"
+        out["closed_by"], out["close_outcome"] = close.get("closed_by"), close.get("outcome")
+    elif row.get("status") == "handoff":
+        st_ = "in_work" if claim and claim.get("claimed_by") and not out["claim_expired"] else "waiting"
+        out["wait_since"] = handoff_at(msgs) or row.get("updated")
+    elif last_mgr is not None or late_user:
+        after = [m for m in msgs[(last_mgr if last_mgr is not None else -1) + 1:] if m.get("role") == "user"]
+        if close:  # a client message after «Закрыть диалог» reopens it
+            after = [m for m in after if (m.get("ts") or 0) > (close.get("closed_at") or 0)]
+        st_ = "client_replied" if after else "answered_by_manager"
+        if after:
+            out["wait_since"] = after[0].get("ts")
+    elif handed:
+        st_ = "handoff_unanswered"
+    else:
+        st_ = "closed_by_agent"
+    ru = STATE_RU[st_]
+    if st_ == "in_work":
+        ru = f"в работе у {claim.get('claimed_by')}"
+    elif st_ == "closed_by_manager" and out["close_outcome"] in CLOSE_OUTCOMES:
+        ru += f": {CLOSE_OUTCOMES[out['close_outcome']]}"
+    out["mgr_state"], out["mgr_state_ru"] = st_, ru
+    return out
+
+
+def in_queue(row: dict) -> bool:
+    """A dialog waits for a manager: a hand-off, a client reply after the manager's reply, or a draft to send."""
+    return row.get("mgr_state") in QUEUE_STATES or row.get("status") == "handoff" or bool(row.get("has_draft"))
+
+
+def state_counts(rows: list[dict]) -> dict[str, int]:
+    out = {k: 0 for k in STATE_RU}
+    for r in rows:
+        if r.get("mgr_state") in out:
+            out[r["mgr_state"]] += 1
+    return out
 
 
 def search(st, rows: list[dict], q: str) -> list[dict]:
@@ -224,10 +379,13 @@ def with_questions(st, rows: list[dict]) -> list[dict]:
 @router.get("/queue", dependencies=[Depends(require_token)])
 def queue(request: Request):
     st = _agent(request).store
-    dialogs = with_claims(st, [d for d in st.list_dialogs() if d["status"] == "handoff" or d["has_draft"]])
-    # the oldest waiting dialog first (a draft with no hand-off waits since its last update)
-    dialogs.sort(key=lambda d: d.get("handoff_at") or d.get("updated") or 0)
-    kps = [{**k, "url": st.kp_url(k["id"])} for k in st.kps(status="draft")]
+    from app.api.archive_dialogs import archived, visible  # noqa: PLC0415  (python -m app.api.archive_dialogs)
+    dialogs = [d for d in with_claims(st, visible(st, st.list_dialogs())) if in_queue(d)]
+    # the oldest waiting dialog first (a client reply after the manager waits since that message; a draft with no
+    # hand-off waits since its last update)
+    dialogs.sort(key=lambda d: d.get("wait_since") or d.get("handoff_at") or d.get("updated") or 0)
+    hidden = archived(st)
+    kps = [{**k, "url": st.kp_url(k["id"])} for k in st.kps(status="draft") if k["dialog_id"] not in hidden]
     return {"dialogs": with_questions(st, dialogs), "kps": with_questions(st, kps), "now": time.time()}
 
 
@@ -235,7 +393,8 @@ def queue(request: Request):
 def dialogs(request: Request, status: str | None = None, q: str | None = None):
     """All dialogs; `q` = search in the id, the masked client text, the agent text and the shown product names."""
     st = _agent(request).store
-    rows = st.list_dialogs(status=status)
+    from app.api.archive_dialogs import visible  # noqa: PLC0415
+    rows = visible(st, st.list_dialogs(status=status))
     if q and q.strip():
         rows = search(st, rows, q)
     return {"dialogs": with_questions(st, with_claims(st, rows)), "now": time.time()}
@@ -244,13 +403,24 @@ def dialogs(request: Request, status: str | None = None, q: str | None = None):
 @router.post("/dialogs/{dialog_id}/claim", dependencies=[Depends(require_token)])
 def claim(request: Request, dialog_id: str, body: Claim | None = None,
           x_manager_name: str | None = Header(default=None)):
-    """«Взять в работу»: 409 with the holder's name when another manager has the dialog."""
+    """«Взять в работу»: 409 with the holder's name when another manager has the dialog. A claim older than
+    CLAIM_TTL_MIN with no manager message after it («бронь истекла») passes to the new manager."""
     st = _agent(request).store
     if not st.get(dialog_id):
         raise HTTPException(404, "нет диалога")
     name = _name(body, x_manager_name)
     _claims_ready(st)
     now = time.time()
+    old = _claims(st).get(dialog_id)
+    took_over = None
+    if old and old["claimed_by"] != name and claim_expired(old, st.messages(dialog_id), now):
+        with st.lock:  # the compare on claimed_at keeps two takers from both winning
+            cur = st.db.execute("UPDATE manager_claims SET claimed_by=?, claimed_at=? WHERE dialog_id=? AND "
+                                "claimed_by=? AND claimed_at=?", (name, now, dialog_id, old["claimed_by"],
+                                                                   old["claimed_at"]))
+            st.db.commit()
+        if cur.rowcount:
+            took_over = old["claimed_by"]
     with st.lock:
         st.db.execute("INSERT OR IGNORE INTO manager_claims(dialog_id, claimed_by, claimed_at) VALUES (?,?,?)",
                       (dialog_id, name, now))
@@ -259,7 +429,41 @@ def claim(request: Request, dialog_id: str, body: Claim | None = None,
                             (dialog_id,)).fetchone()
     if row[0] != name:
         raise HTTPException(409, f"диалог уже взял в работу менеджер {row[0]}")
-    return {"dialog_id": dialog_id, "claimed_by": row[0], "claimed_at": row[1]}
+    return {"dialog_id": dialog_id, "claimed_by": row[0], "claimed_at": row[1], "took_over_from": took_over}
+
+
+class Close(BaseModel):
+    name: str | None = None
+    outcome: str | None = None   # sale | refusal | forwarded (optional)
+
+
+def _record_close(st, dialog_id: str, name: str | None, outcome: str | None) -> None:
+    with st.lock:
+        st.db.execute(CLOSES_SQL)
+        st.db.execute("INSERT OR REPLACE INTO manager_closes(dialog_id, closed_by, closed_at, outcome) VALUES "
+                      "(?,?,?,?)", (dialog_id, name, time.time(), outcome))
+        st.db.commit()
+
+
+@router.post("/dialogs/{dialog_id}/close", dependencies=[Depends(require_token)])
+def close(request: Request, dialog_id: str, body: Close | None = None,
+          x_manager_name: str | None = Header(default=None)):
+    """«Закрыть диалог»: state «закрыт менеджером» with an optional outcome; the claim is released. 409 when
+    another manager holds a live claim."""
+    st = _agent(request).store
+    if not st.get(dialog_id):
+        raise HTTPException(404, "нет диалога")
+    name = _name(Claim(name=body.name if body else None), x_manager_name)
+    outcome = (body.outcome if body else None) or None
+    if outcome is not None and outcome not in CLOSE_OUTCOMES:
+        raise HTTPException(422, "итог: sale, refusal или forwarded")
+    holder = _claims(st).get(dialog_id)
+    if holder and holder["claimed_by"] != name and not claim_expired(holder, st.messages(dialog_id)):
+        raise HTTPException(409, f"диалог в работе у менеджера {holder['claimed_by']}")
+    _record_close(st, dialog_id, name, outcome)
+    st.set_status(dialog_id, "closed")
+    _release(st, dialog_id)
+    return {"dialog_id": dialog_id, "mgr_state": "closed_by_manager", "outcome": outcome}
 
 
 @router.post("/dialogs/{dialog_id}/release", dependencies=[Depends(require_token)])
@@ -338,6 +542,7 @@ def reply(request: Request, dialog_id: str, body: Reply, x_manager_name: str | N
     st.set_status(dialog_id, "closed" if body.close else "open")
     if body.close:
         _release(st, dialog_id)
+        _record_close(st, dialog_id, (body.author or x_manager_name or "")[:80] or None, None)
     out: dict = {"ok": True}
     if body.save_to_kb:
         answer = body.text or (d["draft"] or {}).get("text")
@@ -355,11 +560,21 @@ def kb_added(request: Request):
 
 @router.post("/kp/{kp_id}/approve", dependencies=[Depends(require_token)])
 def approve_kp(request: Request, kp_id: str):
-    st = _agent(request).store
+    agent = _agent(request)
+    st = agent.store
     if not st.get_kp(kp_id):
         raise HTTPException(404, "нет КП")
     st.approve_kp(kp_id)
-    return {"id": kp_id, "status": "approved"}
+    from app.api import kp_customer  # noqa: PLC0415
+    rebuilt = True
+    try:  # the same id, a new PDF: no draft line, the signature box says the manager signs and stamps
+        kp_customer.rebuild_approved(agent, kp_id)
+    except Exception as e:  # noqa: BLE001  the status is approved anyway; the draft file stays served
+        log.warning("kp approve rebuild %s: %s", kp_id, e)
+        rebuilt = False
+    kp = st.get_kp(kp_id)
+    return {"id": kp_id, "status": "approved", "rebuilt": rebuilt,
+            "url": f"{st.kp_url(kp_id)}{'&' if '?' in st.kp_url(kp_id) else '?'}v={kp_customer.version(agent, kp)}"}
 
 
 @router.get("/unanswered", dependencies=[Depends(require_token)])
@@ -395,10 +610,59 @@ async def notify_test(request: Request):
     return {"sent": sent, "reason": reason}
 
 
+def cost_units(st, out: dict) -> dict:
+    """What the cost tile measures: the mean over the dialogs of this stand that had a turn, the replies (turns) per
+    such dialog and the cost of one reply, from the same rows as avg_cost_rub_per_dialog."""
+    try:
+        from app.api.archive_dialogs import ensure  # noqa: PLC0415
+        ensure(st)
+        with st.lock:
+            active = st.db.execute("SELECT count(*) FROM dialogs WHERE turns > 0 AND id NOT IN "
+                                   "(SELECT dialog_id FROM dialog_archive)").fetchone()[0]
+    except Exception:  # noqa: BLE001  a store with no dialog table (fakes)
+        return {}
+    turns = out.get("turns") or 0
+    return {"active_dialogs": active,
+            "turns_per_dialog": round(turns / active, 1) if active else None,
+            "cost_rub_per_turn": round((out.get("cost_rub") or 0.0) / turns, 4) if turns else None}
+
+
+def state_stats(st, rows: list[dict] | None = None) -> dict:
+    """Live counts by manager state (`mgr_states`) and the median agent answer time (`answer_ms_p50`, from the
+    per-turn cost rows of the dialogs that are not archived)."""
+    if not hasattr(st, "db"):
+        return {}
+    out: dict = {}
+    try:
+        from app.api.archive_dialogs import visible  # noqa: PLC0415
+        rows = rows if rows is not None else with_claims(st, visible(st, st.list_dialogs(limit=5000)))
+        out["mgr_states"] = state_counts(rows)
+        out["answered_by_manager"] = sum(1 for r in rows if r.get("mgr_state") in (
+            "answered_by_manager", "client_replied", "closed_by_manager"))
+    except Exception:  # noqa: BLE001  a store with no dialog table (fakes)
+        pass
+    try:
+        from app.api import opsdb  # noqa: PLC0415
+        from app.api.archive_dialogs import archived  # noqa: PLC0415
+        hidden = archived(st)
+        ms = sorted(r["ms"] for r in opsdb.rows(st, "SELECT dialog_id, ms FROM turn_costs WHERE ms > 0")
+                    if r.get("dialog_id") not in hidden)
+        if ms:
+            mid = len(ms) // 2
+            out["answer_ms_p50"] = ms[mid] if len(ms) % 2 else (ms[mid - 1] + ms[mid]) / 2
+            out["answer_ms_n"] = len(ms)
+    except Exception:  # noqa: BLE001  no cost table yet
+        pass
+    return out
+
+
 @router.get("/stats", dependencies=[Depends(require_token)])
 def stats(request: Request):
     st = _agent(request).store
-    out = st.stats()
+    from app.api.archive_dialogs import live_stats  # noqa: PLC0415  (archived dialogs are not in the live stats)
+    out = live_stats(st)
+    out.update(cost_units(st, out))
+    out.update(state_stats(st))
     try:  # pilot exit numbers (review mode) and the daily spend cap
         from app.api import budget, review  # noqa: PLC0415
         review.auto_send_due(st)

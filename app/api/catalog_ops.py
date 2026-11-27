@@ -46,11 +46,14 @@ def every_h() -> float:
 
 
 def _state_file(out: Path) -> Path:
-    return out.parent / "logs" / "refresh_last.json"
+    """The last refresh record of THIS catalog file: a test refresh on a copy (CATALOG_PATH=var/x.sqlite) must not
+    show up in the status of the server that reads var/catalog.sqlite (found 2026-11-27)."""
+    name = "refresh_last.json" if out.stem == "catalog" else f"refresh_last_{out.stem}.json"
+    return out.parent / "logs" / name
 
 
 def _lock_file(out: Path) -> Path:
-    return out.parent / "catalog.refresh.lock"
+    return out.parent / ("catalog.refresh.lock" if out.stem == "catalog" else f"{out.stem}.refresh.lock")
 
 
 def _meta(db: Path) -> dict:

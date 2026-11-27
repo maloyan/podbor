@@ -12,7 +12,7 @@
   var M = window.PodborMgr;
   if (!M) return;
   var el = M.el, $ = M.$, api = M.api, state = M.state;
-  var OWN = { review: 1, problems: 1, catalog: 1 };
+  var OWN = { review: 1, problems: 1 };
   var P = { review: [], rstats: null, mode: null, problems: [], catalog: null, copilot: {}, inserted: {}, open: {} };
   var MODE_RU = { off: "выключен: агент отвечает сразу", selective: "выборочно: цена, КП, купон, низкая уверенность", all: "все ответы агента" };
   var RULE_RU = {};
@@ -51,6 +51,8 @@
       P.rstats = (q && q.stats) || P.rstats;
       if (P.rstats) P.mode = P.rstats.mode;
       var n = $("n-review"); if (n) n.textContent = P.review.length;
+      mountModeSwitch();
+      if (M.renderCounts) M.renderCounts();
       if (state.tab === "review") M.renderList();
       var cur = state.current;
       if (cur && cur.dialog_id) {
@@ -66,7 +68,7 @@
       var n = $("n-problems"); if (n) n.textContent = P.problems.length;
       if (state.tab === "problems") M.renderList();
     }, function () {});
-    if (state.tab === "catalog") loadCatalog();
+    if (state.tab === "system") loadCatalog();
   }
   function byId(id) { return P.review.filter(function (x) { return x.dialog_id === id; })[0] || null; }
 
@@ -74,12 +76,10 @@
     var rv = s.review || {};
     var tile = $("s-review");
     if (tile) {
-      var on = rv.decided > 0 || (rv.mode && rv.mode !== "off");
-      tile.hidden = !on;
-      if (on) {
-        $("s-review-v").textContent = rv.decided ? pct(rv.share_sent) : "-";
-        $("s-review-sub").textContent = rv.decided ? "из " + rv.decided + " · цель пилота ≥ 80 %" : "режим проверки включён";
-      }
+      // always one of the five header tiles; «-» until the review mode decided a draft
+      $("s-review-v").textContent = rv.decided ? pct(rv.share_sent) : "-";
+      $("s-review-sub").textContent = rv.decided ? "из " + rv.decided + " · цель пилота ≥ 80 %"
+        : rv.mode && rv.mode !== "off" ? "режим проверки включён, решений пока нет" : "режим проверки выключен";
     }
     var b = s.budget || {};
     var ba = $("budget-alert");
@@ -99,11 +99,20 @@
     if (tab === "catalog") return renderCatalog(list);
   }
 
-  function modeHead() {
-    var h = el("div", "pl-head pl-keep");
-    var row = el("div", "row");
-    var lb = el("label", null, "Режим «Ответ проверяет менеджер»");
+  // the review-mode switch sits in the sub-tab row of «Очередь» (#mode-slot)
+  function mountModeSwitch() {
+    var slot = $("mode-slot");
+    if (!slot) return;
+    var cur = slot.querySelector("select");
+    if (cur && document.activeElement === cur) return;
+    if (cur && cur.value === (P.mode || "off") && cur.disabled === !!M.demo) return;
+    slot.textContent = "";
+    var lb = el("label", null, "Ответ проверяет менеджер:");
     lb.setAttribute("for", "rv-mode");
+    slot.appendChild(lb);
+    slot.appendChild(modeSelect());
+  }
+  function modeSelect() {
     var sel = el("select");
     sel.id = "rv-mode";
     ["off", "selective", "all"].forEach(function (m) {
@@ -116,12 +125,16 @@
       api("POST", "/api/manager/review/settings", { mode: sel.value }).then(function (r) {
         P.mode = r.mode; if (P.rstats) P.rstats.mode = r.mode;
         M.alertMsg("");
+        if (state.tab === "review") M.renderList();
       }, function (e) { M.alertMsg("Режим не сохранён: " + e.message); sel.value = P.mode || "off"; })
         .then(function () { sel.disabled = M.demo; });
     });
-    row.appendChild(lb); row.appendChild(sel);
-    h.appendChild(row);
+    return sel;
+  }
+  function modeHead() {
+    var h = el("div", "pl-head pl-keep");
     var s = P.rstats || {};
+    h.appendChild(el("p", "hint", "Режим «Ответ проверяет менеджер»: " + (MODE_RU[P.mode || "off"] || P.mode) + ". Переключатель в строке вкладок выше."));
     h.appendChild(el("p", "hint", "Первая стадия пилота: ответ агента ждёт менеджера, клиент видит «ответ проверяется» и ход работы агента. Цель: до " + (s.sla_min || 2) + " мин."));
     var mt = el("div", "pl-metrics");
     function chip(label, v, cls) { var c = el("span", cls || null); c.appendChild(el("b", null, v)); c.appendChild(document.createTextNode(label)); mt.appendChild(c); }
@@ -199,21 +212,21 @@
   }
 
   // ---------- catalog ----------
-  var catTimer = null;
+  var catTimer = null, catLoading = false;
   function loadCatalog() {
     return api("GET", "/api/manager/catalog/status").then(function (s) {
       P.catalog = s;
-      if (state.tab === "catalog") M.renderList();
+      if (state.tab === "system") M.renderList();
       clearTimeout(catTimer);
-      if (s && s.running && state.tab === "catalog") catTimer = setTimeout(loadCatalog, 2000);
-    }, function (e) { P.catalog = { error: e.message }; if (state.tab === "catalog") M.renderList(); });
+      if (s && s.running && state.tab === "system") catTimer = setTimeout(loadCatalog, 2000);
+    }, function (e) { P.catalog = { error: e.message }; if (state.tab === "system") M.renderList(); });
   }
   function nf(n) { try { return new Intl.NumberFormat("ru-RU").format(n); } catch (e) { return String(n); } }
   function renderCatalog(list) {
     var s = P.catalog;
     var box = el("div", "cat");
     box.appendChild(el("b", null, "Каталог: фид store.softline.ru"));
-    if (!s) { box.appendChild(el("div", "status", "Загружаю…")); list.appendChild(box); loadCatalog(); return; }
+    if (!s) { box.appendChild(el("div", "status", "Загружаю…")); list.appendChild(box); if (!catLoading) { catLoading = true; loadCatalog().then(function () { catLoading = false; }); } return; }
     if (s.error) { box.appendChild(el("div", "status", "Статус не загрузился: " + s.error)); list.appendChild(box); return; }
     var dl = el("dl");
     function row(k, v) { dl.appendChild(el("dt", null, k)); dl.appendChild(el("dd", null, v == null || v === "" ? "-" : String(v))); }
@@ -221,7 +234,7 @@
     row("Каталог собран", s.built_at);
     row("Предложений", s.offers != null ? nf(s.offers) : null);
     row("С ценой", s.priced != null ? nf(s.priced) + (s.offers ? " (" + Math.round(100 * s.priced / s.offers) + " %)" : "") : null);
-    row("Обновление", s.every_h ? "каждые " + s.every_h + " ч" : "по кнопке (FEED_REFRESH_EVERY_H=0)");
+    row("Обновление", s.every_h ? "каждые " + s.every_h + " ч" : "по кнопке");
     row("Следующее", s.next_at || (s.every_h ? "-" : "не запланировано"));
     box.appendChild(dl);
     var last = s.last;
@@ -423,16 +436,16 @@
 
   window.PodborPilot = {
     owns: function (tab) { return !!OWN[tab]; },
+    // section «Система»: the catalog card (load = fetch the status again)
+    renderCatalog: function (box, load) {
+      if (!box) return;
+      if (load) loadCatalog();
+      box.textContent = "";
+      renderCatalog(box);
+    },
     renderList: renderList,
     onRefresh: onRefresh,
     afterDetail: afterDetail
   };
-  // the pilot tabs have no search and no reason filter
-  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) {
-    t.addEventListener("click", function () { $("layout").classList.toggle("pl-tab", !!OWN[t.getAttribute("data-tab")]); });
-  });
-  // the tab «Каталог» loads its status on the click
-  Array.prototype.forEach.call(document.querySelectorAll('.tab[data-tab="catalog"]'), function (t) {
-    t.addEventListener("click", function () { loadCatalog(); });
-  });
+  // the pilot tabs have no search and no reason filter (manager.js selectTab sets the class «pl-tab»)
 })();

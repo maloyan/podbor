@@ -124,7 +124,8 @@ SCENES: list[dict] = [
                ans("Черновик КП готов: Kaspersky Endpoint Security Стандартный на 50 узлов и Доктор Веб Комплексная "
                    "защита, пакет на 50 ПК, итого **216 583,40 ₽**.\nМенеджер проверит условия и пришлёт финальную "
                    "версию.", cards=[KES_STD, DRWEB_50], sources=[SRC_FEED_KES, SRC_FEED_DRWEB]),
-               "kp", 0.7)},
+               "kp", 0.7),
+     "kp": [(KES_STD, 50), (DRWEB_50, 1)]},
     {"id": "demo-spec", "title": "спецификация из трёх артикулов", "age_min": 6,
      "turns": [],
      "draft": ("посчитайте: KL4863RAQFS 50 шт., KL4313RAQFS 50 шт., LBW-BC-12M-50-A3 1 шт.",
@@ -245,6 +246,25 @@ def _meta(a: dict, path: str) -> dict:
                            "tokens_out": 220 * calls, "cost_rub": 0.07 * calls, "model": "demo"}}
 
 
+def demo_kp(st: Any, did: str, rows: list[dict], db_path: Path) -> str:
+    """Build the КП PDF of a demo dialog (made-up dialog, real feed offers) and store it as a draft КП row."""
+    import datetime as dt  # noqa: PLC0415
+    from decimal import Decimal  # noqa: PLC0415
+
+    from app.kp.kp import KPItem, build_kp  # noqa: PLC0415
+    items = [KPItem(article=c["article"], name=c["name"], quantity=int(q), unit_price=Decimal(c["price"]),
+                    note=c.get("covers_text") if int(q) == 1 else None) for c, q in rows]
+    out_dir = Path(db_path).parent / "demo_kp"
+    res = build_kp(items, client_name=None, payment_terms="100% предоплата", delivery_term="уточнит менеджер",
+                   valid_until=dt.date.today() + dt.timedelta(days=5), out_dir=str(out_dir))
+    with st.lock:
+        st.db.execute("DELETE FROM kps WHERE dialog_id=?", (did,))
+        st.db.commit()
+    agent_rows = [{"article": c["article"], "name": c["name"], "quantity": int(q), "price": c["price"]}
+                  for c, q in rows]
+    return st.add_kp(did, str(getattr(res, "path", res)), agent_rows)
+
+
 def seed(path: str | Path | None = None, now: float | None = None) -> list[str]:
     from app.agent.memory import DialogStore  # noqa: PLC0415
     from app.api import demo  # noqa: PLC0415
@@ -306,6 +326,14 @@ def seed(path: str | Path | None = None, now: float | None = None) -> list[str]:
                                         "(?,?,?,?)", (did, td + 6, "pending", reason))
                 draft = {**a, "price_time": "25.11.2026 14:00 МСК", "meta": meta,
                          "turn_usage": meta["turn_usage"], "review": {"id": rid, "created": td + 6, "reason": reason}}
+                kp_rows = sc.get("kp")
+                if kp_rows:  # a real PDF by the template, built by the same generator as the product's КП
+                    try:
+                        kp_id = demo_kp(st, did, kp_rows, p)
+                        draft["kp_url"] = f"/api/manager/demo/kp/{kp_id}.pdf"
+                    except Exception as e:  # noqa: BLE001  the demo works with no PDF
+                        import logging  # noqa: PLC0415
+                        logging.getLogger("podbor.demo").warning("demo kp: %s", e)
                 st.set_draft(did, draft)
                 st.update_slots(did, {"quantity": 50, "need": "защита почты и файлов", "platform": "Windows"})
             if sc.get("handoff"):

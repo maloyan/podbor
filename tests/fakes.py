@@ -256,11 +256,12 @@ class FakeKP:
         self.calls: list[dict] = []
 
     def __call__(self, items, client_name=None, payment_terms=None, delivery_term=None, valid_until=None,
-                 discount=None):
+                 discount=None, customer=None, approved=False):
         self.out_dir.mkdir(parents=True, exist_ok=True)
         path = self.out_dir / f"kp_{len(self.calls) + 1}.pdf"
-        path.write_text(json.dumps([{**i} for i in items], default=str))
-        self.calls.append({"items": items, "client_name": client_name, "discount": discount})
+        path.write_text(json.dumps([{**i} for i in items], default=str) + ("\nAPPROVED" if approved else ""))
+        self.calls.append({"items": items, "client_name": client_name, "discount": discount, "customer": customer,
+                           "approved": approved})
         return str(path)
 
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>var WEB_VERSION = "w10-20261127spec4"; /* bump on every change of web/: brand.css, widget.js, widget.css, mock.js load with ?v= */
+<script>var WEB_VERSION = "w11-20261127mg1"; /* bump on every change of web/: brand.css, widget.js, widget.css, mock.js load with ?v= */
   document.write('<link rel="stylesheet" href="brand.css?v=' + WEB_VERSION + '">');</script>
 <noscript><link rel="stylesheet" href="brand.css"></noscript>
 <link rel="preload" href="fonts/montserrat-cyrillic-400-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -91,7 +91,7 @@
 <!-- honesty line: this page is a hackathon demo, not the shop -->
 <div class="demo-bar" role="note">
   <div class="wrap">
-    <span><b>Демо-стенд хакатона ИИкузница.</b> Не является сайтом store.softline.ru. Каталог: фид Store от 25.11.2026, 136&nbsp;040 позиций</span>
+    <span><b>Демо-стенд хакатона ИИкузница.</b> Не является сайтом store.softline.ru. <span id="feed-line">Каталог: фид Store</span></span>
     <span id="mode-note"></span>
   </div>
 </div>
@@ -124,7 +124,7 @@
       <div class="vendor">«Лаборатория Касперского»</div>
       <div class="art">Артикул KL4867RAQFS · ID Store 4857</div>
       <div class="buy">
-        <div class="price">3&nbsp;940,20&nbsp;₽ <small>за узел, от 50 до 99 узлов</small></div>
+        <div class="price" id="p-price" data-offer="4857" hidden></div>
         <div class="stock">В наличии</div>
         <button class="btn" type="button" id="ask-btn">Подобрать с помощником</button>
         <a class="btn ghost" href="https://store.softline.ru/kaspersky/kl4867laqfs-4857/" target="_blank" rel="noopener noreferrer">Карточка на Store</a>
@@ -191,6 +191,30 @@
         w.send(b.firstElementChild.textContent);
       });
     });
+    // the feed date, the offer count and the price come from the stand (never static text):
+    // /healthz → catalog {feed_date, offers}; /api/manager/demo/offer/<id> → the price of the shown offer
+    function nf(n) { try { return new Intl.NumberFormat("ru-RU").format(n); } catch (e) { return String(n); } }
+    function ru(d) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || "")); return m ? m[3] + "." + m[2] + "." + m[1] : String(d || ""); }
+    if (!mock) {
+      fetch("healthz").then(function (r) { return r.ok ? r.json() : null; }).then(function (h) {
+        var c = h && h.catalog;
+        if (!c || (!c.feed_date && !c.offers)) return;
+        document.getElementById("feed-line").textContent = "Каталог: фид Store" + (c.feed_date ? " от " + ru(c.feed_date) : "") +
+          (c.offers ? ", " + nf(c.offers) + "\u00a0позиций" : "");
+      }, function () {});
+      var pe = document.getElementById("p-price");
+      fetch("api/manager/demo/offer/" + encodeURIComponent(pe.getAttribute("data-offer"))).then(function (r) { return r.ok ? r.json() : null; }).then(function (o) {
+        if (!o || o.price == null) return;
+        var nf2; try { nf2 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); } catch (e) { nf2 = null; }
+        pe.textContent = (nf2 ? nf2.format(o.price) : o.price.toFixed(2)) + "\u00a0₽ ";
+        if (o.band_from || o.band_to) {
+          var sm = document.createElement("small");
+          sm.textContent = "за узел" + (o.band_from ? ", от " + o.band_from : "") + (o.band_to ? " до " + o.band_to : "") + " узлов";
+          pe.appendChild(sm);
+        }
+        pe.hidden = false;
+      }, function () {});
+    }
     document.getElementById("ask-btn").addEventListener("click", function () {
       if (window.PodborWidget) window.PodborWidget.open();
     });

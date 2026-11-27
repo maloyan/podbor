@@ -60,10 +60,11 @@ def test_labels_low_confidence_steps_slots():
     assert '"Клиенту нужно сейчас"' in j
 
 
-def test_settings_popover_holds_notify_test():
+def test_system_section_holds_notify_test():
+    # wave 11: the settings popover became the section «Система»
     h = _t("manager.html")
-    i = h.index('id="settings"')
-    assert 'id="notify-test"' in h[i:i + 900] and "Настройки" in h[i:i + 900]
+    i = h.index('id="system"')
+    assert 'id="notify-test"' in h[i:i + 1600] and 'id="proof-link"' in h[i:i + 1600]
 
 
 def test_phone_views():

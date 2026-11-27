@@ -149,7 +149,7 @@ def test_requisites_in_the_chat_are_stored_by_code_and_never_reach_the_model(tmp
     pdf = client.get(a["kp_url"])
     assert pdf.status_code == 200
     path = agent.store.db.execute("SELECT path FROM kp_rebuilt").fetchone()[0]
-    assert "Заказчик: ООО «Ромашка», ИНН 7707083893, КПП 773601001" in " ".join(pdf_text(path).split())
+    assert "Куда: ООО «Ромашка», ИНН 7707083893, КПП 773601001" in " ".join(pdf_text(path).split())
     # a later model turn: no request holds the digits
     llm.script.append(dict(ANSWER))
     client.post("/api/chat", json={"dialog_id": did, "dialog_key": key, "message": "спасибо, а доставка какая?"})

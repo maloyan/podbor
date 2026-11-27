@@ -96,25 +96,65 @@ def _stamp(req: dict) -> str:
 
 
 # ---------- rebuild ----------
+def _build(agent: Any, kp: dict, req: dict | None, approved: bool) -> str:
+    """The КП PDF again from its stored rows (numbers were checked by code at kp_draft)."""
+    d = agent.store.get(kp["dialog_id"]) or {}
+    coupon = (d.get("slots") or {}).get("coupon")
+    issued = dt.date.fromtimestamp(kp["ts"] or time.time())
+    args = (kp["items"], None, PAYMENT_TERMS, DELIVERY_TERM, issued + dt.timedelta(days=VALID_DAYS))
+    kw: dict = {}
+    if req:
+        kw["customer"] = req
+    if approved:
+        kw["approved"] = True
+    if coupon:
+        from app.agent.policy import COUPON_PERCENT  # noqa: PLC0415  (read only)
+        kw["discount"] = {"percent": COUPON_PERCENT, "code": coupon}
+    return str(agent.kp_builder(*args, **kw))
+
+
+def _stamp_of(req: dict, approved: bool) -> str:
+    return _stamp(req) + ("+a" if approved else "")
+
+
 def rebuild(agent: Any, kp_id: str, req: dict) -> str:
-    """Write the КП again from its stored rows (numbers were checked by code at kp_draft) with the customer row."""
+    """Write the КП again with the customer row (and the approved marks when the manager approved it)."""
     st = agent.store
     kp = st.get_kp(kp_id)
     if kp is None:
         raise KeyError(kp_id)
-    d = st.get(kp["dialog_id"]) or {}
-    coupon = (d.get("slots") or {}).get("coupon")
-    issued = dt.date.fromtimestamp(kp["ts"] or time.time())
-    args = (kp["items"], None, PAYMENT_TERMS, DELIVERY_TERM, issued + dt.timedelta(days=VALID_DAYS))
-    kw: dict = {"customer": req}
-    if coupon:
-        from app.agent.policy import COUPON_PERCENT  # noqa: PLC0415  (read only)
-        kw["discount"] = {"percent": COUPON_PERCENT, "code": coupon}
-    path = str(agent.kp_builder(*args, **kw))
+    approved = kp.get("status") == "approved"
+    path = _build(agent, kp, req, approved)
     _write(st, "INSERT INTO kp_rebuilt(kp_id, path, stamp, updated) VALUES (?,?,?,?) ON CONFLICT(kp_id) DO UPDATE "
                "SET path=excluded.path, stamp=excluded.stamp, updated=excluded.updated",
-           (kp_id, path, _stamp(req), time.time()))
+           (kp_id, path, _stamp_of(req, approved), time.time()))
     return path
+
+
+def rebuild_approved(agent: Any, kp_id: str) -> str:
+    """After the manager approves: the same КП id, a new PDF with no draft line and «Подпись и печать ставит
+    менеджер» (app/kp/kp.py approved=True). With requisites the «Заказчик» version is rebuilt too. Returns the path
+    that GET /kp/{id}.pdf serves now."""
+    st = agent.store
+    kp = st.get_kp(kp_id)
+    if kp is None:
+        raise KeyError(kp_id)
+    c = get_customer(st, kp["dialog_id"])
+    if c:
+        return rebuild(agent, kp_id, {"company": c["company"], "inn": c["inn"], "kpp": c.get("kpp")})
+    path = _build(agent, kp, None, True)
+    with st.lock:  # the plain version of an approved КП replaces the draft file of the same id
+        st.db.execute("UPDATE kps SET path=? WHERE id=?", (path, kp_id))
+        st.db.commit()
+    return path
+
+
+def version(agent: Any, kp: dict) -> int:
+    """The ?v= of a КП link: the modification time of the file that is served now (a rebuild changes it)."""
+    try:
+        return int(os.path.getmtime(kp_path(agent, kp)))
+    except OSError:
+        return 0
 
 
 def kp_path(agent: Any, kp: dict) -> str:
@@ -124,7 +164,8 @@ def kp_path(agent: Any, kp: dict) -> str:
     if not c:
         return kp["path"]
     rows = _rows(agent.store, "SELECT path, stamp FROM kp_rebuilt WHERE kp_id=?", (kp["id"],))
-    if rows and rows[0]["stamp"] == _stamp(c) and os.path.exists(rows[0]["path"]):
+    want = _stamp_of(c, kp.get("status") == "approved")
+    if rows and rows[0]["stamp"] == want and os.path.exists(rows[0]["path"]):
         return rows[0]["path"]
     try:
         return rebuild(agent, kp["id"], c)

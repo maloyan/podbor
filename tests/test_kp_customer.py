@@ -65,7 +65,8 @@ def test_pdf_has_customer_row(tmp_path):
     res = build_kp([item], client_name=None, payment_terms="100% предоплата", delivery_term=None, valid_until=None,
                    out_dir=str(tmp_path), customer={"company": "ООО «Ромашка»", "inn": INN10, "kpp": KPP})
     text = " ".join(pdf_text(res.path).split())
-    assert "Заказчик: ООО «Ромашка», ИНН 7707083893, КПП 773601001" in text
+    # the template's own label «Куда:» with the requisites (the screens keep «Заказчик»)
+    assert "Куда: ООО «Ромашка», ИНН 7707083893, КПП 773601001" in text and "Заказчик:" not in text
     plain = build_kp([item], client_name=None, payment_terms=None, delivery_term=None, valid_until=None,
                      out_dir=str(tmp_path))
     assert "Куда:" in pdf_text(plain.path) and "Заказчик:" not in pdf_text(plain.path)
@@ -133,7 +134,7 @@ def test_endpoint_auth_validation_and_pdf(setup):
     pdf = client.get(out["kp_url"])
     assert pdf.status_code == 200
     path = agent.store.db.execute("SELECT path FROM kp_rebuilt").fetchone()[0]
-    assert "Заказчик: ООО «Ромашка», ИНН 7707083893, КПП 773601001" in " ".join(pdf_text(path).split())
+    assert "Куда: ООО «Ромашка», ИНН 7707083893, КПП 773601001" in " ".join(pdf_text(path).split())
     # the public view (with the key) gives the requisites back for a reload; the manager view too
     view = client.get(f"/api/dialogs/{did}", headers={"X-Dialog-Key": key}).json()
     assert view["kp_customer"]["inn"] == INN10

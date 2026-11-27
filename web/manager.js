@@ -37,19 +37,26 @@
   }
   var clockSkew = 0; // server time minus browser time, seconds (from `now` of the list endpoints)
   function waitMin(it) {
-    if (!it || !it.handoff_at || !isHandoff(it)) return null;
-    return Math.max(0, Math.floor((Date.now() / 1000 + clockSkew - it.handoff_at) / 60));
+    var since = it && (it.wait_since || it.handoff_at);
+    if (!since || !waitsForManager(it)) return null;
+    return Math.max(0, Math.floor((Date.now() / 1000 + clockSkew - since) / 60));
   }
   function waitClass(min) { return min >= WAIT_LATE_MIN ? "wait-late" : min >= WAIT_TARGET_MIN ? "wait-warn" : "wait-ok"; }
   function waitChip(it) {
     var m = waitMin(it);
     if (m == null) return null;
     var c = el("span", "wait " + waitClass(m), "ждёт " + (m < 1 ? "< 1 мин" : m < 60 ? m + " мин" : Math.floor(m / 60) + " ч " + (m % 60) + " мин"));
-    c.title = "с момента передачи менеджеру; цель: ответ за " + WAIT_TARGET_MIN + " мин";
+    c.title = (it.mgr_state === "client_replied" ? "с нового сообщения клиента после ответа менеджера" : "с момента передачи менеджеру") +
+      "; цель: ответ за " + WAIT_TARGET_MIN + " мин";
     return c;
   }
   function claimChip(it) {
     if (!it || !it.claimed_by) return null;
+    if (it.claim_expired) {
+      var x = el("span", "who-claim expired", "бронь истекла");
+      x.title = "брал в работу: " + it.claimed_by + "; 30 минут без ответа, диалог может взять другой менеджер";
+      return x;
+    }
     var mine = it.claimed_by === myName();
     var c = el("span", "who-claim" + (mine ? " mine" : ""), "в работе: " + (mine ? "вы" : it.claimed_by));
     c.title = "взял в работу: " + it.claimed_by;
@@ -61,7 +68,7 @@
     ["no_price", "нет цены"], ["not_in_catalog", "нет в каталоге"], ["special_terms", "особые условия"],
     ["tender", "тендер"], ["documents", "документы"], ["client_request", "клиент позвал оператора"],
     ["low_confidence", "низкая уверенность"], ["checker_fallback", "сбой проверки ответа"],
-    ["model_unavailable", "модель недоступна"]
+    ["model_unavailable", "модель недоступна"], ["not_in_feed", "нет в фиде"]
   ];
   var REASON_RU = {};
   REASONS.forEach(function (r) { REASON_RU[r[0]] = r[1]; });
@@ -248,10 +255,34 @@
     $("o-kbadded").textContent = s.kb_added != null ? s.kb_added : "-";
     $("s-handoff").textContent = (s.handoff_pct != null ? (+s.handoff_pct).toFixed(0) + " %" : s.handoff_share != null ? (100 * s.handoff_share).toFixed(0) + " %" : "-");
     var ms = s.avg_answer_ms != null ? s.avg_answer_ms : s.avg_turn_ms;
-    $("s-time").textContent = ms == null || !n ? "-" : (ms / 1000).toFixed(1).replace(".", ",") + " с";
+    $("s-avg").textContent = ms == null || !n ? "-" : secs(ms);
+    // the header tile: the median full answer time against «около 2 минут» of the managers today
+    var med = s.answer_ms_p50 != null ? s.answer_ms_p50 : null;
+    $("s-time").textContent = med != null ? secs(med) : (ms == null || !n ? "-" : secs(ms));
+    $("s-time-t").title = med != null
+      ? "Медиана времени полного ответа агента по " + s.answer_ms_n + " " + plural(s.answer_ms_n || 0, "реплике", "репликам", "репликам") + " стенда. У менеджеров сейчас около 2 минут (со слов заказчика)."
+      : "Среднее время полного ответа агента на реплику (медианы ещё нет). У менеджеров сейчас около 2 минут (со слов заказчика).";
     var c = s.cost_per_dialog_rub != null ? s.cost_per_dialog_rub : s.avg_cost_rub_per_dialog;
     $("s-cost").textContent = c == null || !n ? "-" : money(c);
-    $("s-time").title = "в среднем на один ответ агента";
+    // what the number measures: live dialogs of several replies, so it is not the per-request eval cost of the form
+    var tpd = s.turns_per_dialog;
+    $("s-cost-l").textContent = "стоимость диалога" +
+      (tpd != null ? " (" + String(tpd).replace(".", ",") + " " + (Math.floor(tpd) !== tpd ? "реплики" : plural(tpd, "реплика", "реплики", "реплик")) + ")" : "");
+    $("s-cost-turn").textContent = s.cost_rub_per_turn != null ? "на реплику: " + money(s.cost_rub_per_turn) : "";
+    $("s-mgr").textContent = s.answered_by_manager != null ? String(s.answered_by_manager) : "-";
+    var stb = $("states");
+    stb.textContent = "";
+    stb.appendChild(el("span", null, "Состояния:"));
+    var ms0 = s.mgr_states || {};
+    [["waiting", "ждёт менеджера"], ["in_work", "в работе"], ["client_replied", "клиент ответил"], ["answered_by_manager", "отвечено менеджером"],
+     ["closed_by_manager", "закрыт менеджером"], ["handoff_unanswered", "передан, без ответа"], ["closed_by_agent", "закрыт агентом"]].forEach(function (x) {
+      if (ms0[x[0]] == null) return;
+      var c0 = el("span", "oc" + (x[0] === "waiting" || x[0] === "client_replied" ? " handoff" : ""));
+      c0.appendChild(el("b", null, String(ms0[x[0]])));
+      c0.appendChild(document.createTextNode(x[1]));
+      stb.appendChild(c0);
+    });
+    renderBudget(s.budget);
     // average time to the first streamed words: shown only when the stats endpoint gives it
     var ft = s.avg_first_text_ms != null ? s.avg_first_text_ms : (s.avg_first_ms != null ? s.avg_first_ms : s.first_text_ms_avg);
     $("s-first").hidden = ft == null;
@@ -296,7 +327,17 @@
     }
     if (it.status === "kp_approved") return el("span", "badge ok", "КП утверждено");
     if (it.status === "manager") return el("span", "badge ok", "Ответил менеджер");
+    // the server state (app/api/manager.py dialog_state): «закрыт агентом» only with no hand-off
+    if (it.mgr_state) {
+      var sb = el("span", "badge st-" + it.mgr_state, it.mgr_state_ru || it.mgr_state);
+      if (it.mgr_state === "closed_by_manager" && it.closed_by) sb.title = "закрыл: " + it.closed_by;
+      return sb;
+    }
     return el("span", "badge", "Закрыт агентом");
+  }
+  // the dialog waits for a manager answer: a hand-off, a client reply after the manager, or a claimed dialog
+  function waitsForManager(it) {
+    return !!it && (it.mgr_state === "waiting" || it.mgr_state === "in_work" || it.mgr_state === "client_replied" || (!it.mgr_state && isHandoff(it)));
   }
   function confChip(level, code) {
     if (code && LOW_CODES[code]) level = "low";
@@ -336,6 +377,13 @@
     var save = state.tab;
     ["queue", "kp", "all", "unanswered", "kb"].forEach(function (t) { state.tab = t; $("n-" + t).textContent = tabItems(true).length; });
     state.tab = save;
+    // one counter on «Очередь»: waiting dialogs + drafts on review + КП drafts
+    var sum = 0;
+    ["n-queue", "n-review", "n-kp"].forEach(function (id) { sum += +($(id).textContent || 0) || 0; });
+    var nq = $("n-sec-queue");
+    nq.textContent = String(sum);
+    nq.classList.toggle("hot", sum > 0);
+    $("n-sec-dialogs").textContent = $("n-all").textContent;
   }
 
   // filter by hand-off reason: options with counts of the current tab
@@ -363,6 +411,7 @@
 
   function renderList() {
     if (state.tab === "replay") { renderCounts(); return; } // the replay view lives in #detail (renderReplay)
+    if (state.tab === "system") { renderCounts(); renderSystem(false); return; } // the static section #system
     // tabs «На проверке», «Проблемные диалоги», «Каталог» (web/manager_pilot.js)
     if (window.PodborPilot && window.PodborPilot.owns(state.tab)) { renderCounts(); window.PodborPilot.renderList(state.tab, $("list")); return; }
     renderCounts();
@@ -370,6 +419,25 @@
     var list = $("list");
     list.textContent = "";
     var arr = tabItems();
+    if (!arr.length && state.tab === "queue" && !state.q && !state.reason) {
+      // an empty queue looks alive: nobody waits right now, new requests come here; the demo view shows examples
+      var lv = el("div", "empty-live");
+      lv.setAttribute("role", "status");
+      lv.appendChild(el("span", "dot"));
+      lv.appendChild(el("b", null, "Сейчас никто не ждёт. Новые обращения появятся здесь"));
+      lv.appendChild(el("span", null, "Экран обновляется каждые 5 секунд."));
+      if (!DEMO) {
+        var dl0 = el("a", "btn ghost sm", "Посмотреть показательные диалоги");
+        dl0.href = "manager.html?demo=1";
+        lv.appendChild(dl0);
+      }
+      list.appendChild(lv);
+      if (!state.current) {
+        $("detail").textContent = "";
+        $("detail").appendChild(el("div", "placeholder", "Когда клиент позовёт менеджера, диалог откроется здесь со сводкой и черновиком ответа."));
+      }
+      return;
+    }
     if (!arr.length) {
       list.appendChild(el("div", "empty", state.q && (state.tab === "queue" || state.tab === "all") ? "По запросу «" + state.q + "» ничего не найдено"
         : state.reason && (state.tab === "queue" || state.tab === "all") ? "С этой причиной диалогов нет"
@@ -425,8 +493,9 @@
         // waiting since the hand-off: amber after the target (2 min), red after 10 min
         top2.appendChild(el("span", "item-time")).appendChild(wc);
         var wm = waitMin(it);
-        if (!it.claimed_by && wm >= WAIT_LATE_MIN) b.classList.add("late");
-        else if (!it.claimed_by && wm >= WAIT_TARGET_MIN) b.classList.add("warn");
+        var free = !it.claimed_by || it.claim_expired;
+        if (free && wm >= WAIT_LATE_MIN) b.classList.add("late");
+        else if (free && wm >= WAIT_TARGET_MIN) b.classList.add("warn");
       } else top2.appendChild(el("span", "item-time", when(it.updated_at || it.created_at)));
       var ccl = claimChip(it);
       if (ccl) top2.appendChild(ccl);
@@ -482,7 +551,7 @@
     var dc = confChip(d.confidence, d.handoff_code);
     if (dc) { meta.appendChild(document.createTextNode(" ")); meta.appendChild(dc); }
     box.appendChild(meta);
-    if (isHandoff(d)) box.appendChild(claimBar(d));
+    if (waitsForManager(d) || d.mgr_state === "answered_by_manager" || d.mgr_state === "handoff_unanswered") box.appendChild(claimBar(d));
     var kpTop = kpTopLine(d, d.kp || (d.kp_url ? { url: d.kp_url } : null) || state.kpFor[d.dialog_id]);
     if (kpTop) box.appendChild(kpTop);
 
@@ -708,7 +777,7 @@
     var bar = el("div", "claim-bar");
     var w = waitChip(d);
     var me = myName();
-    if (d.claimed_by) {
+    if (d.claimed_by && !d.claim_expired) {
       var mine = d.claimed_by === me;
       var t = el("span");
       t.appendChild(document.createTextNode("В работе у "));
@@ -716,12 +785,43 @@
       bar.appendChild(t);
       if (w) bar.appendChild(w);
       if (mine) bar.appendChild(claimBtn(d, "release", "Вернуть в очередь", "btn ghost sm"));
+      if (mine) bar.appendChild(closeCtl(d));
       return bar;
     }
-    bar.appendChild(el("span", null, "Диалог ждёт менеджера"));
+    if (d.claimed_by && d.claim_expired) {
+      var ex = el("span");
+      ex.appendChild(document.createTextNode("Бронь "));
+      ex.appendChild(el("b", null, d.claimed_by));
+      ex.appendChild(document.createTextNode(" истекла: 30 минут без ответа"));
+      bar.appendChild(ex);
+    } else {
+      bar.appendChild(el("span", null, d.mgr_state === "client_replied" ? "Клиент ответил после менеджера"
+        : d.mgr_state === "answered_by_manager" ? "Менеджер ответил, ждём клиента" : "Диалог ждёт менеджера"));
+    }
     if (w) bar.appendChild(w);
     bar.appendChild(claimBtn(d, "claim", "Взять в работу", "btn sm"));
+    bar.appendChild(closeCtl(d));
     return bar;
+  }
+  // «Закрыть диалог» with an optional outcome (POST .../close): state «закрыт менеджером»
+  function closeCtl(d) {
+    var w = el("span", "close-ctl");
+    var sel = el("select");
+    sel.setAttribute("aria-label", "Итог диалога");
+    [["", "итог не указан"], ["sale", "продажа"], ["refusal", "отказ"], ["forwarded", "передано дальше"]].forEach(function (o) {
+      var op = el("option", null, o[1]); op.value = o[0]; sel.appendChild(op);
+    });
+    var b = el("button", "btn ghost sm", "Закрыть диалог");
+    b.type = "button";
+    b.addEventListener("click", function () {
+      if (!myName()) { alertMsg("Введите своё имя в поле «Имя» вверху: в журнале будет видно, кто закрыл диалог."); $("mgr-name").focus(); return; }
+      b.disabled = true;
+      api("POST", "/api/manager/dialogs/" + encodeURIComponent(d.dialog_id) + "/close", { name: myName(), outcome: sel.value || null }).then(function () {
+        alertMsg(""); state.currentJson = ""; $("status").textContent = "диалог закрыт"; return refresh();
+      }, function (e) { b.disabled = false; alertMsg("Не удалось закрыть диалог: " + e.message); });
+    });
+    w.appendChild(sel); w.appendChild(b);
+    return w;
   }
   function claimBtn(d, action, label, cls) {
     var b = el("button", cls, label);
@@ -1043,7 +1143,8 @@
   // Numbers, record ids, codes and catalog names only: the text of the requests never reaches this screen.
   var RP_OUT = [["offer", "подбор с ценой"], ["kb", "ответ из базы знаний"], ["question", "уточняющий вопрос"],
     ["refusal", "не по теме"], ["handoff", "менеджеру"], ["other", "прочее"]];
-  function rpGroup(k) { return k === "unpriced_card" || k === "degraded" || k === "error" ? "other" : k; }
+  // timeout_fallback: the generic answer of the turn cap (eval/replay.py), shown with «прочее», never as a question
+  function rpGroup(k) { return k === "unpriced_card" || k === "degraded" || k === "error" || k === "timeout_fallback" ? "other" : k; }
   function rpPct(n, d) { return d ? Math.round(100 * n / d) + " %" : "-"; }
   function rpSec(v) { return v == null ? "-" : String((+v).toFixed(1)).replace(".", ",") + " с"; }
   function rpNum(v) { try { return new Intl.NumberFormat("ru-RU").format(v); } catch (e) { return String(v); } }
@@ -1116,6 +1217,14 @@
     tile(rpPct(s.answered_without_manager, n), "ответ сразу, без менеджера",
       "закрыто в первом ответе " + rpPct(s.closed_first_turn, n) + (s.followup ? ", за два хода " + rpPct(s.followup.closed_in_two_turns, n) : ""), "good");
     tile(rpSec(tm.answer_p50), "медиана полного ответа", "сейчас около 2 минут · первый шаг " + rpSec(tm.first_step_p50) + " · p90 " + rpSec(tm.answer_p90));
+    var ts = s.true_success;
+    if (ts && ts.judged) {
+      tile(rpPct(ts.right, ts.judged), "верный итог первого ответа",
+        "оценка по правилам: " + ts.right + " из " + ts.judged + " обращений, где правило знает верный итог; ещё " + ts.unclear + " не оценены");
+    }
+    if (oc.timeout_fallback) {
+      tile(String(oc.timeout_fallback), "ответов по лимиту времени", "общий ответ с кнопкой оператора; не считаем ни вопросом, ни ответом");
+    }
     var bad = (f.wrong || 0) + (f.invented || 0);
     tile(bad + " из " + rpNum(f.stated || 0), "неверных фактов в карточках", f.checked ? "цена, артикул, ссылка, сумма сверены с фидом кодом" : "проверка по фиду не запускалась", bad ? null : "good");
     rp.appendChild(tiles);
@@ -1283,16 +1392,87 @@
   }
 
   // ---------- wire ----------
-  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) {
-    t.addEventListener("click", function () {
-      var was = state.tab;
-      state.tab = t.getAttribute("data-tab");
-      Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (x) { x.setAttribute("aria-selected", x === t ? "true" : "false"); });
-      if (state.tab === "replay") { openReplay(); return; }
-      if (was === "replay") closeReplay();
-      renderList();
+  // four sections, each with its sub-tabs: the manager's work first, the analytics second
+  var SECTION_OF = { queue: "queue", review: "queue", kp: "queue", all: "dialogs", problems: "dialogs",
+                     unanswered: "know", kb: "know", replay: "know", system: "system" };
+  var lastSub = { queue: "queue", dialogs: "all", know: "unanswered", system: "system" };
+  // deep links: #queue, #review, #drafts, #kp, #dialogs, #problems, #unanswered, #kb, #demand, #catalog, #system;
+  // the old tab names keep working; #dialog=<id> (Telegram notice) opens that dialog
+  var HASH_ALIAS = { queue: "queue", waiting: "queue", review: "review", drafts: "review", "review-drafts": "review",
+                     kp: "kp", "kp-drafts": "kp", all: "all", dialogs: "all", problems: "problems",
+                     unanswered: "unanswered", questions: "unanswered", kb: "kb", knowledge: "kb",
+                     replay: "replay", demand: "replay", catalog: "system", system: "system" };
+  function selectTab(tab, noHash) {
+    if (!SECTION_OF[tab]) tab = "queue";
+    var was = state.tab, sec = SECTION_OF[tab];
+    state.tab = tab; state.section = sec; lastSub[sec] = tab;
+    Array.prototype.forEach.call(document.querySelectorAll(".sec"), function (x) {
+      x.setAttribute("aria-selected", x.getAttribute("data-section") === sec ? "true" : "false");
     });
+    Array.prototype.forEach.call(document.querySelectorAll(".subtabs"), function (x) { x.hidden = x.getAttribute("data-for") !== sec; });
+    Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (x) {
+      x.setAttribute("aria-selected", x.getAttribute("data-tab") === tab ? "true" : "false");
+    });
+    $("layout").classList.toggle("pl-tab", tab === "review" || tab === "problems");
+    $("layout").hidden = tab === "system";
+    $("system").hidden = tab !== "system";
+    if (!noHash && !openId) {
+      try { history.replaceState(null, "", location.pathname + location.search + "#" + (tab === "replay" ? "demand" : tab === "all" ? "dialogs" : tab)); } catch (e) { /* file: */ }
+    }
+    if (tab === "replay") { openReplay(); return; }
+    if (was === "replay") closeReplay();
+    if (tab === "system") { renderSystem(true); return; }
+    renderList();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) {
+    t.addEventListener("click", function () { selectTab(t.getAttribute("data-tab")); });
   });
+  Array.prototype.forEach.call(document.querySelectorAll(".sec"), function (t) {
+    t.addEventListener("click", function () { selectTab(lastSub[t.getAttribute("data-section")]); });
+  });
+  function fromHash() {
+    var h = decodeURIComponent((location.hash || "").replace(/^#/, ""));
+    var m = /^dialog=(.+)$/.exec(h);
+    if (m) { openId = m[1]; selectTab("all", true); return; }
+    if (HASH_ALIAS[h]) selectTab(HASH_ALIAS[h], true);
+  }
+  window.addEventListener("hashchange", fromHash);
+
+  // ---------- section «Система»: catalog (web/manager_pilot.js), model chain from /healthz, budget, numbers ----------
+  var health = null;
+  function renderSystem(load) {
+    if (window.PodborPilot && window.PodborPilot.renderCatalog) window.PodborPilot.renderCatalog($("sys-catalog"), load);
+    if (load) fetch(API + "/healthz").then(function (r) { return r.ok ? r.json() : null; }).then(function (h) { health = h; renderModel(); }, function () { health = null; renderModel(); });
+    else renderModel();
+  }
+  function renderModel() {
+    var box = $("sys-model");
+    box.textContent = "";
+    box.className = "";
+    if (!health) { box.className = "status"; box.textContent = MOCK ? "В мок-режиме сервера нет." : "Состояние модели не загрузилось."; return; }
+    var dl = el("dl");
+    function row(k, v, cls) { dl.appendChild(el("dt", null, k)); dl.appendChild(el("dd", cls || null, v == null || v === "" ? "-" : String(v))); }
+    row("Модель", health.model);
+    row("Режим агента", health.mode === "assist" ? "черновик для менеджера" : health.mode === "auto" ? "отвечает сам" : health.mode);
+    var ch = health.llm_chain;
+    if (ch && ch.providers) {
+      ch.providers.forEach(function (p, i) {
+        row(i ? "Запасной " + i : "Основной", p.name + (p.model ? " · " + p.model : "") + (p.down ? " · недоступен ещё " + Math.round(p.down_for_s || 0) + " с" : " · работает"), p.down ? "down" : "up");
+      });
+    } else row("Цепочка моделей", "один провайдер, без запасного");
+    box.appendChild(dl);
+  }
+  function renderBudget(b) {
+    var box = $("sys-budget");
+    box.textContent = "";
+    if (!b || b.limit_rub == null) { box.className = "status"; box.textContent = "Лимит не задан."; return; }
+    box.className = "";
+    var dl = el("dl");
+    dl.appendChild(el("dt", null, "Потрачено сегодня")); dl.appendChild(el("dd", null, money(b.spent_today_rub || 0)));
+    dl.appendChild(el("dt", null, "Лимит в сутки")); dl.appendChild(el("dd", null, b.on ? money(b.limit_rub) : "не задан"));
+    dl.appendChild(el("dt", null, "Состояние")); dl.appendChild(el("dd", b.over ? "down" : "up", b.over ? "лимит исчерпан: ответы без модели до конца суток (МСК)" : "в пределах лимита"));
+    box.appendChild(dl);
+  }
   $("reason-filter").addEventListener("change", function (e) { state.reason = e.target.value; renderList(); });
   // search over the dialog list (server side, ?q=): 300 ms after the last key
   var searchTimer = null;
@@ -1352,16 +1532,13 @@
 
   // ?open=<dialog id>: open that dialog at once (storyboard scene 9: the steps of one turn)
   var openId = (/[?&]open=([^&#]+)/.exec(location.search) || [])[1];
-  if (openId) {
-    state.tab = "all";
-    Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (x) {
-      x.setAttribute("aria-selected", x.getAttribute("data-tab") === "all" ? "true" : "false");
-    });
-  }
+  if (openId) selectTab("all", true);
+  else fromHash();
   // the shared helpers of the pilot features (web/manager_pilot.js loads after this file)
   window.PodborMgr = { api: api, el: el, $: $, state: state, select: select, refresh: refresh, renderList: renderList,
     money: money, alertMsg: alertMsg, myName: myName, richText: richText, isHandoff: isHandoff, mock: MOCK, demo: DEMO,
-    loadDialog: loadDialog, reasonRu: REASON_RU, confChip: confChip, when: when };
+    loadDialog: loadDialog, reasonRu: REASON_RU, confChip: confChip, when: when, renderCounts: renderCounts,
+    renderSystem: renderSystem };
   if (DEMO) {
     document.body.classList.add("demo");
     $("demo-banner").hidden = false;

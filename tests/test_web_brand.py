@@ -45,7 +45,8 @@ def test_logo_and_honesty_line():
     idx = _t("index.html")
     assert "Демо-стенд хакатона ИИкузница." in idx
     assert "Не является сайтом store.softline.ru." in idx
-    assert "Каталог: фид Store от" in idx
+    # wave 11: the feed date and the offer count come from /healthz, not from static text
+    assert '<span id="feed-line">Каталог: фид Store</span>' in idx and '" от " + ru(c.feed_date)' in idx
 
 
 def test_no_dark_mode_override_of_brand():

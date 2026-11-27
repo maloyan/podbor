@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>var WEB_VERSION = "w10-20261127spec4"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
+<script>var WEB_VERSION = "w11-20261127mg1"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
   document.write('<link rel="stylesheet" href="brand.css?v=' + WEB_VERSION + '">');</script>
 <noscript><link rel="stylesheet" href="brand.css"></noscript>
 <title>Экран менеджера · Подбор · Софтлайн</title>
@@ -327,6 +327,68 @@
   .cat .res { padding: 8px 10px; border-radius: 8px; background: var(--ok-soft); }
   .cat .res.bad { background: var(--err-soft); }
   .cat .res.run { background: var(--warn-soft); }
+  /* wave 11: four sections with sub-tabs, dialog states, the empty queue, the section «Система» */
+  .sections { display: flex; gap: 4px; padding: 0 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .sec { border: 0; background: transparent; padding: 12px 14px 10px; border-bottom: 3px solid transparent; cursor: pointer; color: var(--muted); font-weight: 700; font-size: 14px; white-space: nowrap; }
+  .sec:hover { color: var(--text); }
+  .sec[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .sec .n, .tab .n { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 6px; border-radius: 9px; background: var(--surface-2); font-size: 11px; text-align: center; }
+  .sec .n.hot { background: var(--accent); color: var(--accent-text); }
+  .sec .n:empty { display: none; }
+  .subbar { background: var(--surface); border-bottom: 1px solid var(--border); }
+  .subtabs { display: flex; align-items: center; gap: 4px; padding: 6px 20px 0; overflow-x: auto; scrollbar-width: thin; }
+  .subtabs[hidden] { display: none; }
+  .subtabs .tab { flex: none; }
+  .subtabs .tab.chip { border: 1px solid var(--border); border-radius: 16px; padding: 4px 12px; margin-bottom: 6px; }
+  .subtabs .tab.chip[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .subtabs #export-csv { margin: 0 0 6px auto; flex: none; }
+  .mode-slot { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding-bottom: 6px; }
+  .mode-slot select { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 8px; padding: 3px 6px; font-size: 12px; max-width: 260px; }
+  .badge.st-in_work { background: var(--accent-soft); color: var(--accent); }
+  .badge.st-answered_by_manager, .badge.st-closed_by_manager { background: var(--ok-soft); color: var(--ok); }
+  .badge.st-client_replied, .badge.st-handoff_unanswered { background: var(--warn-soft); color: var(--warn); }
+  .who-claim.expired { background: var(--warn-soft); color: var(--warn); }
+  .claim-bar .close-ctl { display: inline-flex; gap: 6px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+  .claim-bar select { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 8px; padding: 3px 6px; font-size: 12px; }
+  .empty-live { padding: 36px 20px; text-align: center; color: var(--muted); display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  .empty-live .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 6px var(--ok-soft); }
+  .empty-live b { color: var(--text); font-size: 14px; }
+  .layout[hidden] { display: none; }
+  .sys { padding: 18px 20px 40px; max-width: 1280px; width: 100%; margin: 0 auto; }
+  .sys[hidden] { display: none; }
+  .sys-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+  .sys-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--sl-radius-l); padding: 12px 14px; min-width: 0; font-size: 13px; }
+  .sys-card h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 0 0 8px; }
+  .sys-card p { margin: 8px 0 6px; color: var(--muted); }
+  .sys-card .cat { padding: 0; }
+  .sys-card .cat > b { display: none; }
+  .sys-card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 0; }
+  .sys-card dt { color: var(--muted); }
+  .sys-card dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .sys-card .down { color: var(--err); font-weight: 600; }
+  .sys-card .up { color: var(--ok); font-weight: 600; }
+  .sys-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
+  .sys-tiles .stat { padding: 8px 12px; }
+  .sys .outcomes { display: flex; padding: 6px 0; border-bottom: 0; background: transparent; }
+  @media (max-width: 1100px) { .sys-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 900px) {
+    .sections { padding: 0 8px; gap: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .sec { padding: 10px 4px 8px; font-size: 12.5px; white-space: normal; line-height: 1.2; text-align: center; }
+    .sec .n { margin-left: 3px; }
+    .subtabs { padding: 6px 12px 0; }
+    .subtabs .tab { font-size: 12px; }
+    .mode-slot { margin-left: 8px; }
+    .mode-slot label { display: none; }
+    body.has-detail .sections, body.has-detail .subbar { display: none; }
+    .sys { padding: 12px 12px 32px; }
+    .sys-grid { grid-template-columns: minmax(0, 1fr); }
+    .sys-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    /* phone: the five header tiles in one row that scrolls inside itself (no page-level horizontal scroll) */
+    .stats { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 42%; overflow-x: auto; scrollbar-width: none; }
+    .stats .stat { padding: 8px 12px; }
+    .sys .outcomes, .sys .outcomes.reasons { display: flex; }
+    .sys .outcomes[hidden] { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -342,55 +404,45 @@
       <a class="demo-link" id="demo-link" href="manager.html?demo=1">Посмотреть экран менеджера без входа (демо)</a>
     </form>
     <span class="status" id="status" aria-live="polite"></span>
-    <details class="settings" id="settings">
-      <summary>Настройки</summary>
-      <div class="pop">
-        <p>Проверка канала: бот пришлёт тестовое сообщение в чат менеджеров в Telegram.</p>
-        <button class="btn ghost sm" type="button" id="notify-test" hidden>Тест уведомления</button>
-        <p class="status" id="notify-off">Уведомления в Telegram на этом стенде не настроены.</p>
-        <p>Журнал диалогов: одна строка на сообщение, текст клиента замаскирован.</p>
-        <button class="btn ghost sm" type="button" id="export-csv">Выгрузить CSV</button>
-      </div>
-    </details>
   </div>
+  <!-- five tiles at most; the other numbers are in the section «Система» -->
   <div class="stats" id="stats" aria-label="Статистика">
-    <div class="stat"><b id="s-dialogs">-</b><span>диалогов</span></div>
-    <div class="stat"><b id="s-auto">-</b><span>закрыто без менеджера</span></div>
-    <div class="stat"><b id="s-handoff">-</b><span>передано менеджеру</span></div>
-    <div class="stat"><b id="s-time">-</b><span>среднее время ответа</span></div>
-    <div class="stat" id="s-first" hidden><b id="s-first-v">-</b><span>первые слова в среднем</span></div>
-    <div class="stat"><b id="s-cost">-</b><span>стоимость диалога</span></div>
-    <div class="stat"><b id="s-cache">-</b><span>токенов из кэша</span></div>
-    <div class="stat" id="s-review" hidden><b id="s-review-v">-</b><span>черновиков без правок</span><small id="s-review-sub"></small></div>
+    <div class="stat" title="Все диалоги стенда, кроме убранных в архив. Диалог = один чат клиента."><b id="s-dialogs">-</b><span>диалогов</span></div>
+    <div class="stat" id="s-auto-t" title="Диалоги, где агент дал подбор, ответ из базы знаний или вежливый отказ, и передачи менеджеру не было, от диалогов с хотя бы одним ответом агента."><b id="s-auto">-</b><span>ответил агент, без менеджера</span></div>
+    <div class="stat" id="s-time-t" title="Медиана времени полного ответа агента по всем репликам стенда. У менеджеров сейчас около 2 минут (со слов заказчика)."><b id="s-time">-</b><span>медиана ответа</span><small>сейчас около 2 минут</small></div>
+    <div class="stat" id="s-cost-t" title="Расход на модель по всем диалогам стенда, делённый на число диалогов с ответом агента. Ниже: расход на одну реплику агента."><b id="s-cost">-</b><span id="s-cost-l">стоимость диалога</span><small id="s-cost-turn"></small></div>
+    <div class="stat" id="s-review" title="Режим «Ответ проверяет менеджер»: доля черновиков агента, которые менеджер отправил клиенту без правки, от всех решённых черновиков."><b id="s-review-v">-</b><span>черновиков ушло без правок</span><small id="s-review-sub"></small></div>
   </div>
-  <div class="outcomes" id="outcomes" aria-label="Чем закончились диалоги">
-    <span>Итоги:</span>
-    <span class="oc offer"><b id="o-offer">-</b>подбор</span>
-    <span class="oc"><b id="o-kb">-</b>ответ из базы знаний</span>
-    <span class="oc"><b id="o-clarify">-</b>уточнение</span>
-    <span class="oc handoff"><b id="o-handoff">-</b>передано менеджеру</span>
-    <span class="oc"><b id="o-refuse">-</b>отказ</span>
-    <span class="oc"><b id="o-kbadded">-</b>ответов менеджеров в базе</span>
-  </div>
-  <div class="outcomes reasons" id="reasons" aria-label="Передачи менеджеру по причинам"><span>Передачи по причинам:</span></div>
-  <div class="outcomes reasons" id="paths" aria-label="Доли путей ответа" hidden></div>
 </header>
+<nav class="sections" id="sections" role="tablist" aria-label="Разделы экрана">
+  <button class="sec" type="button" role="tab" data-section="queue" aria-selected="true">Очередь<span class="n" id="n-sec-queue">0</span></button>
+  <button class="sec" type="button" role="tab" data-section="dialogs" aria-selected="false">Диалоги<span class="n" id="n-sec-dialogs">0</span></button>
+  <button class="sec" type="button" role="tab" data-section="know" aria-selected="false">Знания и спрос</button>
+  <button class="sec" type="button" role="tab" data-section="system" aria-selected="false">Система</button>
+</nav>
+<div class="subbar" id="subbar">
+  <div class="subtabs" data-for="queue" role="tablist" aria-label="Очередь">
+    <button class="tab" type="button" role="tab" data-tab="queue" aria-selected="true">Ждут менеджера<span class="n" id="n-queue">0</span></button>
+    <button class="tab" type="button" role="tab" data-tab="review" aria-selected="false">Черновики на проверке<span class="n" id="n-review">0</span></button>
+    <button class="tab" type="button" role="tab" data-tab="kp" aria-selected="false">Черновики КП<span class="n" id="n-kp">0</span></button>
+    <span class="mode-slot" id="mode-slot"></span>
+  </div>
+  <div class="subtabs" data-for="dialogs" role="tablist" aria-label="Диалоги" hidden>
+    <button class="tab chip" type="button" role="tab" data-tab="all" aria-selected="false">все<span class="n" id="n-all">0</span></button>
+    <button class="tab chip" type="button" role="tab" data-tab="problems" aria-selected="false" title="Диалоги, где сработало правило кода: оператор после ответа, ответ без модели, повтор вопроса, слово недовольства и другие">проблемные<span class="n" id="n-problems">0</span></button>
+    <button class="btn ghost sm" type="button" id="export-csv" title="Одна строка на сообщение, текст клиента замаскирован">Выгрузить CSV</button>
+  </div>
+  <div class="subtabs" data-for="know" role="tablist" aria-label="Знания и спрос" hidden>
+    <button class="tab" type="button" role="tab" data-tab="unanswered" aria-selected="false">Вопросы без ответа<span class="n" id="n-unanswered">0</span></button>
+    <button class="tab" type="button" role="tab" data-tab="kb" aria-selected="false">Ответы менеджеров в базе<span class="n" id="n-kb">0</span></button>
+    <button class="tab" type="button" role="tab" data-tab="replay" aria-selected="false">Спрос: 495 обращений</button>
+  </div>
+</div>
 <div id="demo-banner" class="demo-banner" role="status" hidden>Демо-режим: только показательные диалоги, действия отключены. Полный доступ — по ключу из описания решения.</div>
 <div id="budget-alert" class="alert budget" role="alert" hidden></div>
 <div id="alert" class="alert" hidden></div>
 <div class="layout" id="layout">
-  <aside class="queue" aria-label="Очередь">
-    <div class="tabs" role="tablist">
-      <button class="tab" role="tab" data-tab="queue" aria-selected="true">Ждут менеджера<span class="n" id="n-queue">0</span></button>
-      <button class="tab" role="tab" data-tab="kp" aria-selected="false">Черновики КП<span class="n" id="n-kp">0</span></button>
-      <button class="tab" role="tab" data-tab="all" aria-selected="false">Все диалоги<span class="n" id="n-all">0</span></button>
-      <button class="tab" role="tab" data-tab="unanswered" aria-selected="false">Вопросы без ответа<span class="n" id="n-unanswered">0</span></button>
-      <button class="tab" role="tab" data-tab="kb" aria-selected="false">База знаний: ответы менеджеров<span class="n" id="n-kb">0</span></button>
-      <button class="tab" role="tab" data-tab="replay" aria-selected="false">Спрос и разбор 495 обращений</button>
-      <button class="tab" role="tab" data-tab="review" aria-selected="false">Черновики на проверке<span class="n" id="n-review">0</span></button>
-      <button class="tab" role="tab" data-tab="problems" aria-selected="false">Проблемные диалоги<span class="n" id="n-problems">0</span></button>
-      <button class="tab" role="tab" data-tab="catalog" aria-selected="false">Каталог</button>
-    </div>
+  <aside class="queue" aria-label="Список">
     <div class="search"><input id="search" type="search" placeholder="Поиск: слова клиента, продукт, номер диалога" aria-label="Поиск по диалогам"></div>
     <div class="filter" id="filter"><label for="reason-filter">Причина</label><select id="reason-filter"><option value="">Все причины</option></select></div>
     <div class="list" id="list" role="tabpanel"></div>
@@ -399,6 +451,42 @@
     <div class="placeholder">Выберите диалог слева</div>
   </main>
 </div>
+<!-- section «Система»: catalog, model chain, daily budget, checks, the numbers that are not in the header -->
+<section class="sys" id="system" aria-label="Система" hidden>
+  <div class="sys-grid">
+    <div class="sys-card" id="sys-catalog-card"><h3>Каталог</h3><div id="sys-catalog"></div></div>
+    <div class="sys-card"><h3>Модель</h3><div id="sys-model" class="status">Загружаю…</div></div>
+    <div class="sys-card"><h3>Расход на модель за сутки</h3><div id="sys-budget" class="status">-</div></div>
+    <div class="sys-card"><h3>Проверки</h3>
+      <p>Проверка защит: модель придумывает цену, код её не пропускает; атаки на агента.</p>
+      <a class="btn ghost sm" id="proof-link" href="/proof" target="_blank" rel="noopener">Открыть /proof</a>
+      <p>Канал уведомлений: бот пришлёт тестовое сообщение в чат менеджеров в Telegram.</p>
+      <button class="btn ghost sm" type="button" id="notify-test" hidden>Тест уведомления</button>
+      <p class="status" id="notify-off">Уведомления в Telegram на этом стенде не настроены.</p>
+    </div>
+  </div>
+  <div class="sys-card sys-wide"><h3>Показатели стенда</h3>
+    <div class="sys-tiles">
+      <div class="stat" title="Доля диалогов, где была передача менеджеру или ответ менеджера"><b id="s-handoff">-</b><span>передано менеджеру</span></div>
+      <div class="stat" title="Среднее время полного ответа агента на реплику"><b id="s-avg">-</b><span>среднее время ответа</span></div>
+      <div class="stat" id="s-first" hidden title="Среднее время до первых слов ответа в чате"><b id="s-first-v">-</b><span>первые слова в среднем</span></div>
+      <div class="stat" title="Доля входных токенов, которые провайдер взял из кэша (дешевле)"><b id="s-cache">-</b><span>токенов из кэша</span></div>
+      <div class="stat" title="Ответы менеджеров: отвечено, клиент ответил, закрыто менеджером"><b id="s-mgr">-</b><span>диалогов с ответом менеджера</span></div>
+    </div>
+    <div class="outcomes" id="states" aria-label="Диалоги по состоянию"><span>Состояния:</span></div>
+    <div class="outcomes" id="outcomes" aria-label="Чем закончились диалоги">
+      <span>Итоги:</span>
+      <span class="oc offer"><b id="o-offer">-</b>подбор</span>
+      <span class="oc"><b id="o-kb">-</b>ответ из базы знаний</span>
+      <span class="oc"><b id="o-clarify">-</b>уточнение</span>
+      <span class="oc handoff"><b id="o-handoff">-</b>передано менеджеру</span>
+      <span class="oc"><b id="o-refuse">-</b>отказ</span>
+      <span class="oc"><b id="o-kbadded">-</b>ответов менеджеров в базе</span>
+    </div>
+    <div class="outcomes reasons" id="reasons" aria-label="Передачи менеджеру по причинам"><span>Передачи по причинам:</span></div>
+    <div class="outcomes reasons" id="paths" aria-label="Доли путей ответа" hidden></div>
+  </div>
+</section>
 <script>
   // manager.js loads with ?v=WEB_VERSION (cache busting; the constant is at the top of <head>)
   (function () {

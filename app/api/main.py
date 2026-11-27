@@ -131,6 +131,22 @@ def _mask_args(args: object) -> object:
         return {}
 
 
+def approved_kp_links(agent: Any, msgs: list[dict]) -> None:
+    """A КП the manager approved: its link in the dialog history gets ?v= of the rebuilt file and the mark
+    `kp_approved`, so the client's КП card opens the approved version and says «проверено менеджером»."""
+    from app.api import kp_customer  # noqa: PLC0415
+    for m in msgs:
+        r = m.get("rendered")
+        url = (r or {}).get("kp_url") if isinstance(r, dict) else None
+        k = re.search(r"/kp/([0-9a-f]{32})\.pdf", url or "")
+        kp = agent.store.get_kp(k.group(1)) if k else None
+        if kp is None or kp.get("status") != "approved":
+            continue
+        base = re.sub(r"[?&]v=\d+", "", url)
+        m["rendered"] = {**r, "kp_url": f"{base}{'&' if '?' in base else '?'}v={kp_customer.version(agent, kp)}",
+                         "kp_approved": True}
+
+
 def public_status(d: dict) -> str:
     """open | handoff | pending_manager (an assist-mode draft waits for the manager) | closed."""
     if d.get("status") == "closed":
@@ -236,6 +252,7 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         msgs = [{"ts": m["ts"], "role": m["role"],
                  "content": m["content"] if raw or m["role"] != "user" else (m["masked"] or mask_pii(m["content"])),
                  "rendered": m["meta"].get("rendered")} for m in st.messages(dialog_id)]
+        approved_kp_links(get_agent(), msgs)
         steps = st.steps(dialog_id)
         if not raw:
             for s_ in steps:
