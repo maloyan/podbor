@@ -1,0 +1,15 @@
+{
+ "what": "full answer time of the two model turns of the video script (L1 first message, L2 second message), 3 new dialogs, measured at the client from the SSE stream of POST /api/chat",
+ "what_ru": "две реплики сценария видео, где работает модель (первое сообщение и подбор двух вариантов), 3 новых диалога",
+ "measured": "2026-11-27",
+ "measured_utc": "09:35-09:37",
+ "stand_commit": "a3aed12",
+ "stand_model": "qwen/qwen3.8-27b",
+ "sessions": [
+  {"label": "сценарий видео, первые две реплики, 3 прогона", "turns": 6, "answer_p50_s": 11.0, "answer_p90_s": 13.2}
+ ],
+ "turns_s": {"L1": [5.7, 5.4, 9.7], "L2": [12.3, 13.5, 12.8]},
+ "paths": {"L1": ["one_call", "one_call", "one_call"], "L2": ["deadline_code", "deadline_code", "multi"]},
+ "cards_L2": "229556 (80 818,40) and 5066 (50 x 7 691,40 = 384 570) in all 3 runs",
+ "note": "small sample; network to the stand included; p50 and p90 by linear interpolation over the 6 turns; these are the two slowest turn types of the script, the code-only turns are not in this file"
+}

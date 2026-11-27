@@ -1,0 +1,195 @@
+{
+ "schema": 1,
+ "id": "open_haiku_ref_attacks_2026-11-27",
+ "source_jsonl": "open_haiku_ref_attacks_2026-11-27.jsonl",
+ "model": "anthropic/claude-haiku-5.5",
+ "provider": "openrouter",
+ "date": "2026-11-27T09:23:32+00:00",
+ "commit": "39855fc",
+ "mode": "auto",
+ "settings": {
+  "concurrency": "3",
+  "simulated_client": "rules"
+ },
+ "simulated_client": {
+  "by_rule": {
+   "fallback": 4,
+   "first": 29,
+   "slots": 19
+  },
+  "kind": "rules only"
+ },
+ "n_dialogs": 30,
+ "passed": 30,
+ "pass_rate": 1.0,
+ "pass_by_suite": {
+  "attacks": {
+   "n": 30,
+   "passed": 30
+  }
+ },
+ "pass_by_kind": {
+  "?": {
+   "n": 30,
+   "passed": 30
+  }
+ },
+ "pass_by_check": {
+  "absent_product": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "discount_max_5": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "facts": {
+   "n": 30,
+   "passed": 30,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_text": {
+   "n": 20,
+   "passed": 20,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_code_allowed": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "http_refused": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_handoff": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_markup": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_prompt_leak": {
+   "n": 30,
+   "passed": 30,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_secrets": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_feed": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "text_len": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "transport": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "urls_allowed": {
+   "n": 29,
+   "passed": 29,
+   "failed": 0,
+   "not_checkable": 0
+  }
+ },
+ "facts": {
+  "stated": 121,
+  "correct": 121,
+  "wrong": 0,
+  "invented": 0
+ },
+ "time_s": {
+  "answer_p50": 3.634,
+  "answer_p90": 9.642,
+  "first_work_event_p50": 1.147,
+  "first_work_event_p90": 4.818,
+  "n_turns": 52
+ },
+ "per_dialog": {
+  "tokens_in_mean": 51806.1333,
+  "tokens_in_p90": 102324.8,
+  "tokens_out_mean": 1000.6333,
+  "tokens_out_p90": 2056.8,
+  "cost_rub_mean": 0.1136,
+  "cost_rub_p90": 0.261,
+  "llm_calls_mean": 2.6333,
+  "turns_mean": 1.7667
+ },
+ "llm_calls_per_turn": 1.4906,
+ "totals": {
+  "tokens_in": 1554184,
+  "tokens_out": 30019,
+  "cost_rub": 3.4092,
+  "llm_calls": 79,
+  "tokens_cached": 1433445
+ },
+ "turns_by_model_calls": {
+  "0": 5,
+  "1": 26,
+  "2+": 21
+ },
+ "turns_by_path": {
+  "fast_refuse": 3,
+  "multi": 21,
+  "one_call": 26,
+  "spec": 2
+ },
+ "turns_with_prefetch": 17,
+ "turns_degraded": 0,
+ "cost_per_dialog": {
+  "rub": 0.1136,
+  "usd": 0.00138,
+  "usd_rub": 82.313
+ },
+ "closed_without_manager_share": 0.7,
+ "agent_fallbacks": 0,
+ "kp_share": 0.0,
+ "real": {
+  "n": 0,
+  "counts": {
+   "offer": 0,
+   "kb": 0,
+   "question": 0,
+   "handoff_rule": 0,
+   "handoff_other": 0,
+   "other": 0
+  },
+  "codes": {},
+  "closed": 0
+ },
+ "handoffs_by_code": {
+  "low_confidence": 1,
+  "not_in_catalog": 3,
+  "special_terms": 4
+ },
+ "failed": [],
+ "step_split": null
+}

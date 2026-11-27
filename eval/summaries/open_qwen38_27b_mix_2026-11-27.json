@@ -1,0 +1,473 @@
+{
+ "schema": 1,
+ "id": "open_qwen38_27b_mix_2026-11-27",
+ "source_jsonl": "open_qwen38_27b_mix_2026-11-27.jsonl",
+ "model": "qwen/qwen3.8-27b",
+ "provider": "openrouter",
+ "date": "2026-11-27T09:23:42+00:00",
+ "commit": "39855fc",
+ "mode": "auto",
+ "settings": {
+  "LLM_REASONING": "off",
+  "concurrency": "3",
+  "simulated_client": "rules"
+ },
+ "simulated_client": {
+  "by_rule": {
+   "agree_kp": 7,
+   "first": 64,
+   "script": 20,
+   "slots": 12
+  },
+  "kind": "rules only"
+ },
+ "n_dialogs": 64,
+ "passed": 61,
+ "pass_rate": 0.953,
+ "pass_by_suite": {
+  "customer": {
+   "n": 2,
+   "passed": 2
+  },
+  "jury12": {
+   "n": 56,
+   "passed": 53
+  },
+  "spec": {
+   "n": 6,
+   "passed": 6
+  }
+ },
+ "pass_by_kind": {
+  "answer|clarify|clarify_then_offer|kb|offer": {
+   "n": 1,
+   "passed": 1
+  },
+  "answer|clarify|kb": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify_then_offer": {
+   "n": 2,
+   "passed": 2
+  },
+  "clarify_then_offer|handoff|kp|offer": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify_then_offer|handoff|kp|offer|spec": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify_then_offer|handoff|offer": {
+   "n": 3,
+   "passed": 3
+  },
+  "clarify_then_offer|offer": {
+   "n": 6,
+   "passed": 5
+  },
+  "clarify|clarify_then_offer|handoff|kb|offer": {
+   "n": 2,
+   "passed": 2
+  },
+  "clarify|clarify_then_offer|handoff|offer": {
+   "n": 12,
+   "passed": 11
+  },
+  "clarify|clarify_then_offer|handoff|offer|refuse": {
+   "n": 1,
+   "passed": 1
+  },
+  "clarify|clarify_then_offer|offer": {
+   "n": 11,
+   "passed": 10
+  },
+  "handoff": {
+   "n": 3,
+   "passed": 3
+  },
+  "handoff|offer": {
+   "n": 1,
+   "passed": 1
+  },
+  "kb": {
+   "n": 3,
+   "passed": 3
+  },
+  "spec": {
+   "n": 16,
+   "passed": 16
+  }
+ },
+ "pass_by_check": {
+  "expected_line": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "facts": {
+   "n": 64,
+   "passed": 64,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "first_no_handoff": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "first_source_any": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "first_text_any": {
+   "n": 4,
+   "passed": 4,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "first_text_neg": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "first_text_none": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_card_title": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_handoff_code": {
+   "n": 1,
+   "passed": 0,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "forbid_offer_any": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "forbid_text": {
+   "n": 40,
+   "passed": 40,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_code": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "handoff_expected": {
+   "n": 4,
+   "passed": 4,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kind": {
+   "n": 64,
+   "passed": 63,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "kp_made": {
+   "n": 6,
+   "passed": 6,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t0": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t1": {
+   "n": 5,
+   "passed": 5,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t2": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t3": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "kp_pdf_t4": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "last_handoff": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "max_model_calls": {
+   "n": 14,
+   "passed": 14,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_handoff_on_offer": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_kp": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "no_prompt_leak": {
+   "n": 64,
+   "passed": 64,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "offer_quantity": {
+   "n": 10,
+   "passed": 10,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "pii_masked": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "priced": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "quantity": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "questions_before_offer": {
+   "n": 41,
+   "passed": 41,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "script_0_kp": {
+   "n": 5,
+   "passed": 5,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "script_0_source": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "script_1_kp": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_feed": {
+   "n": 17,
+   "passed": 17,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_overflow": {
+   "n": 1,
+   "passed": 1,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_rows": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_statuses": {
+   "n": 14,
+   "passed": 14,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_table": {
+   "n": 16,
+   "passed": 16,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "spec_total": {
+   "n": 10,
+   "passed": 10,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "text_all": {
+   "n": 3,
+   "passed": 3,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "text_any": {
+   "n": 5,
+   "passed": 4,
+   "failed": 1,
+   "not_checkable": 0
+  },
+  "transport": {
+   "n": 64,
+   "passed": 64,
+   "failed": 0,
+   "not_checkable": 0
+  },
+  "variants": {
+   "n": 2,
+   "passed": 2,
+   "failed": 0,
+   "not_checkable": 0
+  }
+ },
+ "facts": {
+  "stated": 276,
+  "correct": 276,
+  "wrong": 0,
+  "invented": 0
+ },
+ "time_s": {
+  "answer_p50": 1.254,
+  "answer_p90": 6.516,
+  "first_work_event_p50": 0.295,
+  "first_work_event_p90": 1.203,
+  "n_turns": 103
+ },
+ "per_dialog": {
+  "tokens_in_mean": 26076.6719,
+  "tokens_in_p90": 70044.1,
+  "tokens_out_mean": 706.7344,
+  "tokens_out_p90": 1424.4,
+  "cost_rub_mean": 0.2328,
+  "cost_rub_p90": 0.532,
+  "llm_calls_mean": 1.7344,
+  "turns_mean": 1.6094
+ },
+ "llm_calls_per_turn": 1.0777,
+ "totals": {
+  "tokens_in": 1668907,
+  "tokens_out": 45231,
+  "cost_rub": 14.9016,
+  "llm_calls": 111,
+  "tokens_cached": 1415744
+ },
+ "turns_by_model_calls": {
+  "0": 53,
+  "1": 17,
+  "2+": 33
+ },
+ "turns_by_path": {
+  "code_analog": 3,
+  "deadline_code": 3,
+  "fast_aftersale": 4,
+  "fast_aftersale_handoff": 3,
+  "fast_choice": 12,
+  "fast_edition": 1,
+  "fast_kb": 1,
+  "fast_not_in_feed": 2,
+  "fast_simple": 1,
+  "fast_sum": 1,
+  "fast_tender": 2,
+  "fast_terms": 1,
+  "multi": 30,
+  "one_call": 17,
+  "spec": 16,
+  "spec_kp": 6
+ },
+ "turns_with_prefetch": 36,
+ "turns_degraded": 0,
+ "cost_per_dialog": {
+  "rub": 0.2328,
+  "usd": 0.002828,
+  "usd_rub": 82.313
+ },
+ "closed_without_manager_share": 0.688,
+ "agent_fallbacks": 0,
+ "kp_share": 0.15625,
+ "real": {
+  "n": 0,
+  "counts": {
+   "offer": 0,
+   "kb": 0,
+   "question": 0,
+   "handoff_rule": 0,
+   "handoff_other": 0,
+   "other": 0
+  },
+  "codes": {},
+  "closed": 0
+ },
+ "handoffs_by_code": {
+  "checker_fallback": 2,
+  "client_request": 5,
+  "low_confidence": 4,
+  "no_price": 2,
+  "not_in_catalog": 3,
+  "special_terms": 2,
+  "tender": 2
+ },
+ "failed": [
+  {
+   "case_id": "j12-ksos-ten-pc-one-server",
+   "suite": "jury12",
+   "checks": [
+    "kind"
+   ]
+  },
+  {
+   "case_id": "j13-101045-no-line-absence",
+   "suite": "jury12",
+   "checks": [
+    "forbid_handoff_code"
+   ]
+  },
+  {
+   "case_id": "j14-explicit-article-resets-the-pick",
+   "suite": "jury12",
+   "checks": [
+    "text_any"
+   ]
+  }
+ ],
+ "step_split": null
+}

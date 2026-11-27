@@ -82,13 +82,19 @@ curl -s http://127.0.0.1:8791/healthz
 
 ## 3. Модель и цепочка провайдеров
 
-Основной провайдер задаёт `LLM_PROVIDER`: пусто = OpenAI-совместимый API (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), `gigachat` = GigaChat (облако в РФ, ключ `GIGACHAT_AUTH_KEY`), `llamacpp` = свой сервер llama.cpp (раздел 7). Все переменные каждого контура: `docs/MODEL_CHOICE.md`, раздел «Как переключить».
+Модель стенда: Qwen3.8-27B (открытые веса, Apache-2.0) через облачный API OpenRouter: `LLM_MODEL=qwen/qwen3.8-27b`, `LLM_REASONING=off`. Правило организатора от 27.11 разрешает только модели с открытыми весами, поэтому закрытых моделей на стенде нет (цитата правила: `docs/MODEL_CHOICE.md`).
+
+Основной провайдер задаёт `LLM_PROVIDER`: пусто = OpenAI-совместимый API (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), `llamacpp` = свой сервер llama.cpp с теми же весами Qwen3.8-27B (раздел 7). `gigachat` = GigaChat (ключ `GIGACHAT_AUTH_KEY`): адаптер остался в коде, но у GigaChat закрытые веса, и правилу хакатона он не отвечает. Все переменные: `docs/MODEL_CHOICE.md`, раздел «Как переключить».
+
+**Где работает модель: облачный API или свой контур.** Персональные данные маскируются до любого вызова модели в обоих вариантах (`app/agent/pii.py`). Когда данные не должны уходить из контура магазина, заказчик ставит те же веса на свой сервер: `LLM_PROVIDER=llamacpp` основным провайдером, или облачный API основным и `LLM_FALLBACKS=llamacpp` запасным (цепочка ниже).
+
+**Контур модели на диалог** (`app/agent/llm_contour.py`, `DEFAULT_CONTOUR`). В коде есть второй контур на диалог: клиент выбирает его в шапке чата при первой реплике, и диалог остаётся в нём до конца, без перехода к модели первого контура даже при сбое. Сейчас второй контур подключает только GigaChat и включается ключом `GIGACHAT_AUTH_KEY`. На стенде второй контур не настроен (`GET /healthz`, поле `contours`: один `cloud`), и виджет переключатель не показывает. Второй контур с другой моделью (например, те же веса Qwen на своём сервере рядом с облачным API) потребует правки `app/agent/llm_contour.py`; это вариант поставки, на стенде его нет.
 
 **Цепочка провайдеров** (`app/agent/failover.py`, `make_llm()` в `app/agent/llm_gigachat.py`):
 
 | Переменная | По умолчанию | Что делает |
 |---|---|---|
-| `LLM_FALLBACKS` | пусто (цепочки нет) | запасные провайдеры по порядку через запятую: `gigachat`, `llamacpp`, `openrouter` |
+| `LLM_FALLBACKS` | пусто (цепочки нет) | запасные провайдеры по порядку через запятую: `llamacpp`, `openrouter` (и `gigachat`, он закрытый: не для хакатона) |
 | `LLM_DOWN_TTL_S` | 120 | на сколько секунд провайдер помечается недоступным после сбоя |
 | `LLM_CHAIN_RETRIES` | 1 | повторов основного провайдера внутри цепочки (следующий провайдер и есть повтор) |
 
@@ -121,12 +127,12 @@ curl -s http://127.0.0.1:8791/healthz
 Смена модели:
 
 ```bash
-nano .env                       # LLM_PROVIDER, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+nano .env                       # LLM_PROVIDER, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, LLM_REASONING
 docker compose up -d            # пересоздаёт контейнер с новым окружением
 curl -s http://127.0.0.1:8791/healthz   # поле "model" показывает новое имя
 ```
 
-`app/agent/models.yaml` хранит пресеты: адрес, имя модели, цены за 1 млн токенов, признак проверки. Правка `models.yaml`, `app/catalog/needs.yaml`, `app/catalog/russian_vendors.yaml` или `app/kb/entries.yaml` — правка кода, после неё `docker compose up -d --build`.
+`app/agent/models.yaml` хранит пресеты: адрес, имя модели, цены за 1 млн токенов, признак проверки. Приложение берёт модель из `LLM_MODEL`, пресет ему не нужен; цену Qwen3.8-27B на OpenRouter для расчёта стоимости хранит `tools/cost_sheet.py` (`TOOL_PRESETS`, с источником и датой). Правка `models.yaml`, `app/catalog/needs.yaml`, `app/catalog/russian_vendors.yaml` или `app/kb/entries.yaml` — правка кода, после неё `docker compose up -d --build`.
 
 ## 4. Ежедневное обновление фида
 

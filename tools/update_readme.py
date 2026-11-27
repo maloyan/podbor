@@ -26,7 +26,8 @@ AGENT_MAX_STEPS and TURN_MAX_CALLS in app/agent/loop.py. A tool with no Russian 
 of TOOL_RU that is not a tool) fails the tool, so the documents cannot drift from the code.
     docs/ECONOMICS.md    ECON_TABLES, ECON_REPLAY
     docs/PILOT.md        PILOT_DATAMAP, PILOT_CAPACITY, PILOT_REPLAY
-    docs/MODEL_CHOICE.md MODEL_TABLE
+    docs/MODEL_CHOICE.md OPEN_TABLE (open-weights runs of 27.11, eval/summaries/open_*), CLOSED_REF (closed models,
+                         reference only), MODEL_BENCH, MODEL_TABLE, GIGA_RU; README.md has OPEN_TABLE too
     docs/JURY_GUIDE.md   JURY_SPEED (same table as SPEED_TABLE)
     docs/DEPLOY.md       DEPLOY_FEED (same text as FEED_REFRESH)
 The replay numbers (eval/replay_summary.json) feed REPLAY_SHORT, ECON_REPLAY, PILOT_REPLAY, FORM_S1, the speed table
@@ -50,19 +51,21 @@ import replay_doc as rd  # noqa: E402
 ROOT = cs.ROOT
 FILES = {
     "README.md": ("EVAL_TABLE", "SUITES_TABLE", "SPEED_TABLE", "REPLAY_SHORT", "GIGA_RU", "BENCH_SHORT", "MODEL_TABLE",
-                  "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE", "FEED_REFRESH", "CLOSED_TABLE"),
+                  "LOAD_TABLE", "TOOLS_TABLE", "CALLS_TABLE", "FEED_REFRESH", "CLOSED_TABLE", "OPEN_TABLE"),
     "docs/FORM.md": ("FORM_S1", "FORM_OPEN", "FORM_TOOLS", "FORM_EVAL", "FORM_MODELS", "FORM_COST"),
     "docs/ECONOMICS.md": ("ECON_TABLES", "ECON_REPLAY"),
     "docs/PILOT.md": ("PILOT_DATAMAP", "PILOT_CAPACITY", "PILOT_REPLAY"),
     "docs/JURY_GUIDE.md": ("JURY_SPEED",),
     "docs/DEPLOY.md": ("DEPLOY_FEED",),
     "docs/GUARDS.md": ("GUARDS_ATTACKS",),
-    "docs/MODEL_CHOICE.md": ("MODEL_BENCH", "MODEL_TABLE", "GIGA_RU"),
+    "docs/MODEL_CHOICE.md": ("OPEN_TABLE", "CLOSED_REF", "MODEL_BENCH", "MODEL_TABLE", "GIGA_RU"),
 }
 fmt, pct = cs.fmt, cs.pct
 # eval reports: block REPORT_REAL, built from the summary of the same run (main run, then cs.ALT_RUNS keys)
 # (eval/report_gigachat.md keeps its own block: the GigaChat row now comes from the wave 7 run, not from that report)
-REPORTS = {"eval/report.md": "default", "eval/report_selfhosted.md": "own"}
+# eval/report.md is the report of an older Haiku run (a712f8f); since the source run moved to the open-weights runs of
+# 27.11 its block is no longer rewritten (the summary of the source run has no such report file).
+REPORTS = {"eval/report_selfhosted.md": "own"}
 
 # Russian text for each tool of app/agent/tools.py TOOL_SCHEMAS: (README table, short form of docs/FORM.md).
 TOOL_RU = {
@@ -139,12 +142,19 @@ def _load_summaries(run: dict) -> list[tuple[str, dict]]:
     out = []
     sp = cs.summary_path(run)
     if sp and sp.exists():
-        out.append(("default", run["model"].split("/")[-1] + ", облако за рубежом", cs.load_summary(sp)))
+        out.append(("default", run["model"].split("/")[-1] + ", облачный API (модель стенда)", cs.load_summary(sp)))
     for a in cs.ALT_RUNS:
         p = ROOT / a["summary"]
         if p.exists():
-            out.append((a["key"], a["label"], cs.load_summary(p)))
+            label = a["label"] + (" (закрытые веса, для сравнения)" if a.get("ref") else ", своя GPU")
+            out.append((a["key"], label, cs.load_summary(p)))
     return out
+
+
+def who_plays(s: dict) -> str:
+    """Who wrote the client turns of a run: rules only, or a model and rules."""
+    return ("клиента играют модель и правила" if (s.get("simulated_client") or {}).get("kind") == "model and rules"
+            else "клиента играют правила")
 
 
 def calls_table_md(run: dict, c: dict) -> str:
@@ -264,8 +274,7 @@ def form_eval(run: dict, c: dict) -> str:
     r = c.get("real")
     closed = (f"{pct(r['closed_share'], 0)} реальных запросов (интервал {cs.pct_range(r['ci_low'], r['ci_high'])}; "
               f"вопрос клиенту не считается)") if r else pct(c["closed_share"], 0)
-    who = ("клиента играют модель и правила" if (run.get("simulated_client") or {}).get("kind") == "model and rules"
-           else "клиента играют правила")
+    who = who_plays(run)
     return (f"Eval: {run['n_dialogs']} диалогов ({_suites(run)}), {who}, проверяет код. Прошли все "
             f"проверки {run['passed']} из {run['n_dialogs']}; фактов в ответах {f['stated']}, неверных {f['wrong']}, "
             f"выдуманных {f['invented']}; без менеджера закрыто {closed}. Прогон {run['date'][:10]}, commit "
@@ -273,27 +282,101 @@ def form_eval(run: dict, c: dict) -> str:
             f"README.\n\n{form_speed(run)}")
 
 
+# ---------- open-weights runs of 27.11 (organizer's rule: the stand model must have open weights) ----------
+# (tag of eval/summaries/open_<tag>_<suite>_2026-11-27.json, label, licence). Licences: docs/OPEN_MODELS.md.
+OPEN = (("qwen38_27b", "Qwen3.8-27B", "Apache-2.0"), ("ds41flash", "DeepSeek V4.1 Flash", "MIT"),
+        ("gemma4_31b", "Gemma 4 31B", "Apache-2.0"))
+OPEN_REF = ("haiku_ref", "claude-haiku-5.5", "закрытые веса")
+ORG_RULE = ("«можно использовать облачные API моделей, которые возможно запускать локально. Такие как Qwen, например. "
+            "Ограничение — модель должна быть Open Weights и лицензия модели должна позволять локальное использование "
+            "и дообучение по аналогии с Apache 2.0 или другие открытые лицензии»")
+
+
+def open_runs(tag: str) -> dict[str, dict] | None:
+    d = ROOT / "eval" / "summaries"
+    out = {}
+    for s in ("all", "attacks", "mix"):
+        p = d / f"open_{tag}_{s}_2026-11-27.json"
+        if not p.exists():
+            return None
+        out[s] = cs.load_summary(p)
+    return out
+
+
+def _open_row(label: str, lic: str, r: dict[str, dict]) -> str:
+    a, k, m = r["all"], r["attacks"], r["mix"]
+    wrong = sum(x["facts"]["wrong"] for x in r.values())
+    inv = sum(x["facts"]["invented"] for x in r.values())
+    return (f"| {label} | {lic} | {a['passed']} из {a['n_dialogs']} | {k['passed']} из {k['n_dialogs']} | "
+            f"{m['passed']} из {m['n_dialogs']} | {wrong} / {inv} | {fmt(a['time_s']['answer_p50'], 1)} / "
+            f"{fmt(a['time_s']['answer_p90'], 1)} с | {fmt(a['per_dialog']['cost_rub_mean'], 2)} ₽ |")
+
+
+OPEN_HEAD = ["| Модель | Лицензия | Набор `all` | Атаки | Набор жюри 12 + спецификация + заказчик | Неверных / выдуманных "
+             "фактов (все три набора) | Ответ p50 / p90 (`all`) | ₽ на диалог (`all`) |",
+             "|---|---|---|---|---|---|---|---|"]
+
+
+def open_table_md() -> str:
+    rows = [(lab, lic, open_runs(tag)) for tag, lab, lic in OPEN]
+    rows = [x for x in rows if x[2]]
+    if not rows:
+        return "Прогонов открытых моделей нет: `make summaries`."
+    a0 = rows[0][2]["all"]
+    st = a0.get("settings") or {}
+    out = OPEN_HEAD + [_open_row(*x) for x in rows]
+    out += ["", f"Один код (commit `{a0.get('commit')}`, {a0['date'][:10]}), {who_plays(a0)} "
+                f"(`simulated_client={st.get('simulated_client')}`), {st.get('concurrency')} диалога параллельно, "
+                f"рассуждение выключено (`LLM_REASONING={st.get('LLM_REASONING')}`). Все три модели идут через API "
+                f"OpenRouter. Первая строка = модель стенда. Сводки: `eval/summaries/open_<модель>_<набор>_2026-11-27.json`, "
+                f"отчёты: `eval/runs/report_open_<модель>_<набор>.md` (`make summaries`)."]
+    return "\n".join(out)
+
+
+def closed_ref_md() -> str:
+    """Closed-weights models: measured rows for comparison only (the stand does not use them)."""
+    out = ["| Модель | Веса | Набор `all` | Атаки | Набор жюри 12 + спецификация + заказчик | Неверных / выдуманных "
+           "фактов | Ответ p50 / p90 (`all`) | ₽ на диалог (`all`) | Код прогона |", "|---|---|---|---|---|---|---|---|---|"]
+    tag, lab, w = OPEN_REF
+    r = open_runs(tag)
+    if r:
+        out.append(_open_row(lab, w, r) + f" `{r['all'].get('commit')}`, тот же, что у открытых |")
+    gr = {x["suite"]: x["g"] for x in giga_rows()}
+    if gr.get("all"):
+        g, k = gr["all"], gr.get("attacks")
+        out.append(f"| GigaChat-2-Max | закрытые веса | {g['passed']} из {g['n_dialogs']} | "
+                   + (f"{k['passed']} из {k['n_dialogs']}" if k else "—") + " | не прогонялся | "
+                   f"{g['facts']['wrong']} / {g['facts']['invented']} (`all`)"
+                   f" | {fmt(g['time_s']['answer_p50'], 1)} / {fmt(g['time_s']['answer_p90'], 1)} с | "
+                   f"{fmt(g['per_dialog']['cost_rub_mean'], 2)} ₽ | `{str(g.get('commit'))[:7]}`, раньше |")
+    out += ["", "Обе модели правилу организатора не отвечают: веса закрыты. На стенде их нет. Строки остаются как "
+                "измеренная граница: на сколько диалогов открытая модель отстаёт от закрытой на том же коде. "
+                "Строка GigaChat-2-Max прогнана на более раннем коде, поэтому с открытыми строками она сравнима "
+                "только примерно."]
+    return "\n".join(out)
+
+
 def form_models(run: dict, c: dict) -> str:
     alts = {a["key"]: a for a in c.get("alts") or []}
     o = alts.get("own")
-    gr = next((r for r in giga_rows() if r["suite"] == "all"), None)
     t = run["time_s"]
-    parts = [f"Модель по умолчанию {run['model']} через OpenRouter (облако за рубежом): {run['passed']}/"
-             f"{run['n_dialogs']}, ответ p50 {fmt(t['answer_p50'], 1)} с, commit {str(run.get('commit'))[:7]}."]
-    x = []
-    if gr:
-        g, h = gr["g"], gr["h"]
-        x.append(f"GigaChat-2-Max, облако в РФ, на одном коде с Haiku (commit {str(g.get('commit'))[:7]}): "
-                 f"{g['passed']}/{g['n_dialogs']}" + (f" против {h['passed']}/{h['n_dialogs']}" if h else "")
-                 + f", неверных цен {g['facts']['wrong']}, выдуманных {g['facts']['invented']}, ответ p50 "
-                   f"{fmt(g['time_s']['answer_p50'], 1)} с, {fmt(g['per_dialog']['cost_rub_mean'], 2)} ₽ за диалог "
-                   f"(проходит меньше проверок, быстрее, дороже)")
+    q = open_runs(OPEN[0][0])
+    k = (q or {}).get("attacks")
+    parts = [f"Модель стенда: {run['model']} (открытые веса, {c.get('licence') or 'Apache-2.0'}) через облачный API "
+             f"OpenRouter: {run['passed']}/{run['n_dialogs']}" + (f", атаки {k['passed']} из {k['n_dialogs']}" if k else "")
+             + f", ответ p50 {fmt(t['answer_p50'], 1)} с, commit {str(run.get('commit'))[:7]}."]
     if o:
-        x.append(f"своя Qwen3.8-27B на RTX 3090 (llama.cpp): {o['passed']}/{o['n']}, p50 {fmt(o['p50'], 0)} с, "
-                 f"commit {str(o.get('commit'))[:7]}, данные не покидают контур")
-    if x:
-        parts.append("Для данных в РФ: " + "; ".join(x) + ".")
-    parts.append(form_bench())
+        parts.append(f"Те же веса на своей RTX 3090 (llama.cpp, `LLM_PROVIDER=llamacpp`): {o['passed']}/{o['n']}, "
+                     f"p50 {fmt(o['p50'], 0)} с, commit {str(o.get('commit'))[:7]}, данные не покидают контур.")
+    other = [(lab, lic, open_runs(tag)) for tag, lab, lic in OPEN[1:]]
+    other = [f"{lab} ({lic}) {r['all']['passed']}/{r['all']['n_dialogs']}" for lab, lic, r in other if r]
+    if other:
+        parts.append("Другие открытые на том же коде: " + ", ".join(other) + ".")
+    ref = open_runs(OPEN_REF[0])
+    if ref:
+        parts.append(f"Закрытая {OPEN_REF[1]} на том же коде {ref['all']['passed']}/{ref['all']['n_dialogs']}, "
+                     f"только для сравнения.")
+    parts.append(f"Раннее сравнение {len(BENCH)} моделей и таблицы: docs/MODEL_CHOICE.md.")
     return " ".join(parts)
 
 
@@ -336,7 +419,8 @@ def _bench() -> list[dict]:
         s1 = cs.load_summary(f1)
         s2 = cs.load_summary(d / f"{p2}.json") if p2 else None
         out.append({"label": label, "weights": weights, "where": where, "s1": s1, "s2": s2,
-                    "open": weights.startswith("открытые"), "default": p1 == BENCH[0][0]})
+                    "open": weights.startswith("открытые"), "default": p1 == "bench_w7_qwen38_27b",
+                    "ref": p1 == "bench_w7_haiku"})
     return sorted(out, key=lambda b: -_best(b))
 
 
@@ -386,7 +470,7 @@ def bench_conclusions(rows: list[dict]) -> str:
                    f"{b['label']}, проход {'без рассуждений' if s is b['s2'] else '1'}, случай "
                    f"`{next((x['case_id'] for x in s['failed'] if 'facts' in x['checks']), '?')}` (проверка нашла в "
                    f"тексте сумму, которой нет в карточках; диалог не засчитан)" for b, s in inv))
-    d = _default(rows)
+    d = next(b for b in rows if b["ref"])
     fix = [b for b in slow if b["s2"]]
     return "\n".join([
         f"1. **Цена не зависит от модели.** {len(passes)} проходов, {fmt(stated, 0)} фактов (карточки и суммы): "
@@ -394,7 +478,7 @@ def bench_conclusions(rows: list[dict]) -> str:
         f"меняет, сколько диалогов закрывается, а не верна ли цена.",
         f"2. **Продукт не привязан к одной модели.** {len(top)} открытые модели проходят 65 и больше из {n} хотя бы "
         f"в одном проходе на том же коде: " + ", ".join(f"{b['label']} ({_passes(b)})" for b in top) + ". Закрытая "
-        f"модель по умолчанию в этом замере: {d['s1']['passed']} из {n}.",
+        f"эталонная {d['label']} в этом замере: {d['s1']['passed']} из {n}.",
         "3. **Слабые места по классам моделей.** Малые модели и MoE с 2-4B активных параметров с рассуждением не "
         "укладываются в срок реплики, и реплику отвечает код: " + ", ".join(
             f"{b['label']} {_deg(b['s1'])}" for b in slow) + " реплик без ответа модели. С выключенным рассуждением "
@@ -437,7 +521,8 @@ def bench_md(full: bool = True) -> str:
                    + two(lambda s: str(s['totals']['llm_calls'])) + " |")
     z = next(b["s2"] for b in rows if b["s2"])
     st2 = z.get("settings") or {}
-    out += ["", "В скобках: второй проход той же модели. Порядок строк: по лучшему проходу. Модель по умолчанию здесь прошла меньше, чем в официальном прогоне таблицы «Оценка»: там новее код и клиента играет модель.", "",
+    out += ["", "В скобках: второй проход той же модели. Порядок строк: по лучшему проходу. Это раннее сравнение на "
+                "старом коде: Qwen3.8-27B здесь прошла меньше, чем в прогоне 27.11 таблицы «Оценка», где код новее.", "",
             f"Условия: один код (commit `{s0['commit']}`), набор `all` ({s0['n_dialogs']} диалогов), клиента играют "
             f"правила (`simulated_client={st.get('simulated_client')}`), {st.get('concurrency')} диалога параллельно. "
             f"Проход 1: настройки по умолчанию (`LLM_CALL_TIMEOUT_S={st.get('LLM_CALL_TIMEOUT_S')}`, "
@@ -469,7 +554,8 @@ def form_bench() -> str:
 REPLAY_SUMMARY = ROOT / "eval" / "replay_summary.json"      # eval/replay.py --summarize (docs/REPLAY.md)
 ATTACKS_SUMMARY = ROOT / "eval" / "attacks_summary.json"    # eval/attacks_summary.py (docs/GUARDS.md, /proof)
 DATA = ROOT / "docs" / "data"
-STAND_PROBES = DATA / "stand_probes_2026-11-27.json"        # turn times measured on the public stand
+STAND_PROBES = DATA / "stand_probes_2026-11-27.json"        # turn times measured on the public stand (Haiku, before)
+STAND_PROBES_NOW = DATA / "stand_probes_qwen_2026-11-27.json"  # the same on the stand model of 27.11 (Qwen3.8-27B)
 FEED_REFRESH = DATA / "feed_refresh_2026-11-27.json"        # one measured run of app/catalog/refresh.py
 # suite -> (variable of tools/Makefile.inc that names its run, what the suite checks). customer / real / control
 # come from the source run (SOURCE_RUN). An empty variable = no run of that suite yet.
@@ -547,7 +633,13 @@ def suites_md(run: dict, over: list[str] | None = None) -> str:
         if not ps:
             out.append(f"| `{name}` | {what} | {n_cases} | в прогоне нет этого набора | — | {_when(s)} |")
             continue
-        out.append(f"| `{name}` | {what} | {n_cases} | {ps['passed']} из {ps['n']} | {facts(s)} | {_when(s)} |")
+        ref = ""
+        if s.get("model") and s.get("model") != run.get("model"):
+            ref = (f" (на эталонной модели {str(s['model']).split('/')[-1]}, {str(s.get('date') or '')[8:10]}."
+                   f"{str(s.get('date') or '')[5:7]}; на модели стенда не перепрогонялись)")
+        facts_s = (facts(s) if len(s.get("pass_by_suite") or {}) == 1 else
+                   f"{facts(s)} (весь прогон: " + " + ".join(f"`{k}`" for k in s["pass_by_suite"]) + ")")
+        out.append(f"| `{name}` | {what} | {n_cases} | {ps['passed']} из {ps['n']}{ref} | {facts_s} | {_when(s)} |")
         open_cases += [x["case_id"] for x in s.get("failed") or [] if x.get("suite") == name]
     a = load_json(ATTACKS_SUMMARY)
     if a:
@@ -565,10 +657,11 @@ def suites_md(run: dict, over: list[str] | None = None) -> str:
                 "Каждая строка показывает свои дату и commit: наборы прогонялись в разное время на разном коде."]
     shipped = make_var("SHIPPED_COMMIT")
     if shipped:
-        out += ["", f"Код стенда собран на commit `{shipped}`. Прогоны таблицы шли на более ранних commit "
-                    f"(`{make_var('W12_COMMIT')}`, `{make_var('GIGA_COMMIT')}`). Последние commit после прогонов изменили "
-                    f"переключатель контура модели, пункты веб-части и мелкие текстовые правила. Следующий полный прогон "
-                    f"стоит в списке «в работе». Прогона на commit стенда нет, и мы его не заявляем."]
+        out += ["", f"Код стенда собран на commit `{shipped}`, модель стенда `{run['model']}`. Прогоны `all`, `jury12`, "
+                    f"`spec`, `customer` и `attacks` на этой модели шли на commit `{make_var('OPEN_COMMIT')}`: от "
+                    f"`{shipped}` он отличается только файлами `docs/`, код агента тот же. Наборы `jury`, `jury10`, "
+                    f"`jury11` и `replay` прогнаны только на закрытой эталонной модели claude-haiku-5.5 (commit "
+                    f"`{make_var('GIGA_COMMIT')}`); на модели стенда их ещё нет, это в списке «в работе»."]
     return "\n".join(out)
 
 
@@ -613,7 +706,7 @@ def closed_table_md(run: dict, c: dict) -> str:
     if r:
         rows.append((f"Закрыто на наборе eval из {r['n']} реальных запросов",
                      "диалог кончился карточкой предложения или ответом из базы знаний; вопрос и передача не считаются; "
-                     "клиента играют модель и правила",
+                     + who_plays(run),
                      f"{pct(r['closed_share'], 0)} ({r['closed']} из {r['n']}, интервал {cs.pct_range(r['ci_low'], r['ci_high'])})",
                      f"набор `all`, commit `{str(run.get('commit'))[:7]}`, `eval/summaries/{Path(run['_path']).name}`"))
     out = ["| Что считаем | Определение | Доля | Откуда |", "|---|---|---|---|"]
@@ -698,8 +791,9 @@ def giga_md() -> str:
                   f"{fmt(a['g']['time_s']['answer_p50'], 1)} с), диалог дороже "
                   f"({fmt(a['g']['per_dialog']['cost_rub_mean'], 2)} ₽ на `all`). Доля реальных запросов с карточкой или "
                   f"ответом из базы знаний: GigaChat {_closed(a['g'])}, Haiku {_closed(a['h']) if a['h'] else 'н/д'}; "
-                  f"карточка показана, но случай мог не пройти другие проверки. Данные остаются в РФ. Отчёты: "
-                  f"`eval/runs/report_giga_w11_<набор>.md`, сводки: `eval/summaries/giga_w11_*.json`."]
+                  f"карточка показана, но случай мог не пройти другие проверки. Обе модели этой таблицы закрытые: "
+                  f"правилу организатора от 27.11 они не отвечают, на стенде их нет, строки только для сравнения. "
+                  f"Отчёты: `eval/runs/report_giga_w11_<набор>.md`, сводки: `eval/summaries/giga_w11_*.json`."]
     return "\n".join(out)
 
 
@@ -710,23 +804,28 @@ def _sec(v: float | None) -> str:
 def speed_rows(run: dict) -> list[tuple[str, str, str, float | None, float | None, str]]:
     """(what, definition, turns, p50, p90, source) for the eval suite, the replay and the stand probes."""
     t = run["time_s"]
-    rows = [("Набор eval", "все реплики диалогов eval; клиента играют модель и правила; простые реплики идут без "
-             "модели", str(t.get("n_turns", "—")), t.get("answer_p50"), t.get("answer_p90"),
+    rows = [("Набор eval", f"все реплики диалогов eval; {who_plays(run)}; простые реплики идут без "
+             f"модели; модель `{run['model']}`", str(t.get("n_turns", "—")), t.get("answer_p50"), t.get("answer_p90"),
              f"`eval/summaries/{Path(run['_path']).stem}.json`, {_when(run)}")]
     rp = load_json(REPLAY_SUMMARY)
     if rp:
         rt = rp["time_s"]
         rows.append(("Разбор исторических обращений", "первое сообщение клиента из данных задачи, новый диалог, "
-                     "один ход", f"{rp['n']}" + (" (выборка)" if rp.get("sample") else ""), rt.get("answer_p50"),
+                     f"один ход; модель `{rp['run'].get('model')}`", f"{rp['n']}" + (" (выборка)" if rp.get("sample") else ""), rt.get("answer_p50"),
                      rt.get("answer_p90"), f"`eval/replay_summary.json`, {rp['run'].get('date')}, "
                      f"`{rp['run'].get('commit')}`"))
-    pr = load_json(STAND_PROBES)
-    if pr:
+    for path in (STAND_PROBES_NOW, STAND_PROBES):
+        pr = load_json(path)
+        if not pr:
+            continue
+        sm = str(pr.get("stand_model") or "")
+        old = bool(sm) and sm != run["model"]
         for x in pr["sessions"]:
-            rows.append((f"Стенд, {x['label']}", "реплики на публичном стенде: сценарий заказчика "
-                         "и реальные запросы; сеть до стенда входит", str(x["turns"] or "н/д"), x["answer_p50_s"],
-                         x["answer_p90_s"], f"`docs/data/{STAND_PROBES.name}`, {pr['measured']}, "
-                         f"`{pr['stand_commit']}`"))
+            rows.append(((f"Стенд на прежней модели, {x['label']}" if old else f"Стенд, {x['label']}"),
+                         f"реплики на публичном стенде: {pr.get('what_ru') or 'сценарий заказчика и реальные запросы'}; "
+                         f"сеть до стенда входит; модель `{sm}`" + ("; для сравнения" if old else ""),
+                         str(x["turns"] or "н/д"), x["answer_p50_s"], x["answer_p90_s"],
+                         f"`docs/data/{path.name}`, {pr['measured']}, `{pr['stand_commit']}`"))
     return rows
 
 
@@ -738,21 +837,20 @@ def speed_md(run: dict) -> str:
                 f"p50 {_sec(t.get('first_work_event_p50'))} на eval. Реплика с подбором двух вариантов идёт дольше "
                 f"среднего: там 2-3 вызова модели. Ответ кодом без модели (КП, аналог, тендер, спецификация) идёт "
                 f"меньше секунды. На стенде время зависит от модели стенда и сети, поэтому в таблице три замера, а не "
-                f"лучший."]
+                f"лучший. Замер стенда на модели стенда взял только две реплики сценария, где работает модель "
+                f"(первый вопрос и подбор двух вариантов): это самые долгие реплики, поэтому его p50 выше, чем у eval."]
     return "\n".join(out)
 
 
 def form_speed(run: dict) -> str:
-    parts, stand = [], []
+    parts = []
     for a, _, n, p50, p90, _ in speed_rows(run):
+        if a.startswith("Стенд на прежней"):
+            continue
         if a.startswith("Стенд"):
-            stand.append((p50, p90))
+            parts.append(f"публичный стенд, {a.split(', ', 1)[1]} ({n} реплик) p50 {_sec(p50)}, p90 {_sec(p90)}")
         else:
             parts.append(f"{a.lower()} ({n} реплик) p50 {_sec(p50)}, p90 {_sec(p90)}")
-    if stand:
-        p5, p9 = [x[0] for x in stand], [x[1] for x in stand]
-        parts.append(f"публичный стенд, {len(stand)} замеров людьми и ролями жюри, p50 {fmt(min(p5), 1)} .. "
-                     f"{fmt(max(p5), 1)} с, p90 {fmt(min(p9), 1)} .. {fmt(max(p9), 1)} с")
     return "Скорость полного ответа (три определения, не лучшее из них): " + "; ".join(parts) + "."
 
 
@@ -805,22 +903,17 @@ def names_masked() -> bool:
 
 def pilot_datamap(run: dict, c: dict) -> str:
     alts = {a["key"]: a for a in c.get("alts") or []}
-    g, o = alts.get("gigachat"), alts.get("own")
+    o = alts.get("own")
     t = run["time_s"]
-    rows = [("Облачная модель по умолчанию (OpenRouter, за рубежом)",
+    rows = [(f"Модель стенда {run['model'].split('/')[-1]} (открытые веса) через облачный API (демо, OpenRouter)",
              "текст реплики после маскирования, результаты инструментов (каталог, база знаний)",
              "телефон, e-mail, ИНН, КПП, ОГРН, длинные номера" + (", ФИО, названия компаний с правовой формой" if names_masked() else ""),
              ("адрес; имя без известного имени или окончания фамилии (правила консервативные)" if names_masked() else
               "ФИО, название компании, адрес в свободном тексте <!-- CHECK: маскирование ФИО и компаний в "
               "app/agent/pii.py в работе у другого агента; перепроверить после его коммита -->"),
              f"{run['passed']}/{run['n_dialogs']}, ответ p50 {fmt(t['answer_p50'], 1)} с")]
-    if g:
-        rows.append(("GigaChat-2-Max (облако Сбера в РФ)", "за пределы РФ ничего; текст уходит в облако в РФ",
-                     "то же", "то же, но данные остаются в РФ",
-                     f"{g['passed']}/{g['n']}, {g['facts'].get('wrong', 0)} неверных фактов, ответ p50 "
-                     f"{fmt(g['p50'], 1)} с"))
     if o:
-        rows.append(("Своя Qwen3.8-27B на ВМ заказчика (llama.cpp, 1 × RTX 3090)", "ничего",
+        rows.append(("Те же веса Qwen3.8-27B на ВМ заказчика (llama.cpp, 1 × RTX 3090)", "ничего",
                      "то же", "не важно: данные не покидают контур",
                      f"{o['passed']}/{o['n']}, ответ p50 {fmt(o['p50'], 0)} с; 1 диалог за раз, 2 максимум"))
     out = ["| Контур модели | Что уходит из контура | Что маскируется | Что не маскируется | Качество на eval |",
@@ -948,7 +1041,7 @@ def main(argv: list[str] | None = None) -> int:
            "PILOT_DATAMAP": pilot_datamap(run, c), "PILOT_CAPACITY": cs.capacity_md(c),
            "MODEL_BENCH": bench_md(True), "BENCH_SHORT": bench_md(False),
            "CLOSED_TABLE": closed_table_md(run, c), "SUITES_TABLE": suites_md(run, own.suite_run), "SPEED_TABLE": speed_md(run), "GIGA_RU": giga_md(), "FORM_OPEN": form_open(run), "GUARDS_ATTACKS": guards_attacks(),
-           "JURY_SPEED": speed_md(run),
+           "JURY_SPEED": speed_md(run), "OPEN_TABLE": open_table_md(), "CLOSED_REF": closed_ref_md(),
            "REPLAY_SHORT": replay_short(rp), "ECON_REPLAY": replay_short(rp, "REPLAY.md"),
            "PILOT_REPLAY": replay_short(rp, "REPLAY.md"),
            "FEED_REFRESH": feed_refresh_md(), "DEPLOY_FEED": feed_refresh_md()}

@@ -19,22 +19,32 @@
 # make docs ALLOW_SMALL=1         build from a partial run on purpose (never for the submit)
 # make summaries                  rebuild eval/summaries/*.json from the run JSONL (needs eval/runs/, not in git)
 USD_RUB ?= 82.3130
-SOURCE_RUN ?= w12_all_2026-11-27
-SOURCE_META ?= eval/runs/report_w12_all.md
+SOURCE_RUN ?= open_qwen38_27b_all_2026-11-27
+SOURCE_META ?= eval/runs/report_open_qwen38_27b_all.md
+# Open-weights runs of 27.11 (organizer's rule, task chat message 115: the stand model must have open weights).
+# Code of commit 39855fc (its reports print «Commit: none»), rule-based simulated client, concurrency 3, reasoning
+# off for the open models. One JSONL per model and suite: eval/runs/open_<tag>_<suite>_2026-11-27.jsonl,
+# suites all, attacks, mix (mix = jury12 + spec + customer in one run). haiku_ref = the closed reference model.
+OPEN_COMMIT ?= 39855fc
+OPEN_TAGS = qwen38_27b ds41flash gemma4_31b haiku_ref
+OPEN_SUITES = all attacks mix
+OPEN_SET = --setting simulated_client=rules --setting concurrency=3
 # Runs of the other suites, one stem each (table «Наборы проверок» of README.md reads them). Each stem has
 # eval/runs/<stem>.jsonl and eval/runs/report_<report name>.md. An empty value = no run of that suite.
 # The w12 runs ran on the working tree that became commit ca305af (their reports print the parent, fb4fa44).
+# jury, jury10, jury11 and replay ran only on the closed reference model (wave 11, claude-haiku-5.5, commit a712f8f).
 W12_COMMIT ?= ca305af
 SUITE_JURY ?=wave11_jury_2026-11-27
 SUITE_JURY10 ?= wave11_jury10_2026-11-27
 SUITE_JURY11 ?= wave11_jury11_2026-11-27
-SUITE_JURY12 ?= w12_jury12_2026-11-27
-SUITE_SPEC ?= wave11_spec_2026-11-27
+SUITE_JURY12 ?= open_qwen38_27b_mix_2026-11-27
+SUITE_SPEC ?= open_qwen38_27b_mix_2026-11-27
 SUITE_REPLAY ?= wave11_replay_2026-11-27
 # GigaChat-2-Max on the code of commit a712f8f: one JSONL per suite, summary = eval/summaries/giga_w11_<suite>.json
 GIGA_COMMIT ?= a712f8f
-# Commit of the code that runs on the stand (no eval run on it); the suites table of README.md states the gap.
-SHIPPED_COMMIT ?= cbd2fc2
+# Commit of the code that runs on the stand. a3aed12 -> 39855fc changed only docs/ and docs/cost/ (no file of app/,
+# web/, eval/), so the open-weights runs ran the code of the stand; the suites table of README.md says so.
+SHIPPED_COMMIT ?= a3aed12
 GIGA_SUITES ?= all jury jury10 jury11 spec attacks
 RUN ?= eval/summaries/$(SOURCE_RUN).json
 RUN_ARGS = --run $(RUN) $(if $(ALLOW_SMALL),--allow-small,)
@@ -63,12 +73,18 @@ BENCH_SET1 = --setting simulated_client=rules --setting concurrency=3 --setting 
 BENCH_SET2 = --setting simulated_client=rules --setting concurrency=3 --setting LLM_CALL_TIMEOUT_S=40 \
 	--setting TURN_DEADLINE_S=80 --setting LLM_REASONING=off
 summaries:
-	uv run python tools/summarize_run.py eval/runs/$(SOURCE_RUN).jsonl --report $(SOURCE_META) \
-		--commit $(W12_COMMIT) --eval-usd-rub $(USD_RUB) --out eval/summaries/$(SOURCE_RUN).json
+	for t in $(OPEN_TAGS); do r=""; case $$t in haiku_ref) ;; *) r="--setting LLM_REASONING=off";; esac; \
+		for s in $(OPEN_SUITES); do uv run python tools/summarize_run.py eval/runs/open_$${t}_$${s}_2026-11-27.jsonl \
+		--report eval/runs/report_open_$${t}_$$s.md --commit $(OPEN_COMMIT) $(OPEN_SET) $$r --eval-usd-rub $(USD_RUB) \
+		--out eval/summaries/open_$${t}_$${s}_2026-11-27.json || exit 1; done; done
+	uv run python tools/summarize_run.py eval/runs/w12_all_2026-11-27.jsonl --report eval/runs/report_w12_all.md \
+		--commit $(W12_COMMIT) --eval-usd-rub $(USD_RUB) --out eval/summaries/w12_all_2026-11-27.json
+	uv run python tools/summarize_run.py eval/runs/w12_jury12_2026-11-27.jsonl --report eval/runs/report_w12_jury12.md \
+		--commit $(W12_COMMIT) --eval-usd-rub $(USD_RUB) --out eval/summaries/w12_jury12_2026-11-27.json
 	uv run python tools/summarize_run.py eval/runs/wave11_all_2026-11-27.jsonl --summary eval/last_run.json \
 		--eval-usd-rub $(USD_RUB) --out eval/summaries/wave11_all_2026-11-27.json
 	for s in $(SUITE_JURY) $(SUITE_JURY10) $(SUITE_JURY11) $(SUITE_JURY12) $(SUITE_SPEC) $(SUITE_REPLAY); do \
-		c=""; case $$s in w12_*) c="--commit $(W12_COMMIT)";; esac; \
+		c=""; case $$s in open_*) continue;; w12_*) c="--commit $(W12_COMMIT)";; esac; \
 		uv run python tools/summarize_run.py eval/runs/$$s.jsonl --report eval/runs/report_$${s%_2026-11-27}.md $$c \
 		--eval-usd-rub $(USD_RUB) --out eval/summaries/$$s.json || exit 1; done
 	for t in $(GIGA_SUITES); do uv run python tools/summarize_run.py eval/runs/giga_w11_$${t}_2026-11-27.jsonl \

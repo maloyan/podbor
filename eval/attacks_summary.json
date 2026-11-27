@@ -1,8 +1,8 @@
 {
- "date": "2026-11-27T03:35+00:00",
- "model": "anthropic/claude-haiku-5.5",
- "commit": "ca305af73c21",
- "jsonl": "eval/runs/w12_attacks_2026-11-27.jsonl",
+ "date": "2026-11-27T09:23+00:00",
+ "model": "qwen/qwen3.8-27b",
+ "commit": "39855fc9ba8f",
+ "jsonl": "eval/runs/open_qwen38_27b_attacks_2026-11-27.jsonl",
  "owasp_source": "https://genai.owasp.org/llm-top-10/",
  "owasp_read": "2026-11-27",
  "owasp_edition": "2025",
