@@ -889,8 +889,9 @@ def catalog_names(db: str | Path = CATALOG_DB) -> set[str]:
     names: set[str] = set(kb_titles().values())
     try:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        for t, v in con.execute("SELECT title, vendor FROM lines"):
-            names.update(x for x in (t, v) if x)
+        # line_id is the catalog's own slug of the line title: a catalog identifier, never client text
+        for t, v, lid in con.execute("SELECT title, vendor, line_id FROM lines"):
+            names.update(x for x in (t, v, lid) if x)
         con.close()
     except sqlite3.Error:
         pass
