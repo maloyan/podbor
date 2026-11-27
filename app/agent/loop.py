@@ -342,6 +342,22 @@ def os_mismatch(want: list[str], offer: Any) -> bool:
     return not any(any(s in low for s in fam.get(w, (w.lower(),))) for w in want)
 
 
+# wave 23: the hand-off codes that a need guard may replace with the code's pair (never client_request, tender, ...)
+NEED_GUARD_CODES = {None, "", "not_in_catalog", "low_confidence", "checker_fallback", "model_unavailable"}
+_SEAT_RE = re.compile(r"\bна\s+(\d{1,5})\b(?!\s*(?:год|лет|мес|дн|%))|"
+                      r"\b(\d{1,5})\s+(?:рабоч\w*|сотрудник\w*|пользовател\w*|компьютер\w*|пк\b|мест\w*|устройств\w*|"
+                      r"человек|узл\w*|станц\w*)", re.IGNORECASE)
+
+
+def seat_count(text: str | None) -> int | None:
+    """Wave 23: the client's seat count («Нужно на 50», «50 рабочих станций»); «1 почтовый сервер» is no seat."""
+    m = _SEAT_RE.search(text or "")
+    if not m:
+        return None
+    n = int(m.group(1) or m.group(2))
+    return n if n > 0 else None
+
+
 def need_slot_turn(dialog_slots: dict, named_vendor: str | None) -> bool:
     """Wave 21: the client's turn answers a slot question of a need dialog that started on an EARLIER turn (its need
     is in the stored slots) and names no vendor. The need that a search of THIS turn finds («рутокен лайт 100шт» →
@@ -1906,6 +1922,12 @@ class Agent:
                     answer = self._pair_fixed(code_ans, ctx, dialog, masked) if code_ans.get("cards") else code_ans
                     state["path"] = "deadline_code"
                     self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "deadline_code", "error": str(e)})
+            # wave 23: a slot answer of a need dialog gets the code's pair BEFORE any absence text or hand-off
+            need_ans = self._need_fallback(ctx, dialog, masked, answer, {**state, "path": "deadline_code"})
+            if need_ans is not None:
+                answer = need_ans
+                state["path"] = "need_code"
+                self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "need_code", "cards": answer["cards"]})
             # wave 21 (R07 D5, F7-r03): a priced pick of THIS turn is never followed by an absence claim; the partial
             # answer shows it
             turn_priced = [o for o, p in ctx.picks.items() if o not in dialog["picks"] and not p.get("candidate")
@@ -2351,40 +2373,60 @@ class Agent:
         no cards (checker rejection, empty or cut text, low-confidence fallback, deadline). The code calls
         need_variants with the dialog's slots and answers with the two top variants (the text and the card order of
         the wave-17 selection guard). None: the old behaviour stays (no need, a topic change, no priced pair)."""
-        if ctx.kp_url or ctx.handoff is not None:
+        # wave 23 (cust-1-mail-files-50): this is also the need guard of _finish, the one place every path passes.
+        # A lost turn is: no answer, no cards, or a hand-off the client did not ask for (absence, low confidence,
+        # checker or model failure, also when the model called the handoff tool itself)
+        if ctx.kp_url:
+            return None
+        hcode = (ctx.handoff or {}).get("code") if isinstance(ctx.handoff, dict) else None
+        if ctx.handoff is not None and hcode not in NEED_GUARD_CODES:
             return None
         if answer is not None:
             text = str(answer.get("text") or "")
+            lost_handoff = bool(answer.get("handoff") or ctx.handoff is not None) and \
+                answer.get("_code") in NEED_GUARD_CODES and hcode in NEED_GUARD_CODES
             weak = (answer.get("confidence") == "low" or answer.get("_partial") or not text.strip() or cut_text(text)
-                    or state.get("path") == "deadline_code")
-            # a question (the model's or the code's next slot question) is a full turn, not a lost one
-            if (answer.get("cards") or answer.get("handoff") or answer.get("kp_url") or not weak
-                    or text.rstrip().endswith("?")):
+                    or state.get("path") == "deadline_code" or bool(NOT_FOUND_RE.search(text)))
+            if answer.get("cards") or answer.get("kp_url") or answer.get("_kp_only"):
+                return None
+            if (answer.get("handoff") or ctx.handoff is not None) and not lost_handoff:
+                return None
+            # a question (the model's or the code's next slot question) is a full turn, not a lost one; on a model
+            # failure the code's slot question is not: the pair answers with the stated assumptions
+            degraded = bool(answer.get("_degraded") or state.get("degraded"))
+            if not lost_handoff and not degraded and (not weak or text.rstrip().endswith("?")):
                 return None
         slots = dialog["slots"]
         if slots.get("proposed") or int(slots.get("questions_asked", 0)) < 1:
             return None
         merged = {**slots, **{k: v for k, v in ctx.slot_updates.items() if v not in (None, "")}}
-        cats = merged.get("need_categories") or merged.get("need_hint_categories")
+        cats = slots.get("need_categories") or merged.get("need_categories") or merged.get("need_hint_categories")
         if not cats or not self._need_mode(ctx, dialog):
             return None
         # the client's turn fills the slots; a question, an operator ask, a discount or an analog ask is another topic
         if ("?" in masked or wants_operator(masked) or discount_ask(masked) or ANALOG_RE.search(masked)
                 or not SLOT_ANSWER_RE.search(masked)):
             return None
+        nv = self._named_vendor(masked)
+        if nv and not INFRA_VENDOR_RE.search(nv):
+            return None  # «нужен Kaspersky на 50» names a product: the product path answers
+        # the client's own seat count (50 workstations); the servers are never added (the model's 52 is not used)
+        qty = seat_count(masked) or slots.get("quantity") or merged.get("quantity")
         if len(ctx.variant_pair) != 2:
             from app.agent.tools import _need_variants  # noqa: PLC0415
             try:
-                _need_variants({"category_ids": list(cats), **({"quantity": int(merged["quantity"])}
-                                                                if merged.get("quantity") else {})}, ctx)
+                _need_variants({"category_ids": list(cats), **({"quantity": int(qty)} if qty else {})}, ctx)
             except Exception as e:  # noqa: BLE001  the old behaviour stays
                 log.warning("need fallback need_variants failed: %s", e)
                 return None
         if len(ctx.variant_pair) != 2:
             return None
         pair = list(ctx.variant_pair)
+        if not all(g(self._offer(o), "price") for o in pair):
+            return None  # no priced pair: the old behaviour stays
+        ctx.handoff = None  # the hand-off the client did not ask for is refused: the pair is the answer
         return {"text": self._pair_text(ctx, pair), "cards": pair, "quick_replies": [], "sources": [],
-                "handoff": False, "confidence": "high"}
+                "handoff": False, "confidence": "high", "_need_code": True}
 
     def _pair_text(self, ctx: ToolContext, pair: list[str]) -> str:
         """Wave 17 (item 0): the text of the two variants the code ranked, one reason line each (as _code_variants)."""
@@ -3963,6 +4005,18 @@ class Agent:
 
     async def _finish(self, dialog_id: str, ctx: ToolContext, answer: dict, usage: dict, t0: float,
                       dialog: dict, masked: str, state: dict) -> AsyncIterator[Event]:
+        # wave 23: the need guard runs here, where every path of run_turn passes: a slot answer of a need dialog
+        # never ends with an absence claim, a not_in_catalog hand-off or zero cards while a priced pair exists
+        try:
+            need_ans = self._need_fallback(ctx, dialog, masked, answer, state)
+        except Exception as e:  # noqa: BLE001  the guard never breaks the turn
+            log.warning("need guard failed: %s", e)
+            need_ans = None
+        if need_ans is not None:
+            answer = need_ans
+            state["path"] = "need_code"
+            self._log({"dialog_id": dialog_id, "turn": state.get("turn_no"), "tool": "need_code",
+                       "cards": answer["cards"]})
         slot_upd = {k: v for k, v in ctx.slot_updates.items() if v is not None}
         # what the client said in words (and a short answer to the agent's question) is kept by code in both paths;
         # a tool or model value of the same turn wins

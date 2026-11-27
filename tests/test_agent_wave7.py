@@ -99,7 +99,8 @@ async def test_short_answer_is_a_slot_not_a_product_search(tmp_path, speed_on):
     did = d1["dialog_id"]
     agent.store.update_slots(did, {"code_asked": {"slot": "platform", "turn": 1}})
     a, d, _ = await run(agent, "Exchange", did)
-    assert a["cards"] == [] and "SPAMfighter" not in a["text"]
+    # wave 23: with the model down the need guard may show the code's need pair; never the SPAMfighter product card
+    assert "3001" not in [c["offer_id"] for c in a["cards"]] and "SPAMfighter" not in a["text"]
     slots = agent.store.get(did)["slots"]
     assert slots["platform"] == "exchange" and int(slots["quantity"]) == 50
 
