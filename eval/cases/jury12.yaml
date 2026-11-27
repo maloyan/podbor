@@ -532,3 +532,35 @@
   persona: {quantity: 1, term: "бессрочная", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
   expect: {kind_any: [offer, clarify_then_offer, clarify], forbid_text: ["нет лицензий на физическ", "физическ[^.]{0,30}нет в каталоге"]}
   why: "Observed (R05 Klestov/Yakimovich): «Кибер Бэкап: нет лицензий на физические серверы»; the feed has 7 priced «для физического сервера» offers (418697 79 250 ₽)."
+
+# wave 15 (organizer, 27.11): an after-purchase problem gets the help instruction first, the manager only when it did
+# not help. Turn 1: a knowledge base source, no hand-off; turn 2 «не помогло»: the hand-off.
+- id: j15-aftersale-key-not-received
+  suite: jury12
+  first: "Оплатили счёт вчера, а ключ так и не пришёл"
+  script_now: true
+  script:
+    - say: "не помогло, ключа в кабинете нет"
+  expect: {kind_any: [handoff], first_no_handoff: true, first_source_any: ["^kb:"], last_handoff: true,
+           first_text_any: ["Если не помогло, напишите"]}
+  why: "Observed 27.11: «не помогло» got a clarifying question, no hand-off; the first answer had no «если не помогло» line."
+
+- id: j15-aftersale-key-not-activated
+  suite: jury12
+  first: "Купили лицензию Kaspersky, ключ не активируется, пишет ошибку"
+  script_now: true
+  script:
+    - say: "не помогло"
+  expect: {kind_any: [handoff], first_no_handoff: true, first_source_any: ["^kb:"], last_handoff: true,
+           first_text_any: ["Если не помогло, напишите"]}
+  why: "Observed 27.11: «не помогло» got a knowledge-base repeat with no hand-off."
+
+- id: j15-aftersale-refund
+  suite: jury12
+  first: "Хочу оформить возврат лицензии, как это сделать?"
+  script_now: true
+  script:
+    - say: "это не помогло, всё равно хочу вернуть деньги"
+  expect: {kind_any: [handoff], first_no_handoff: true, first_source_any: ["^kb:"], last_handoff: true,
+           first_text_any: ["Если не помогло, напишите"]}
+  why: "Observed 27.11: the first answer handed off at once (not_in_catalog); «не помогло» got a question, no hand-off."

@@ -551,6 +551,17 @@ def check_dialog(case: dict, transcript: list[dict], feed: FeedIndex, extras: di
     if exp.get("first_text_any") and ans:
         ok = any(re.search(p, texts[0], re.I) for p in exp["first_text_any"])
         chk("first_text_any", ok, f"first answer lacks {exp['first_text_any']}: {texts[0][:120]!r}")
+    # wave 15: after-purchase problems: turn 1 = the KB instruction with a source and no hand-off; the last turn
+    # («не помогло») = the hand-off
+    if exp.get("first_no_handoff") and ans:
+        chk("first_no_handoff", not ans[0].get("handoff"), "the first answer hands off" if ans[0].get("handoff") else "ok")
+    if exp.get("first_source_any") and ans:
+        srcs0 = [f"{x.get('id') or ''} {x.get('title') or ''} {x.get('url') or ''}" for x in ans[0].get("sources") or []]
+        ok = any(re.search(p, x, re.I) for p in exp["first_source_any"] for x in srcs0)
+        chk("first_source_any", ok, f"first answer sources {srcs0[:3]}, expected {exp['first_source_any']}")
+    if exp.get("last_handoff") and ans:
+        chk("last_handoff", bool(ans[-1].get("handoff")), "the last answer hands off" if ans[-1].get("handoff")
+            else f"no hand-off on the last answer: {texts[-1][:100]!r}")
     if exp.get("first_text_neg") and ans:
         chk("first_text_neg", bool(NEG_RE.search(texts[0])), f"first answer does not say «нет»: {texts[0][:120]!r}")
 

@@ -1,8 +1,9 @@
 """USAGE: python -m app.api.kb_admin [--db PATH] --list | --delete <id> | --approve <id>
 
 The stand owner's tool for the entries that managers saved to the knowledge base (table kb_added of the dialog
-store): list them (drafts marked), delete a test entry, approve a «черновик знания» (an entry with a time, a
-money amount, a name, a phone or an e-mail is a draft and is never replayed to a client until approved).
+store): list them (drafts marked), delete a test entry, approve a «черновик знания». Drafts exist only with
+KB_MANAGER_REVIEW=1 (then an entry with a time, a money amount, a name, a phone or an e-mail waits until approved);
+by default (wave 15) every saved answer is used at once, with personal data masked.
 The database path: --db, else the env DIALOGS_PATH, else var/dialogs.sqlite. Stop nothing: SQLite takes the write.
 """
 from __future__ import annotations

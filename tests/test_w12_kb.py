@@ -178,7 +178,7 @@ async def test_manager_answer_is_used_by_the_next_paraphrase(tmp_path, monkeypat
     a = [e.data for e in ev if e.type == "answer"][0]
     assert "Ввод лицензии" in a["text"]
     assert a["sources"] and a["sources"][0]["id"] == "kbm:1"
-    assert a["sources"][0]["title"].startswith("ответ менеджера от 20")
+    assert a["sources"][0]["title"].startswith("ответ менеджера магазина от ")
 
 
 def test_manager_answer_search_takes_a_paraphrase(tmp_path):

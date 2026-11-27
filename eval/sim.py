@@ -113,7 +113,8 @@ async def next_message(case: dict, state: dict, answer: dict, llm: ClientLLM) ->
         return None, {"rule": "stop: КП made"}
     # scripted steps run once cards were shown
     open_question = "?" in text and not cards and state.get("in_step")
-    if state.get("cards_seen") and state["script_idx"] < len(script) and not open_question:
+    # script_now (wave 15): the scripted steps run from the first answer on, with no cards (after-purchase cases)
+    if (state.get("cards_seen") or case.get("script_now")) and state["script_idx"] < len(script) and not open_question:
         k = state["script_idx"]
         state["script_idx"] += 1
         state["in_step"] = True

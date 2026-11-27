@@ -108,6 +108,10 @@
     if (min < 1440) return Math.round(min / 60) + " ч назад";
     return d.toLocaleDateString("ru-RU");
   }
+  function timesRu(n) {
+    var m10 = n % 10, m100 = n % 100;
+    return m10 === 1 && m100 !== 11 ? "раз" : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? "раза" : "раз";
+  }
   function dateRu(isoDate) {
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(isoDate || ""));
     return m ? m[3] + "." + m[2] + "." + m[1] : String(isoDate || "");
@@ -470,14 +474,60 @@
         kt.appendChild(el("span", "item-id", "kbm:" + it.id));
         kt.appendChild(el("span", "item-time", [it.author, dateRu(it.date)].filter(Boolean).join(" · ")));
         k.appendChild(kt);
-        k.appendChild(el("div", "q", it.question || ""));
-        k.appendChild(el("div", "a", it.answer || ""));
-        if (it.dialog_id) {
-          var ob = el("button", "btn ghost", "Открыть диалог");
-          ob.type = "button"; ob.style.marginTop = "6px"; ob.style.padding = "3px 10px"; ob.style.fontSize = "12px";
-          ob.addEventListener("click", function () { select(it.dialog_id); });
-          k.appendChild(ob);
+        var ed = state.kbEdit && state.kbEdit.id === it.id ? state.kbEdit : null;
+        if (ed) {
+          // wave 15: «Изменить» edits the question and the answer in place; the list does not redraw while it is open
+          var qi = el("textarea", "kb-edit-q"); qi.rows = 2; qi.value = ed.question; qi.setAttribute("aria-label", "Вопрос");
+          var ai = el("textarea", "kb-edit-a"); ai.rows = 4; ai.value = ed.answer; ai.setAttribute("aria-label", "Ответ");
+          qi.style.width = ai.style.width = "100%";
+          qi.addEventListener("input", function () { ed.question = qi.value; });
+          ai.addEventListener("input", function () { ed.answer = ai.value; });
+          k.appendChild(el("div", "kb-label", "Вопрос")); k.appendChild(qi);
+          k.appendChild(el("div", "kb-label", "Ответ")); k.appendChild(ai);
+          if (ed.error) k.appendChild(el("div", "kb-err", ed.error));
+        } else {
+          k.appendChild(el("div", "q", it.question || ""));
+          k.appendChild(el("div", "a", it.answer || ""));
+          k.appendChild(el("div", "kb-uses", "Агент использовал: " + (+it.uses || 0) + " " + timesRu(+it.uses || 0)));
         }
+        var acts = el("div", "kb-acts");
+        acts.style.display = "flex"; acts.style.gap = "6px"; acts.style.flexWrap = "wrap"; acts.style.marginTop = "6px";
+        var small = function (b) { b.type = "button"; b.style.padding = "3px 10px"; b.style.fontSize = "12px"; return b; };
+        if (ed) {
+          var sv = small(el("button", "btn", "Сохранить"));
+          sv.addEventListener("click", function () {
+            api("PUT", "/api/manager/kb/" + it.id, { question: ed.question, answer: ed.answer }).then(function () {
+              state.kbEdit = null; return refresh();
+            }).catch(function (e) { ed.error = (e && e.message) || "не сохранено"; renderList(); });
+          });
+          var cn = small(el("button", "btn ghost", "Отмена"));
+          cn.addEventListener("click", function () { state.kbEdit = null; renderList(); });
+          acts.appendChild(sv); acts.appendChild(cn);
+        } else if (state.kbDel === it.id) {
+          acts.appendChild(el("span", "kb-confirm", "Удалить запись? Агент перестанет давать этот ответ."));
+          var yes = small(el("button", "btn danger", "Да, удалить"));
+          yes.addEventListener("click", function () {
+            api("DELETE", "/api/manager/kb/" + it.id).then(function () { state.kbDel = null; return refresh(); })
+              .catch(function (e) { state.kbDel = null; alertMsg((e && e.message) || "не удалено"); renderList(); });
+          });
+          var no = small(el("button", "btn ghost", "Нет"));
+          no.addEventListener("click", function () { state.kbDel = null; renderList(); });
+          acts.appendChild(yes); acts.appendChild(no);
+        } else {
+          var eb = small(el("button", "btn ghost", "Изменить"));
+          eb.addEventListener("click", function () {
+            state.kbDel = null; state.kbEdit = { id: it.id, question: it.question || "", answer: it.answer || "" }; renderList();
+          });
+          var db = small(el("button", "btn ghost", "Удалить"));
+          db.addEventListener("click", function () { state.kbEdit = null; state.kbDel = it.id; renderList(); });
+          acts.appendChild(eb); acts.appendChild(db);
+          if (it.dialog_id) {
+            var ob = small(el("button", "btn ghost", "Открыть диалог"));
+            ob.addEventListener("click", function () { select(it.dialog_id); });
+            acts.appendChild(ob);
+          }
+        }
+        k.appendChild(acts);
         list.appendChild(k);
         return;
       }
@@ -536,6 +586,8 @@
     price_offer: "цена позиции", need_variants: "варианты под задачу", need_categories: "разделы каталога под задачу",
     product_page: "страница товара на Store", guard: "проверка запроса", checker: "проверка ответа по каталогу",
     operator: "клиент позвал оператора", fast_exact: "точное совпадение по артикулу", fast_kb: "ответ из базы знаний",
+    fast_kbm: "ответ менеджера из базы знаний", fast_aftersale: "инструкция после покупки",
+    fast_aftersale_handoff: "инструкция не помогла: менеджеру",
     fast_no_price: "нет цены: передача менеджеру", fast_not_in_catalog: "нет в каталоге", fast_terms: "особые условия",
     fast_tender: "тендер: передача менеджеру", fast_operator: "клиент позвал оператора", fast_refuse: "вне темы магазина",
     json_placeholder: "ответ модели не по формату", degraded: "модель недоступна: ответ по коду", noop: "без действия", none: "без действия", aborted: "прервано"
@@ -1436,7 +1488,7 @@
       state.unanswered = items(r[3]).map(function (u) { return Object.assign({}, u, { created_at: iso(u.created_at || u.ts) }); });
       state.kb = items(r[4]);
       if (window.PodborPilot) window.PodborPilot.onRefresh(r[0]);
-      renderList();
+      if (!(state.tab === "kb" && state.kbEdit)) renderList();  // an open «Изменить» form keeps its text
       $("status").textContent = (MOCK ? "мок-режим · " : DEMO ? "демо-режим · " : "") + "обновлено " + new Date().toLocaleTimeString("ru-RU");
       if (openId) {
         var id = decodeURIComponent(openId);

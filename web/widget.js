@@ -738,8 +738,9 @@
     var id = String(s.id || "");
     var title = s.title || s.name || id || "Источник";
     if (/^kbm:/.test(id) || s.kind === "manager") {
-      var d = /\d{4}-\d{2}-\d{2}/.exec(title);
-      return { title: "Ответ менеджера" + (d ? " от " + dateRu(d[0]) : ""), url: s.url, kind: "mgr" };
+      var d = /\d{4}-\d{2}-\d{2}/.exec(title), d2 = /\d{2}\.\d{2}\.\d{4}/.exec(title);
+      return { title: "Ответ менеджера магазина" + (d2 ? " от " + d2[0] : d ? " от " + dateRu(d[0]) : ""),
+               url: s.url, kind: "mgr" };
     }
     if (/^card:/.test(id)) return { title: "Карточка товара на Store", url: s.url, kind: "card" };
     return { title: title, url: s.url, kind: /^kb:/.test(id) ? "kb" : "other" };

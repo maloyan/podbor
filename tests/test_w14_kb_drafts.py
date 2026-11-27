@@ -29,7 +29,9 @@ def test_general_answers_stay_in_the_search(answer):
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, monkeypatch):
+    # wave 15: the draft state is off by default; the shop that wants a second look sets KB_MANAGER_REVIEW=1
+    monkeypatch.setenv("KB_MANAGER_REVIEW", "1")
     return DialogStore(tmp_path / "d.sqlite")
 
 

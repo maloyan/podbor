@@ -267,6 +267,18 @@ class Seen:
     # real edition values of the offers that tools returned (wave 12: an option of a question or a quick reply that
     # names an edition must be one of these)
     editions: set[str] = field(default_factory=set)
+    # wave 15: money amounts of a manager's knowledge-base answer (digits only): the manager's facts are known data
+    known_money: set[str] = field(default_factory=set)
+
+    def add_known_money(self, text: str | None) -> None:
+        """Amounts and big numbers of a manager entry («500 ₽», «стоит 1 500») count as data from a tool."""
+        t = str(text or "")
+        for rx in (MONEY_RE, PRICE_NUM_RE, BIGNUM_RE):
+            for m in rx.finditer(t):
+                d = re.sub(r"\D", "", m.group(1) if rx is PRICE_NUM_RE else m.group(0))
+                if d:
+                    self.known_money.add(d)
+                    self.numbers.add(d)
 
     def add_edition(self, value: str | None) -> None:
         for part in str(value or "").split(","):
@@ -337,7 +349,8 @@ class Seen:
                            "sources": self.sources, "articles": sorted(self.articles),
                            "vocab": sorted(self.vocab), "numbers": sorted(self.numbers),
                            "versions": sorted(self.versions), "quotes": self.quotes,
-                           "editions": sorted(self.editions)}, ensure_ascii=False)
+                           "editions": sorted(self.editions), "known_money": sorted(self.known_money)},
+                          ensure_ascii=False)
 
     @classmethod
     def from_json(cls, raw: str | None) -> "Seen":
@@ -346,7 +359,8 @@ class Seen:
         d = json.loads(raw)
         return cls(set(d.get("offer_ids", [])), set(d.get("line_ids", [])), d.get("sources", {}),
                    set(d.get("articles", [])), set(d.get("vocab", [])), set(d.get("numbers", [])),
-                   set(d.get("versions", [])), list(d.get("quotes", [])), set(d.get("editions", [])))
+                   set(d.get("versions", [])), list(d.get("quotes", [])), set(d.get("editions", [])),
+                   set(d.get("known_money", [])))
 
 
 @dataclass
@@ -427,6 +441,8 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
     errors = []
     text = PH_RE.sub(" ", text)
     for m in MONEY_RE.finditer(text):
+        if seen.known_money and re.sub(r"\D", "", m.group(0)) in seen.known_money:
+            continue  # an amount of a manager's knowledge-base answer (wave 15)
         errors.append(f"{where}: похоже на сумму денег «{m.group(0).strip()}» (цену пиши плейсхолдером {{{{price:ID}}}} или {{{{total:ID}}}})")
     for m in MONEY_WORDS_RE.finditer(text):
         errors.append(f"{where}: сумма словами «{m.group(0).strip()}» (цену пиши только плейсхолдером)")
@@ -434,6 +450,8 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
         if re.search(r"[A-Za-zА-Яа-яЁё]\s*$", text[max(0, m.start(1) - 3):m.start(1)]) and \
                 re.sub(r"\D", "", m.group(1)) in seen.numbers:
             continue  # a number inside a product name: «Microsoft 365», «Windows 11»
+        if re.sub(r"\D", "", m.group(1)) in seen.known_money:
+            continue  # an amount of a manager's knowledge-base answer (wave 15)
         errors.append(f"{where}: число «{m.group(1)}» рядом со словом о цене (цену пиши только плейсхолдером)")
     allowed_numbers = seen.numbers | {t for t in client_vocab if t.isdigit()}
     for m in BIGNUM_RE.finditer(text):

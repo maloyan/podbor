@@ -598,14 +598,50 @@ def reply(request: Request, dialog_id: str, body: Reply, x_manager_name: str | N
         answer = body.text or (d["draft"] or {}).get("text")
         if not answer or not question:
             raise HTTPException(422, "для базы знаний нужны вопрос и ответ")
-        out["kb_id"] = st.kb_add(question, answer, (body.author or x_manager_name or "менеджер").strip()[:80], dialog_id)
+        out["kb_id"] = st.kb_add(question, answer, (body.author or x_manager_name or "менеджер").strip()[:80], dialog_id,
+                                 scope=kb_scope(_agent(request), question, st.messages(dialog_id)))
     return out
+
+
+def kb_scope(agent, question: str, messages: list[dict]) -> list[str]:
+    """Wave 15: the vendor of the entry's dialog (its question first, then the client messages), or []: an entry
+    about one vendor's product must not answer a question about another product."""
+    from app.agent import aftersale  # noqa: PLC0415
+    v = aftersale.vendor_of(agent.catalog, question)
+    if not v:
+        users = " ".join(_masked(m) for m in messages if m.get("role") == "user")
+        v = aftersale.vendor_of(agent.catalog, users[-2000:])
+    return [v] if v else []
+
+
+class KBEdit(BaseModel):
+    question: str
+    answer: str
 
 
 @router.get("/kb", dependencies=[Depends(require_token)])
 def kb_added(request: Request):
-    """Knowledge base entries added by managers (source: manager, author, date)."""
+    """Knowledge base entries added by managers (question, answer, author, date, uses by the agent, scope)."""
     return {"items": _agent(request).store.kb_added()}
+
+
+@router.put("/kb/{entry_id}", dependencies=[Depends(require_token)])
+def kb_edit(request: Request, entry_id: int, body: KBEdit):
+    """«Изменить» on the manager screen: a new question and answer for the entry (masked like a new entry)."""
+    q, a = " ".join(body.question.split()), body.answer.strip()
+    if len(q) < MIN_KB_QUESTION or len(a) < 2:
+        raise HTTPException(422, f"вопрос для базы знаний: не короче {MIN_KB_QUESTION} знаков, ответ не пустой")
+    if not _agent(request).store.kb_update(entry_id, q, a):
+        raise HTTPException(404, "нет такой записи")
+    return {"ok": True}
+
+
+@router.delete("/kb/{entry_id}", dependencies=[Depends(require_token)])
+def kb_remove(request: Request, entry_id: int):
+    """«Удалить» on the manager screen: the agent stops giving the answer at once."""
+    if not _agent(request).store.kb_delete(entry_id):
+        raise HTTPException(404, "нет такой записи")
+    return {"ok": True}
 
 
 @router.post("/kp/{kp_id}/approve", dependencies=[Depends(require_token)])

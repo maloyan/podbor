@@ -1814,12 +1814,15 @@ def _kb_search(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         raise ToolArgError("query обязателен")
     entries = []
     added = getattr(ctx.store, "kb_added_search", None)
-    for e in (added(q, k=2) if callable(added) else []):
+    from app.agent import aftersale  # noqa: PLC0415
+    vendor = aftersale.vendor_of(ctx.catalog, f"{q} {ctx.client_text or ''}") if callable(added) else None
+    for e in (added(q, k=2, threshold=0.45, vendor=vendor) if callable(added) else []):
         sid = f"kbm:{e['id']}"
-        title = f"ответ менеджера от {e['date']}"
+        title = aftersale.kbm_title(e)
         ctx.seen.add_source(sid, title, None)
         ctx.seen.add_words(e["answer"])
         ctx.seen.add_words(e["question"])
+        ctx.seen.add_known_money(e["answer"])  # wave 15: the manager's amounts are known data
         entries.append({"source_id": sid, "title": title, "question": e["question"], "text": e["answer"][:700]})
     try:
         hits = ctx.kb.search(q, k=3) or []

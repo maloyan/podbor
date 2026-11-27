@@ -231,7 +231,7 @@ def test_manager_reply_saved_to_kb_answers_next_dialog(setup):
                    {"text": "Нет, счёт ООО оплачивает только организация со своего счёта.", "cards": [],
                     "quick_replies": [], "sources": ["kbm:1"], "handoff": False}]
     ans = dict(chat(client, message="Можно ли оплатить счёт для ООО картой физлица?"))["answer"]
-    assert ans["sources"][0]["title"].startswith("ответ менеджера от 20")
+    assert ans["sources"][0]["title"].startswith("ответ менеджера магазина от ")
     assert client.get("/api/manager/stats", headers=h).json()["kb_added"] == 1
 
 

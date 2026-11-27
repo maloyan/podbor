@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>var WEB_VERSION = "w13-20261127b1"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
+<script>var WEB_VERSION = "w15-20261127a1"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
   document.write('<link rel="stylesheet" href="brand.css?v=' + WEB_VERSION + '">');</script>
 <noscript><link rel="stylesheet" href="brand.css"></noscript>
 <title>Экран менеджера · Подбор · Софтлайн</title>
@@ -105,6 +105,11 @@
   .unans q { display: block; quotes: none; font-size: 13px; }
   .kbe { padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
   .kbe .q { font-weight: 600; margin: 4px 0 2px; overflow-wrap: anywhere; }
+  .kbe .kb-uses, .kbe .kb-label { color: var(--muted, #686968); font-size: 12px; margin-top: 4px; }
+  .kbe .kb-err { color: var(--err); font-size: 12px; margin-top: 4px; }
+  .kbe .kb-confirm { font-size: 12px; align-self: center; }
+  .kbe .btn.danger { background: transparent; color: var(--err); border-color: var(--err); }
+  .kbe textarea { font: inherit; box-sizing: border-box; }
   .kbe .a { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
   .hs { background: var(--warn-soft); border: 1px solid transparent; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
   .hs h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--warn); margin: 0 0 8px; }

@@ -35,7 +35,37 @@ MIGRATIONS = [
     ("dialogs", "telegram_notified", "INTEGER DEFAULT 0"),  # the manager got the Telegram notice
     ("dialogs", "dialog_key", "TEXT"),     # secret of the public dialog view (query ?key= or header X-Dialog-Key)
     ("kb_added", "draft", "INTEGER DEFAULT 0"),  # wave 14: 1 = «черновик знания», not used by the search until approved
+    ("kb_added", "scope", "TEXT"),        # wave 15: JSON list of the vendors of the entry's dialog ([] = general)
+    ("kb_added", "uses", "INTEGER DEFAULT 0"),  # wave 15: how many times the agent gave the entry to a client
+    ("kb_added", "updated", "REAL"),      # wave 15: last edit on the manager screen
 ]
+
+
+def kb_review_on() -> bool:
+    """KB_MANAGER_REVIEW=1: an entry with a time, money, a name, a phone or an e-mail waits as a «черновик знания».
+    Default 0 (organizer, 27.11): a manager's answer goes to the knowledge base with no second approval."""
+    import os  # noqa: PLC0415
+    return os.getenv("KB_MANAGER_REVIEW", "0").strip() == "1"
+
+
+# wave 15: words of one meaning for the search over manager entries («юрлицо» = «компания» = «организация»)
+_KBM_CANON = {"юрли": "ORG", "юрид": "ORG", "лиц": "ORG", "лицо": "ORG", "компа": "ORG", "орган": "ORG",
+              "фирм": "ORG", "холди": "ORG", "компь": "ПК", "пк": "ПК"}
+
+
+def kbm_terms(text: str) -> set[str]:
+    """Content terms of a text for the manager-entry search: stems of the non-stop words cut to 5 letters, the KB
+    synonyms, one canonical term for the words of one meaning. Masked placeholders («[телефон]») are dropped."""
+    from app.kb.kb import STOPWORDS, SYNONYMS, _stem, _words  # noqa: PLC0415
+    out: set[str] = set()
+    for w in _words(re.sub(r"\[[^\]]{1,30}\]", " ", text or "")):
+        if w in STOPWORDS or len(w) < 2 or w.isdigit():
+            continue
+        s = _stem(w)
+        for t in (s, *SYNONYMS.get(s, []), *SYNONYMS.get(w, [])):
+            t5 = t[:5]
+            out.add(_KBM_CANON.get(t5, _KBM_CANON.get(t5[:4], t5)))
+    return out
 
 # wave 14 (batch 2 E): a manager's answer holds facts of ONE dialog when it holds a time or date promise, a money
 # amount, a personal name, a phone or an e-mail. Such an entry is stored as a draft: replaying it to every client
@@ -314,22 +344,47 @@ class DialogStore:
         self._exec("UPDATE dialogs SET outcome=? WHERE id=?", (outcome, dialog_id))
 
     # learning loop: knowledge base answers written by managers
-    def kb_add(self, question: str, answer: str, author: str | None, dialog_id: str | None = None) -> int:
-        draft = 1 if kb_needs_review(f"{question} {answer}") else 0
-        cur = self._exec("INSERT INTO kb_added(question, answer, author, created, dialog_id, draft) VALUES (?,?,?,?,?,?)",
-                         (question, answer, author, time.time(), dialog_id, draft))
+    def kb_add(self, question: str, answer: str, author: str | None, dialog_id: str | None = None,
+               scope: list[str] | None = None) -> int:
+        """Store a manager's answer. Phones, e-mails, names, ИНН / КПП and addresses are masked in the stored text
+        (app/agent/pii.py); the entry is used by the search at once (a draft only with KB_MANAGER_REVIEW=1).
+        scope: the vendors of the entry's dialog; a question about another vendor does not get the entry."""
+        from app.agent.pii import mask_pii  # noqa: PLC0415
+        question, answer = mask_pii(question or "").strip(), mask_pii(answer or "").strip()
+        draft = 1 if kb_review_on() and kb_needs_review(f"{question} {answer}") else 0
+        cur = self._exec("INSERT INTO kb_added(question, answer, author, created, dialog_id, draft, scope, uses) "
+                         "VALUES (?,?,?,?,?,?,?,0)",
+                         (question, answer, author, time.time(), dialog_id, draft,
+                          _j([s for s in (scope or []) if s])))
         return int(cur.lastrowid)
+
+    def kb_update(self, entry_id: int, question: str, answer: str) -> bool:
+        """The manager edits an entry on the manager screen; the new text is masked the same way."""
+        from app.agent.pii import mask_pii  # noqa: PLC0415
+        cur = self._exec("UPDATE kb_added SET question=?, answer=?, updated=? WHERE id=?",
+                         (mask_pii(question).strip(), mask_pii(answer).strip(), time.time(), int(entry_id)))
+        return cur.rowcount > 0
+
+    def kb_used(self, entry_id: int) -> None:
+        self._exec("UPDATE kb_added SET uses=COALESCE(uses, 0)+1 WHERE id=?", (int(entry_id),))
 
     def kb_added(self, limit: int = 500, drafts: bool = True) -> list[dict]:
         """Entries written by managers, newest first; each has «draft» (True = «черновик знания»). drafts=False:
         the entries that the search may use."""
-        rows = self._rows("SELECT id, question, answer, author, created, dialog_id, COALESCE(draft, 0) AS draft "
+        rows = self._rows("SELECT id, question, answer, author, created, dialog_id, COALESCE(draft, 0) AS draft, "
+                          "scope, COALESCE(uses, 0) AS uses, updated "
                           "FROM kb_added " + ("" if drafts else "WHERE COALESCE(draft, 0)=0 ") +
                           "ORDER BY id DESC LIMIT ?", (limit,))
         for r in rows:
-            r["date"] = dt.datetime.fromtimestamp(r["created"]).date().isoformat()
+            day = dt.datetime.fromtimestamp(r["created"]).date()
+            r["date"] = day.isoformat()
+            r["date_ru"] = day.strftime("%d.%m.%Y")
             r["source"] = "manager"
             r["draft"] = bool(r["draft"])
+            try:
+                r["scope"] = [str(x) for x in json.loads(r["scope"] or "[]")]
+            except (TypeError, ValueError):
+                r["scope"] = []
         return rows
 
     def kb_approve(self, entry_id: int) -> bool:
@@ -341,23 +396,31 @@ class DialogStore:
         cur = self._exec("DELETE FROM kb_added WHERE id=?", (int(entry_id),))
         return cur.rowcount > 0
 
-    def kb_added_search(self, query: str, k: int = 2, threshold: float = 0.6) -> list[dict]:
-        """Token-stem overlap of the query with the stored questions."""
-        def stems(t: str) -> set[str]:
-            return {w[:5] for w in norm_tokens(t) if len(w) >= 3}
-        q = stems(query)
+    def kb_added_search(self, query: str, k: int = 2, threshold: float = 0.55,
+                        vendor: str | None = None) -> list[dict]:
+        """Manager entries for a client question, best first. Score = mean of two coverages of content terms
+        (kbm_terms): the share of the query found in the entry question (a term only in the answer counts 0.4) and
+        the share of the entry question found in the query; 2+ shared question terms. An entry with a scope (vendors
+        of its dialog) answers only a query that names one of them (vendor = the vendor the query names)."""
+        q = kbm_terms(query)
         if not q:
             return []
         hits = []
         for e in self.kb_added(drafts=False):  # a draft is never replayed to a client
-            eq = stems(e["question"])
+            if e["scope"] and (not vendor or vendor.lower() not in {s.lower() for s in e["scope"]}):
+                continue
+            eq = kbm_terms(e["question"])
             if not eq:
                 continue
-            score = len(q & eq) / max(len(q), len(eq))
+            both = len(q & eq)
+            if both < min(2, len(eq)):
+                continue
+            ans = kbm_terms(e["answer"]) - eq
+            score = ((both + 0.4 * len(q & ans)) / len(q) + both / len(eq)) / 2
             if score >= threshold:
                 hits.append((score, e))
         hits.sort(key=lambda x: -x[0])
-        return [e for _, e in hits[:k]]
+        return [{**e, "score": round(s, 3)} for s, e in hits[:k]]
 
     # steps
     def add_step(self, dialog_id: str, turn: int, n: int, tool: str, args: dict, result_summary: str,

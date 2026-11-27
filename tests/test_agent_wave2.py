@@ -288,7 +288,7 @@ async def test_manager_answer_found_by_kb_search(tmp_path):
     agent.store.kb_add("Можно ли оплатить счёт ООО картой физлица?", "Нет, счёт ООО оплачивает только организация.",
                        "Анна")
     ans = answer(await collect(agent, None, "можно ли оплатить счёт ООО картой физлица?"))
-    assert ans["sources"][0]["title"].startswith("ответ менеджера от 20")
+    assert ans["sources"][0]["title"].startswith("ответ менеджера магазина от ")
 
 
 # ---- eval round 1 findings

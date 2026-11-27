@@ -22,6 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, AsyncIterator
 
+from app.agent import aftersale
 from app.agent import choice
 from app.agent import codeflow
 from app.agent import compose
@@ -1043,24 +1044,34 @@ class Agent:
         return "fast_simple", {"text": text, "cards": [], "quick_replies": [OPERATOR_BUTTON] if kind == "none" else [],
                                "sources": sources, "handoff": False, "confidence": "high" if kind != "none" else "low"}
 
+    def _kbm_answer(self, ctx: ToolContext, masked: str, lang: str) -> dict | None:
+        """Wave 12 item J + wave 15: a manager's answer saved to the knowledge base answers the next matching
+        question of any client at once, in the manager's words, with the source «ответ менеджера магазина от
+        ДД.ММ.ГГГГ». Its amounts and times are the manager's facts (Seen.add_known_money). An entry bound to a vendor
+        answers only a question that names that vendor."""
+        if not env_on("FAST_PATHS") or self.mode == "assist" or lang == "en":
+            return None
+        added = getattr(self.store, "kb_added_search", None)
+        if not callable(added):
+            return None
+        mh = added(masked, k=1, vendor=aftersale.vendor_of(self.catalog, masked)) or []
+        if not mh or not 20 <= len(str(mh[0].get("answer") or "")) <= 1200:
+            return None
+        e = mh[0]
+        sid = f"kbm:{e['id']}"
+        ctx.seen.add_source(sid, aftersale.kbm_title(e), None)
+        ctx.seen.add_words(e["answer"])
+        ctx.seen.add_words(e["question"])
+        ctx.seen.add_known_money(e["answer"])
+        ctx.kb_found = True
+        return {"text": " ".join(str(e["answer"]).split()), "cards": [], "quick_replies": [OPERATOR_BUTTON],
+                "sources": [sid], "handoff": False, "confidence": "high", "_kbm_id": e["id"]}
+
     def _fast_answer(self, ctx: ToolContext, masked: str, slots: dict, pre: dict, lang: str,
                      turn_no: int) -> tuple[str, dict] | None:
         """A deterministic answer with no model call, or None. Each path has a confidence test."""
         if not env_on("FAST_PATHS") or self.mode == "assist":
             return None
-        # wave 12, item J: a manager's answer saved to the knowledge base answers the next matching question at once,
-        # even when the model would not call kb_search (R04b: the saved КриптоПро answer was not used 1 minute later)
-        added = getattr(self.store, "kb_added_search", None)
-        mh = (added(masked, k=1) or []) if callable(added) and lang != "en" else []
-        if mh and 20 <= len(str(mh[0].get("answer") or "")) <= 1200:
-            e = mh[0]
-            sid = f"kbm:{e['id']}"
-            ctx.seen.add_source(sid, f"ответ менеджера от {e['date']}", None)
-            ctx.seen.add_words(e["answer"])
-            ctx.seen.add_words(e["question"])
-            ctx.kb_found = True
-            return "fast_kbm", {"text": " ".join(str(e["answer"]).split()), "cards": [], "quick_replies": [],
-                                "sources": [sid], "handoff": False, "confidence": "high"}
         if FAST_BLOCK_RE.search(masked) or discount_ask(masked) or PRIVATE_RE.search(masked) or ANALOG_RE.search(masked):
             return None
         simple = self._simple_licensing(ctx, masked, lang)
@@ -1219,6 +1230,51 @@ class Agent:
                                  "path": "fast_complaint", "prefetch": [], "retries": 0, "repaired": 0})
             return
 
+        # wave 15 (organizer, 27.11): an after-purchase problem gets the help instruction first; «не помогло» on the
+        # next message hands the dialog to a manager
+        after = slots.get("aftersale") or {}
+        if after and turn_no - int(after.get("turn") or 0) <= 2 and aftersale.not_helped(masked) \
+                and not INJECTION_RE.search(message):
+            self.store.update_slots(dialog_id, {"aftersale": None})
+            out = self._operator_core(dialog_id, "aftersale", lang,
+                                      reason=f"после покупки ({after.get('topic')}): инструкция из базы знаний не помогла")
+            self.store.add_step(dialog_id, turn_no, 1, "aftersale_handoff", {"topic": after.get("topic")},
+                                "инструкция не помогла: менеджеру")
+            ms = int((time.monotonic() - t0) * 1000)
+            self.store.touch(dialog_id, add_ms=ms)
+            state["usage_saved"] = True
+            yield Event("answer", out)
+            yield Event("done", {"dialog_id": dialog_id, **self._key_out(state, dialog_id),
+                                 "usage": {**usage, "cost_rub": 0.0}, "ms": ms,
+                                 "path": "fast_aftersale_handoff", "prefetch": [], "retries": 0, "repaired": 0})
+            return
+        kind = aftersale.topic(masked) if lang != "en" and env_on("FAST_PATHS") and self.mode != "assist" else None
+        ins = aftersale.instruction(self.kb, kind) if kind else None
+        if ins is not None:
+            for sid, title, url in ins["sources"]:
+                ctx.seen.add_source(sid, title, url)
+            ctx.seen.add_words(ins["text"])
+            cand = {"text": ins["text"], "cards": [], "quick_replies": ins["quick_replies"],
+                    "sources": [s[0] for s in ins["sources"]], "handoff": False, "confidence": "high"}
+            check = check_answer(cand, ctx.seen, client_text=masked, base_vocab=self._base_vocab, picks=ctx.picks,
+                                 lang=lang)
+            # «в карточке заказа» of the curated text is the order card of the cabinet, not a product card
+            from app.agent.checker import SOFT_CARD_REF  # noqa: PLC0415
+            if check.ok or (check.answer and set(check.errors) <= {SOFT_CARD_REF.format(where="text")}):
+                ctx.kb_found = True
+                ctx.slot_updates["aftersale"] = {"topic": kind, "turn": turn_no}
+                state["path"] = "fast_aftersale"
+                self.store.add_step(dialog_id, turn_no, 1, "fast_aftersale", {"topic": kind, "_by": "code"},
+                                    "инструкция из базы знаний, без модели")
+                yield Event("step", {"n": 1, "tool": "fast_aftersale", "args": {}, "by": "code", "ms": 0,
+                                     "result_summary": "инструкция из базы знаний", "label": "Ищу в базе знаний"})
+                state["steps"] = 1
+                async for ev in self._finish(dialog_id, ctx, {**check.answer, "confidence": "high"}, usage, t0,
+                                             dialog, masked, state):
+                    yield ev
+                return
+            log.warning("aftersale answer failed the check: %s", check.errors[:2])
+
         # wave 14 (R05, item 8): «сколько в сумме?» for two shown cards is a sum of their totals by code
         try:
             sum_ans = self._sum_cards_core(dialog_id, masked)
@@ -1298,6 +1354,31 @@ class Agent:
             async for ev in self._finish(dialog_id, ctx, picked, usage, t0, dialog, masked, state):
                 yield ev
             return
+
+        # wave 15: a saved manager answer for this question goes out at once, before any catalog path
+        try:
+            kbm = self._kbm_answer(ctx, masked, lang)
+        except Exception as e:  # noqa: BLE001  a fast path never breaks the turn
+            log.warning("manager entry path failed: %s", e)
+            kbm = None
+        if kbm is not None:
+            kid = kbm.pop("_kbm_id")
+            check = check_answer(kbm, ctx.seen, client_text=masked, base_vocab=self._base_vocab, picks=ctx.picks,
+                                 lang=lang)
+            if check.ok:
+                self.store.kb_used(kid)
+                n = state.get("steps", 0) + 1
+                state["steps"] = n
+                state["path"] = "fast_kbm"
+                self.store.add_step(dialog_id, turn_no, n, "fast_kbm", {"_by": "code", "entry": f"kbm:{kid}"},
+                                    "ответ менеджера из базы знаний, без модели")
+                yield Event("step", {"n": n, "tool": "fast_kbm", "args": {}, "by": "code", "ms": 0,
+                                     "result_summary": "ответ менеджера из базы знаний", "label": "Ищу в базе знаний"})
+                async for ev in self._finish(dialog_id, ctx, {**check.answer, "confidence": "high"}, usage, t0,
+                                             dialog, masked, state):
+                    yield ev
+                return
+            log.warning("manager entry kbm:%s failed the check: %s", kid, check.errors[:2])
 
         # «а есть ли российский аналог?» after a proposal: answered by code from the catalog flags and find_analogs, with
         # sources and priced analog cards (wave 8, item 5); the model never turns a priced analog into «нет цены»
@@ -3229,7 +3310,7 @@ class Agent:
                              "usage": {**usage, "cost_rub": 0.0}, "ms": ms, "path": "manager_hold", "prefetch": [],
                              "retries": 0, "repaired": 0})
 
-    def _operator_core(self, dialog_id: str, via: str, lang: str = "ru") -> dict:
+    def _operator_core(self, dialog_id: str, via: str, lang: str = "ru", reason: str | None = None) -> dict:
         """Hand the dialog to the operator at once: the server summary, no model call. Returns the answer."""
         self.store.update_slots(dialog_id, {"mgr_hold": True})  # wave 12: the client asked for a person
         d = self.store.get(dialog_id)
@@ -3239,7 +3320,7 @@ class Agent:
         if not was:
             last = next((m["masked"] or "" for m in reversed(self.store.messages(dialog_id)) if m["role"] == "user"),
                         "")
-            reason = "клиент просит оператора" + (" (кнопка)" if via == "button" else "")
+            reason = reason or ("клиент просит оператора" + (" (кнопка)" if via == "button" else ""))
             summary = handoff_summary(d["slots"], d["picks"], reason, "", mask_pii(last), self.store.get_seen(dialog_id),
                                       shown_offer_ids(self.store, dialog_id), code="client_request",
                                       client_msgs=self._client_msgs(dialog_id), kp=dialog_kp(self.store, dialog_id))
@@ -3632,7 +3713,7 @@ class Agent:
         kb_srcs = [s for s in (answer.get("sources") or []) if str(s.get("id") if isinstance(s, dict) else s)
                    .startswith("kb:")]
         if (not card_ids and kb_srcs and pf.kb_topic(masked) and not handoff_flag(answer, ctx)
-                and answer.get("_outcome") != "refuse"):
+                and answer.get("_outcome") != "refuse" and state.get("path") != "fast_aftersale"):
             text = compose.close_kb(text, (ctx.slot_updates.get("lang") or ctx.dialog_slots.get("lang") or "ru"))
             if not text.rstrip().endswith("?"):
                 # wave 12: the statement closes the answer; value buttons would make the code add a question again
@@ -3857,7 +3938,9 @@ class Agent:
             adds.append(prompts.REQ_ASK_TEXT)  # the КП draft is built: the «Заказчик» row needs the requisites
         if ctx.handoff is not None:  # the handoff tool queued the dialog in this turn: the flag follows the tool
             handoff = True
-        if (not handoff and not refuse and not was_handoff and not cards and not post_sale
+        if state.get("path") == "fast_aftersale":
+            pass  # wave 15: «Если не помогло, напишите — передам менеджеру» is a conditional offer, not a hand-off
+        elif (not handoff and not refuse and not was_handoff and not cards and not post_sale
                 and HANDOFF_PROMISE_RE.search(PH_RE.sub("", text))):
             # the text says «передам запрос менеджеру» and nothing is shown: the promise is kept, the dialog goes to
             # the queue (wave 9, r-102960 and j-102972: the promise with no hand-off left the client waiting)
@@ -4077,6 +4160,8 @@ class Agent:
         # wave 11, item 5: an option «не указано» / «не определено» / «unknown» never reaches a button or a question
         quick = [x for x in quick if not NONE_OPTION_RE.fullmatch(str(x or "").strip())]
         text = NONE_IN_Q_RE.sub("", text)
+        if state.get("path") == "fast_aftersale":
+            quick_extra.append(OPERATOR_BUTTON)  # wave 15: the instruction first, the operator one click away
         if not handoff:
             quick = list(dict.fromkeys(quick + [button if q == OPERATOR_BUTTON else q for q in quick_extra]))[:5]
         else:

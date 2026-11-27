@@ -58,7 +58,7 @@ def test_coupon_fields():
 def test_source_kinds():
     w = _t("widget.js")
     assert "/^card:/" in w and "Карточка товара на Store" in w
-    assert "/^kbm:/" in w and '"Ответ менеджера"' in w
+    assert "/^kbm:/" in w and '"Ответ менеджера магазина"' in w  # wave 15: «ответ менеджера магазина от ДД.ММ.ГГГГ»
 
 
 def test_low_confidence_keeps_operator_reply():
