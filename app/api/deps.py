@@ -64,7 +64,7 @@ def build_ports() -> tuple[Any, Any, Any]:
         kb, WIRING["kb"] = fake_kb, "fake"
     try:
         from app.kp.kp import build_kp  # noqa: PLC0415  (module D)
-        kp, WIRING["kp"] = _kp_adapter(build_kp), "real"
+        kp, WIRING["kp"] = _kp_adapter(build_kp, catalog), "real"
     except Exception as e:
         if not use_fakes:
             raise
@@ -73,14 +73,38 @@ def build_ports() -> tuple[Any, Any, Any]:
     return catalog, kb, kp
 
 
-def _kp_adapter(build_kp: Any) -> Any:
-    """Turn the agent's rows into KPItem and call build_kp of module D; return the PDF path."""
+def card_vats(catalog: Any, items: list[dict]) -> dict[str, Any]:
+    """{offer_id: (hasVat, vatPercents) or None}: the VAT of each row from its product card (app/pages/vat.py).
+    Page cache first, then one fetch per missing offer inside KP_VAT_BUDGET_S (default 1.5 s) for the whole КП.
+    KP_VAT=0 or PAGES_ENABLED=0 turns it off (all unknown: the КП says «НДС уточнит менеджер»). Never raises."""
+    oids = [str(i.get("offer_id") or "") for i in items]
+    if catalog is None or os.getenv("KP_VAT", "1") == "0" or os.getenv("PAGES_ENABLED", "1") == "0":
+        return {}
+    try:
+        from app.pages.vat import VatCache, lookup_vat  # noqa: PLC0415
+        urls = {}
+        for oid in oids:
+            off = catalog.get_offer(oid) if oid else None
+            url = off.get("url") if isinstance(off, dict) else getattr(off, "url", None)
+            urls[oid] = url if isinstance(url, str) else None
+        return lookup_vat(urls, VatCache(os.getenv("PAGES_PATH", "var/pages.sqlite")),
+                          budget_s=float(os.getenv("KP_VAT_BUDGET_S", "1.5")))
+    except Exception as e:  # noqa: BLE001  the VAT note never blocks a КП
+        log.warning("kp vat lookup failed: %s", type(e).__name__)
+        return {}
+
+
+def _kp_adapter(build_kp: Any, catalog: Any = None) -> Any:
+    """Turn the agent's rows into KPItem and call build_kp of module D; return the PDF path.
+    With a catalog: each row also gets the VAT of its product card when it is known in time (card_vats)."""
     from app.kp.kp import KPItem  # noqa: PLC0415
 
     def call(items, client_name, payment_terms, delivery_term, valid_until, discount=None, customer=None,
              approved=False):
+        vats = card_vats(catalog, items)
         kp_items = [KPItem(article=i["article"], name=i["name"], quantity=int(i["quantity"]),
-                           unit_price=i["price"], note=i.get("note")) for i in items]
+                           unit_price=i["price"], note=i.get("note"),
+                           card_vat=vats.get(str(i.get("offer_id") or ""))) for i in items]
         res = build_kp(kp_items, client_name=client_name, payment_terms=payment_terms,
                        delivery_term=delivery_term, valid_until=valid_until, out_dir=KP_DIR,
                        price_date=catalog_price_date(CATALOG_PATH), discount=discount, customer=customer,

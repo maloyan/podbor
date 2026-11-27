@@ -310,6 +310,11 @@ class ProductPages:
         if status != 200:
             self._put(url, "offer", status, body, None, ts)
             return None
+        try:  # the VAT of the offer (hasVat, vatPercents of its product object) for the КП; never breaks a read
+            from app.pages.vat import VatCache  # noqa: PLC0415
+            VatCache(self.cache_path).store_page(url, body.decode("utf-8", "replace"))
+        except Exception as e:  # noqa: BLE001
+            log.info("pages: vat of %s not stored: %s", url, type(e).__name__)
         offer = parse_offer(body.decode("utf-8", "replace"), url)
         fam_url = offer.get("family_url")
         fam = parse_family(body.decode("utf-8", "replace")) if not fam_url else {}

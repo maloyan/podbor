@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script>var WEB_VERSION = "w17-20261127h1"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
+<meta name="robots" content="noindex, nofollow">
+<script>var WEB_VERSION = "w18-20261128a"; /* bump on every change of web/: brand.css, widget.js, widget.css, manager.js, mock.js load with ?v= */
   document.write('<link rel="stylesheet" href="brand.css?v=' + WEB_VERSION + '">');</script>
 <noscript><link rel="stylesheet" href="brand.css"></noscript>
 <title>Экран менеджера · Подбор · Софтлайн</title>
@@ -26,6 +27,8 @@
   .btn.ghost { background: transparent; color: var(--accent); }
   .btn.ghost:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
   .btn:disabled { opacity: 0.5; cursor: default; }
+  .demo-bar { background: var(--sl-black); color: #fff; font-size: 12.5px; padding: 7px 20px; }
+  .demo-bar b { font-weight: 600; }
   header.top { background: var(--surface); border-bottom: 1px solid var(--border); }
   .stat b, .offer .pr { font-weight: 700; }
   .top-in { display: flex; align-items: center; gap: 16px; padding: 4px 20px; flex-wrap: wrap; min-height: 60px; }
@@ -406,6 +409,7 @@
 </style>
 </head>
 <body>
+<div class="demo-bar" role="note"><b>Демо-прототип конкурса «ИИкузница»</b>. Не является сайтом store.softline.ru.</div>
 <header class="top">
   <div class="top-in">
     <div class="brand"><a class="sl-logo" href="./" aria-label="Софтлайн Решения, демо-стенд"><img src="img/softline-logo-400.png" width="400" height="88" alt="Софтлайн Решения"></a><div class="app">Подбор<small>экран менеджера</small></div></div>

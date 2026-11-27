@@ -43,7 +43,7 @@ def test_logo_and_honesty_line():
         t = _t(page)
         assert 'src="img/softline-logo-400.png"' in t and 'alt="Софтлайн Решения"' in t, page
     idx = _t("index.html")
-    assert "Демо-стенд хакатона ИИкузница." in idx
+    assert "<b>Демо-прототип конкурса «ИИкузница»</b>" in idx  # organizer's condition, task chat 2026-11-27 22:20
     assert "Не является сайтом store.softline.ru." in idx
     # wave 11: the feed date and the offer count come from /healthz, not from static text
     assert '<span id="feed-line">Каталог: фид Store</span>' in idx and '" от " + ru(c.feed_date)' in idx

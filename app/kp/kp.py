@@ -63,6 +63,9 @@ TAX_SENTENCE = "Цена указана с учетом всех налогов,
 # The draft does not know the VAT of a feed price: a small gray note under the four template lines says where the
 # price comes from.
 PRICE_SOURCE_SENTENCE = "Цены из каталога Store на {date}. НДС уточнит менеджер."
+# Every row has the VAT of its product card (app/pages/vat.py: hasVat, vatPercents): the note names it instead.
+PRICE_VAT_SENTENCE = "Цены из каталога Store на {date}. НДС по данным карточек товаров: {vat}."
+NO_VAT = "без НДС"
 SIGNER = ["Бондаренко Александр", "Директор департамента"]
 # Table geometry of the template (points): Артикул 63, Наименование 206.25, Кол-во 35.35, Цена 70.8, Сумма 71,
 # НДС 85.1. The article column grows to fit the longest article on one line; «Наименование» gives the room.
@@ -98,6 +101,7 @@ class KPItem:
     unit_price: Decimal
     vat_amount: Decimal | None = None
     note: str | None = None  # what one шт. means, for example «пакет на 50 ПК»
+    card_vat: tuple[bool, int] | None = None  # (hasVat, vatPercents) of the product card; None = unknown
 
 
 @dataclass
@@ -109,6 +113,8 @@ class KPLine:
     sum: Decimal
     vat_amount: Decimal | None
     note: str | None = None
+    vat_free: bool = False  # the product card says the price holds no VAT: the cell shows «без НДС»
+    vat_rate: int | None = None  # the card's VAT rate when vat_amount comes from the card
 
 
 @dataclass
@@ -186,7 +192,16 @@ def compute_lines(items: list[KPItem]) -> tuple[list[KPLine], Decimal, Decimal |
         unit = money(price)
         vat = None if it.vat_amount is None else money(Decimal(it.vat_amount))
         note = (getattr(it, "note", None) or "").strip() or None
-        lines.append(KPLine(it.article, it.name, it.quantity, unit, money(unit * it.quantity), vat, note))
+        line_sum = money(unit * it.quantity)
+        free, rate = False, None
+        card = getattr(it, "card_vat", None)
+        if vat is None and card is not None:
+            if card[0]:  # the price holds VAT at the card's rate: VAT = sum × p / (100 + p), half-up to kopecks
+                rate = int(card[1])
+                vat = money(line_sum * rate / (100 + rate))
+            else:
+                free, vat = True, Decimal("0.00")
+        lines.append(KPLine(it.article, it.name, it.quantity, unit, line_sum, vat, note, free, rate))
     total = sum((ln.sum for ln in lines), Decimal("0.00"))
     vat_total = None
     if all(ln.vat_amount is not None for ln in lines):
@@ -377,6 +392,26 @@ def build_kp(
     """
     lines, total, vat_total = compute_lines(items)
     disc = discount_rows(total, discount, lines)
+    if disc and any(ln.vat_rate is not None for ln in lines):
+        # a coupon changes the sums: a card VAT amount before the discount is not the VAT of the paid price
+        for ln in lines:
+            if ln.vat_rate is not None:
+                ln.vat_amount, ln.vat_rate = None, None
+        vat_total = None
+    all_free = vat_total is not None and all(ln.vat_free for ln in lines)
+    card_vat_note = None
+    if vat_total is not None and any(ln.vat_free or ln.vat_rate is not None for ln in lines):
+        if all_free:
+            card_vat_note = "не облагается"
+        else:
+            by_rate: dict[int, Decimal] = {}
+            for ln in lines:
+                if ln.vat_rate is not None:
+                    by_rate[ln.vat_rate] = by_rate.get(ln.vat_rate, Decimal("0.00")) + ln.vat_amount
+            parts = [f"в том числе НДС {r} %: {format_money(s)} руб." for r, s in sorted(by_rate.items())]
+            if any(ln.vat_free for ln in lines):
+                parts.append("остальные позиции без НДС")
+            card_vat_note = "; ".join(parts).replace("руб.;", "руб.,").rstrip(".")
     _register_fonts()
     issue = issue_date or today_msk()
     kp_id = f"KP-{issue:%Y%m%d}-{uuid.uuid4().hex[:6]}"
@@ -396,7 +431,9 @@ def build_kp(
     terms_style = ParagraphStyle("terms", fontName=FONT, fontSize=BODY, leading=12.5, leftIndent=43.1)
     src_style = ParagraphStyle("src", fontName=FONT, fontSize=7.2, leading=10, leftIndent=43.1, textColor=LIGHT_GRAY)
 
-    def vat_cell(v: Decimal | None):
+    def vat_cell(v: Decimal | None, free: bool = False):
+        if free:
+            return _p(NO_VAT, cell_r)
         return _p(format_money(v), cell_r) if v is not None else _p(MANAGER, vat_style)
 
     # the article column fits the longest article on one line; «Наименование» gives the room
@@ -410,14 +447,15 @@ def build_kp(
             note = ln.note if ln.note.startswith(f"{ln.quantity} шт.") else f"{ln.quantity} шт. ({ln.note})"
             name_cell.append(_p(note, note_style))
         rows.append([ln.article, name_cell, _p(str(ln.quantity), cell_c), _p(format_money(ln.unit_price), cell_r),
-                     _p(format_money(ln.sum), cell_r), vat_cell(ln.vat_amount)])
+                     _p(format_money(ln.sum), cell_r), vat_cell(ln.vat_amount, ln.vat_free)])
     rows.append(["", _p("Итого", bold_c), "", "", _p(format_money(total), bold_r),
+                 _p(NO_VAT, bold_r) if all_free else
                  _p(format_money(vat_total), bold_r) if vat_total is not None else _p(MANAGER, vat_style)])
     if disc:
         pct = Decimal(str(discount["percent"])).normalize()
         code = f" {discount['code']}" if discount.get("code") else ""
         rows.append(["", _p(f"Скидка {pct} % по купону{code}", cell), "", "",
-                     _p("-" + format_money(disc[0]), cell_r), _p(MANAGER, vat_style)])
+                     _p("-" + format_money(disc[0]), cell_r), _p(NO_VAT, cell_r) if all_free else _p(MANAGER, vat_style)])
         rows.append(["", _p("Итого со скидкой", bold_c), "", "", _p(format_money(disc[1]), bold_r), ""])
     grid_last = len(rows) - 1
 
@@ -434,6 +472,10 @@ def build_kp(
     gap = 57.5
     if vat_total is None:
         tail.append(_p(PRICE_SOURCE_SENTENCE.format(date=f"{(price_date or issue):%d.%m.%Y}"), src_style))
+        gap -= 10
+    elif card_vat_note:
+        tail.append(_p(PRICE_VAT_SENTENCE.format(date=f"{(price_date or issue):%d.%m.%Y}", vat=card_vat_note),
+                       src_style))
         gap -= 10
     tail += [Spacer(1, gap), SignBlock(TABLE_W, approved)]
     rows.append([tail, "", "", "", "", ""])

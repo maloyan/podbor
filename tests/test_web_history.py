@@ -47,4 +47,4 @@ def test_demo_script_selectors_unchanged():
 
 def test_version_tag_bumped_on_both_pages():
     tags = {re.search(r'WEB_VERSION = "([^"]+)"', _t(f)).group(1) for f in ("index.html", "manager.html")}
-    assert tags == {"w17-20261127h1"}
+    assert tags == {"w18-20261128a"}  # 2026-11-28: demo strip «Демо-прототип конкурса «ИИкузница»», noindex
