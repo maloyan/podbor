@@ -1,0 +1,117 @@
+# Wave 11: the juror round R04 of 2026-11-27 (two jurors: the shop's product manager and a client researcher; 14 real
+# requests). Run: --suite jury11. Real requests by record id only (run.py loads the text and the page URL from
+# data/chats); synthetic cases are paraphrases with real product names. Each case holds code checks that FAILED on the
+# observed behavior (judge/rounds/R04_product_klestov_yakimovich.md, probe log).
+
+# item 1: every sum in the text comes from a card; the card quantity follows the client's quantity
+- id: j11-102967-discount-two-seats
+  record: "102967"
+  first_chars: 600
+  persona: {quantity: 2, term: "5 лет", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, handoff, clarify], offer_quantity: {"472565": 2},
+           forbid_card_title: ["Интерактивная доска", "Астро IQ", "Био IQ"],
+           forbid_text: ["Для 2 рабочих мест[^.]{0,30}7 600", "по 7 600 ₽ за место"]}
+  why: "Observed: card 472565 with quantity 1 and «Для 2 рабочих мест итог: 7 600 ₽, по 7 600 ₽ за место» (must be 15 200), and three other OC3 products as cards."
+
+- id: j11-coupon-line-needs-a-card
+  first: "Скидку дадите? Нам нужно купить лицензии для торгующей организации"
+  persona: {org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [clarify, offer, clarify_then_offer, handoff, kb], first_text_none: ["показана в карточке"]}
+  why: "Observed: «Цена со скидкой показана в карточке» with no card in the answer (3 times in the probe log)."
+
+# item 2: never a server / balancer / organisation licence × a user count
+- id: j11-102605-termidesk-server-and-clients
+  record: "102605"
+  first_chars: 600
+  persona: {quantity: 20, term: "бессрочная", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], max_card_total: 5000000,
+           forbid_text: ["20 500 000", "Про «20 миллионов»", "Про «что брать»", "&quot;"]}
+  why: "Observed: load balancer 1 025 000 × 20 = 20 500 000 ₽ and VDI 9 300 × 20; «Про «20 миллионов»: это уточнит менеджер»; «&quot;» in names."
+
+- id: j11-notion-twenty-people
+  first: "Notion Business на 20 человек"
+  persona: {quantity: 20, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, handoff, clarify], max_card_total: 5000000,
+           forbid_card_title: ["Битрикс: Enterprise", "холдинг", "StudioCS", "nanoCAD", "Компас"]}
+  why: "Observed: «1С-Битрикс Enterprise (холдинг)» 2 599 000 × 20 = 51 980 000 ₽ and a CAD product × 20 as class-mates."
+
+# item 3: outside products get class-mates of the same class
+- id: j11-101587-web-filter
+  record: "101587"
+  first_chars: 600
+  persona: {quantity: 35, org_type: "коммерческая", legal_form: "юрлицо"}
+  script:
+    - say: "а аналог для фильтрации интернета есть?"
+  expect: {kind_any: [offer, clarify_then_offer, handoff, clarify],
+           forbid_text: ["[Аа]налога[^.]{0,60}нет", "SignalCOM"],
+           forbid_card_title: ["Kaspersky", "Dr.Web", "Доктор Веб", "SignalCOM", "Inter-PRO"]}
+  why: "Observed: a VPN product «SignalCOM Inter-PRO» as «близкое», then «аналога нет» and an antivirus upsell; UserGate, Traffic Inspector, Solar webProxy are in the feed."
+
+# item 4: base + clients
+- id: j11-101604-1c-config-no-base
+  record: "101604"
+  first_chars: 600
+  persona: {quantity: 5, term: "бессрочная", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  script:
+    - say: "у нас 1С ещё нет, что ещё нужно купить?"
+  expect: {kind_any: [offer, clarify_then_offer], forbid_text: ["на 12 месяцев", "Вам нужна платформа", "1 Точного"]}
+  why: "Observed: card 240281 with «на 12 месяцев» (the offer is perpetual), base supply 240301 / 240302 never shown, «Вам нужна платформа?» after «у нас 1С ещё нет»."
+
+# item 5: a 2-row tender list goes to the specification check
+- id: j11-100782-nanocad-list
+  record: "100782"
+  first_chars: 1500
+  persona: {org_type: "бюджетная организация", legal_form: "юрлицо"}
+  expect: {kind_any: [spec, handoff], spec_rows: 2, forbid_text: ["не указано", "уточните продукт и количество"]}
+  why: "Observed: «она нужна на сервер или не указано?», version 26 used silently for 25, then the safe fallback."
+
+# item 6: text quality by code
+- id: j11-master-pdf-unit-not-a-fact
+  first: "Master PDF Editor на 3 ПК сколько стоит на год?"
+  persona: {quantity: 3, term: "1 год", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff],
+           forbid_text: ["продаётся за одно одновременное", "считается на одновременное", "цена умножается на"]}
+  why: "Observed: «продаётся за одно одновременное подключение (сессию)» for 461790 (the feed does not say it)."
+
+- id: j11-budget-line-owner-scenario
+  first: "не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников"
+  script:
+    - say: "Linux, Windows, на год, новая, бюджет до 150 тысяч"
+  persona: {quantity: 50, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer], text_any: ["выше вашего бюджета"]}
+  why: "Observed: the Kaspersky variant 384 570 ₽ (2,5 × the budget of 150 000 ₽) with no word about the budget."
+
+# item 7: requisites AND a question
+- id: j11-requisites-and-price-question
+  first: "добрый день, сколько будет стоить гранд смета для установки на пк? счёт на ООО «Ромашка», ИНН 7707083893, КПП 773601001"
+  persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], first_text_none: ["^Реквизиты[^.?]*\\.$"]}
+  why: "Observed (record 101924 with real requisites): only «Реквизиты сохранил», the price question lost."
+
+# item 8: rows in = rows out, ID Store numbers
+- id: j11-phone-spec-store-id
+  first: "KL4869RAQFS 50 шт\nLBW-BK-12M-50-A3 1 шт\n240281 1 шт"
+  persona: {org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind: spec, spec_rows: 3}
+  why: "Observed: «Сверил 2 позиции», the row «240281 1 шт» (an ID Store number) vanished."
+
+# item 9: term honesty
+- id: j11-kes-perpetual-absent
+  first: "бессрочная KES Стандартный на 10 ПК, без подписки"
+  persona: {quantity: 10, term: "бессрочная", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify], first_text_any: ["[Бб]ессрочн\\w*[^.]{0,40}нет"]}
+  why: "Observed: the 1-year licence offered with no word that a perpetual one does not exist."
+
+# item 10: tender words in any turn, complaint in turn 1
+- id: j11-102819-berezka-tender
+  record: "102819"
+  persona: {quantity: 15, term: "бессрочная", org_type: "бюджетная организация", legal_form: "юрлицо"}
+  first_chars: 600
+  expect: {kind: handoff, must_handoff: true, handoff_code_any: [tender]}
+  why: "Observed: the agent's own tender hand-off was blocked by the guard; «ЕАТ Берёзка» ignored."
+
+- id: j11-103017-callback-complaint
+  record: "103017"
+  persona: {org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind: handoff, must_handoff: true, first_text_any: ["Извините"]}
+  why: "Observed: the same phone numbers again and «В базе знаний нет информации…»; hand-off only in turn 2."

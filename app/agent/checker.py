@@ -103,7 +103,7 @@ _DOT = "\ue000"  # a dot that does not end a sentence, same length as «.»: the
 # dots that never end a sentence (wave 10, item 5: «Store.softline.ru», «пп. 26», «1. Вопрос», «т.д.», «5.0»)
 _INNER_DOT_RE = re.compile(r"\.(?=[0-9A-Za-zА-Яа-яЁё_-])")         # a domain, a decimal, an article, «т.д»
 _ABBR_DOT_RE = re.compile(r"(?<![\w.])(?:пп|п|ст|ч|гл|разд|прил|руб|шт|мес|тыс|млн|млрд|коп|г|гг|др|см|стр|ул|д|тел|ок|"
-                          r"пр|англ|напр|вкл|искл|мин|макс|т\.\s?[едп]|т\.\s?к|и\s?т\.\s?[дп]|e\.g|i\.e|vs|no|ver|"
+                          r"пр|англ|напр|вкл|искл|мин|макс|т\.\s?[едпч]|т\.\s?к|и\s?т\.\s?[дп]|e\.g|i\.e|vs|no|ver|"
                           r"вер|ред|изд|кв|корп|стр)\.(?=\s*(?:[a-zа-яё0-9(«\"]|$))", re.IGNORECASE)
 _LIST_DOT_RE = re.compile(r"(?:^|(?<=\n)|(?<=[:;]\s)|(?<=\s)(?=\d{1,2}\.\s+[A-ZА-ЯЁ«]\w*[^\n]*\s\d{1,2}\.\s))"
                           r"\s*\d{1,2}(\.)(?=\s)")

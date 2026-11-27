@@ -284,7 +284,9 @@ async def test_prefetch_guess_that_finds_nothing_is_not_shown_to_the_model(tmp_p
     assert of(ev, "done")[0]["usage"]["calls"] == 0 and of(ev, "done")[0]["path"] == "fast_not_in_catalog"
     ev = await collect(agent, None, "Нужен Zzyzx Qwerty, как его оплатить картой?")
     assert of(ev, "done")[0]["usage"]["calls"] == 1
-    assert llm.kwargs[0].get("reasoning") is None  # nothing found: the model reasons as usual
+    # wave 11, item 12: every call uses the short default reasoning (REASONING_DEFAULT=low), not the model default;
+    # the old «None» expectation is stale
+    assert llm.kwargs[0].get("reasoning") == "low"
 
 
 async def test_prefetch_off_by_flag(tmp_path, monkeypatch):

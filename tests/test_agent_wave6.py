@@ -313,7 +313,10 @@ async def test_every_part_of_a_three_part_message_is_answered(tmp_path):
     agent, llm = make_agent(tmp_path, script)
     ev = await collect(agent, None, "сколько стоит каспер на 30? можно картой? ключ придет сразу?")
     a = answer(ev)
-    assert "ключ" in a["text"].lower() and "уточнит менеджер" in a["text"] and not compose.defects(a["text"])
+    # wave 11 (juror round R04): the line never quotes the client's fragment («Про «ключ придет сразу»: …»); it is one
+    # plain sentence, so the old check for «уточнит менеджер» is stale
+    assert "ключ" in a["text"].lower() and "ответит менеджер" in a["text"] and "Про «" not in a["text"] \
+        and not compose.defects(a["text"])
     ctx_msg = llm.seen[0][1]["content"]
     assert "несколько вопросов" in ctx_msg and "ключ придет сразу?" in ctx_msg
 

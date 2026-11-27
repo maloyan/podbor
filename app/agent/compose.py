@@ -31,7 +31,7 @@ _PROTECT_RE = re.compile(
     r"|(?<!\w)(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:ru|com|рф|org|net|io|digital)(?:/[^\s«»\"]*[^\s«»\".,;:!?)])?"
     r"|\d+(?:[.,]\d+)+",                              # 5.0, 1.8, 2 579,53
     re.IGNORECASE)
-_ABBR = ("т. е.", "т.е.", "т. д.", "т.д.", "т. п.", "т.п.", "и др.", "руб.", "шт.", "мес.", "г.", "гг.", "др.", "напр.",
+_ABBR = ("в т. ч.", "в т.ч.", "т. ч.", "т.ч.", "т. е.", "т.е.", "т. д.", "т.д.", "т. п.", "т.п.", "и др.", "руб.", "шт.", "мес.", "г.", "гг.", "др.", "напр.",
          "см.", "стр.", "ул.", "д.", "тел.", "коп.", "млн.", "тыс.", "ок.", "пр.", "англ.", "e.g.", "i.e.", "vs.",
          "пп.", "п.", "ст.", "ч.", "гл.", "разд.", "прил.", "вкл.", "млрд.")
 _LIST_RE = re.compile(r"^\s*(?:[•\-–—*]|\d{1,2}[.)])\s+")
@@ -59,7 +59,7 @@ def _protect(text: str) -> tuple[str, list[str]]:
     for a in _ABBR:  # an abbreviation's dot never ends a sentence
         out = re.sub(r"(?<![\w])" + re.escape(a) + r"(?=\s+[а-яёa-z0-9])", lambda m: sub(m), out)
     # «и т. п.)», «т. е.,»: a two-part abbreviation before a closing mark or a comma is one token (never «и т). П.»)
-    out = re.sub(r"(?<![\w])(?:т\.\s?[епд]\.|и\s+др\.)(?=[)\]»,;:])", lambda m: sub(m), out)
+    out = re.sub(r"(?<![\w])(?:т\.\s?[епдч]\.|и\s+др\.)(?=[)\]»,;:])", lambda m: sub(m), out)
     return out, spans
 
 
@@ -363,3 +363,57 @@ def drop_card_ref(text: str, has_cards: bool) -> str:
     if has_cards or not text or not _CARD_REF_ANY_RE.search(text):
         return text
     return drop_sentences(text, lambda x: bool(_CARD_REF_ANY_RE.search(x)))
+
+
+# ---------------------------------------------------------------- wave 11, item 6: text defects seen on the stand
+
+_NUM_START_RE = re.compile(r"^(\d{1,2})\s+(?=[A-ZА-ЯЁ«])")
+
+
+def fix_list_numbers(text: str) -> str:
+    """A list written as «1 Точного ответа нет. 2 По карточке …» (no dot, no line break) becomes «1. …\n2. …»; a lone
+    «1 » before a capital word at the start of the answer («1 КриптоПро CSP подходит») goes."""
+    sents = split(text or "")
+    if not sents:
+        return text
+    nums = [(_NUM_START_RE.match(s.text).group(1) if _NUM_START_RE.match(s.text) else None) for s in sents]
+    seq = [i for i, n in enumerate(nums) if n]
+    if len(seq) >= 2 and [int(nums[i]) for i in seq] == list(range(1, len(seq) + 1)):
+        out = []
+        for i, s in enumerate(sents):
+            if nums[i]:
+                out.append(Sent(_NUM_START_RE.sub(lambda m: m.group(1) + ". ", s.text, count=1), 1000 + i, True))
+            else:
+                out.append(Sent(s.text, (1000 + max(j for j in seq if j < i)) if any(j < i for j in seq) else s.line,
+                                s.list_item))
+        return join(out)
+    if len(seq) == 1 and nums[seq[0]] == "1":  # a lone «1 Dr.Web …» anywhere: a list of one, the number goes
+        i = seq[0]
+        sents[i] = Sent(_NUM_START_RE.sub("", sents[i].text, count=1), sents[i].line, sents[i].list_item)
+        return join(sents)
+    return text
+
+
+_HANDOFF_SENT_RE = re.compile(r"^\W*(?:я\s+)?переда(?:л|м|ю)\w*\s+(?:\w+\s+){0,3}(?:менеджер|оператор|специалист)",
+                              re.IGNORECASE)
+
+
+def one_handoff(text: str) -> str:
+    """At most one «Передал … менеджеру / оператору» sentence: the last one stays (the closing line)."""
+    sents = split(text or "")
+    idx = [i for i, s in enumerate(sents) if _HANDOFF_SENT_RE.match(_LIST_RE.sub("", s.text))]
+    if len(idx) < 2:
+        return text
+    drop = set(idx[:-1])
+    return join([s for i, s in enumerate(sents) if i not in drop])
+
+
+_ENTITY_RE = re.compile(r"&(?:quot|amp|apos|lt|gt|nbsp|laquo|raquo|ndash|mdash|#\d{1,5}|#x[0-9a-fA-F]{1,4});")
+
+
+def unescape(text: str) -> str:
+    """HTML entities of the feed («&quot;», «&amp;») never reach the client."""
+    if not text or "&" not in text:
+        return text
+    import html  # noqa: PLC0415
+    return _ENTITY_RE.sub(lambda m: html.unescape(m.group(0)), text)

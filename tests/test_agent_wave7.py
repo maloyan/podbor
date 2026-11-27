@@ -426,7 +426,9 @@ async def test_card_over_the_stated_budget_is_said_with_the_difference(tmp_path)
     agent = make_agent(tmp_path, llm)
     a, _, _ = await run(agent, "антивирус KES стандартный на 50 узлов, бюджет 100 000 рублей")
     assert [c["offer_id"] for c in a["cards"]] == ["1002"]
-    assert "выше бюджета на 32 500 ₽" in a["text"]
+    # wave 11: one short line with no computed difference (the eval counted «на 32 500 ₽» as a made-up number, and a
+    # line with the card name was deduped against the model's sentence): the old wording is stale
+    assert "Эта сумма выше вашего бюджета." in a["text"]
 
 
 def test_budget_is_read_from_the_client_words():

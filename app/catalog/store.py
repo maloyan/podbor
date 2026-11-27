@@ -54,7 +54,7 @@ class Catalog:
 
     def _line_hit(self, r, score: float = 0.0) -> LineHit:
         n_new, reg, plats = self._line_extra(r[0])
-        return LineHit(line_id=r[0], title=r[1], vendor=r[2], category_id=r[3], category_path=r[4] or "",
+        return LineHit(line_id=r[0], title=_ue(r[1]), vendor=r[2], category_id=r[3], category_path=r[4] or "",
                        n_offers=r[5], n_priced=r[6], n_available=r[7],
                        price_min=Decimal(r[8]) if r[8] else None, is_russian=bool(r[9]),
                        russian_source=r[10], russian_url=r[11], family_id=r[12], score=round(score, 3),
@@ -287,12 +287,12 @@ class Catalog:
 
     def _offer(self, r) -> Offer:
         return Offer(
-            id=r[0], line_id=r[1], name=r[2], display_name=r[3], article=r[4], vendor_code=r[5], vendor=r[6],
+            id=r[0], line_id=r[1], name=_ue(r[2]), display_name=_ue(r[3]), article=r[4], vendor_code=r[5], vendor=r[6],
             category_id=r[7], category_path=self._cat_path.get(r[7], ""), url=r[8],
             price=Decimal(r[9]) if r[9] else None, available=bool(r[10]), band_from=r[11], band_to=r[12],
             band_unit=r[13], qty_min=r[14], qty_max=r[15], price_unit=r[16], pack_size=r[17], edition=r[18],
             license_kind=r[19], term_months=r[20], org_type=r[21], delivery=r[22], product_type=r[23],
-            sales_notes=r[24], description=r[25], params=json.loads(r[26] or "{}"), is_russian=bool(r[27]),
+            sales_notes=r[24], description=_ue(r[25]), params=json.loads(r[26] or "{}"), is_russian=bool(r[27]),
             russian_source=r[28], russian_url=r[29], buyer=r[30], buyer_note=BUYER_NOTES.get(r[30]),
             support_level=r[31], support_months=r[32], purpose=r[33], arch=r[34], family_id=r[35],
             platforms=_platforms(r[2], r[25], json.loads(r[26] or "{}")),
@@ -308,7 +308,9 @@ class Catalog:
         if kind == "unknown":
             lu = self._line_unit(r[1])
             if lu[0] != "unknown":
-                kind, src = lu
+                # wave 11: the kind comes from OTHER offers of the line (or a vendor rule): kept for the code gates,
+                # but never stated to the client as a fact of this offer
+                kind, src = lu[0], "line"
         return {"unit_kind": kind, "unit_label": UNIT_LABEL[kind], "unit_source": src}
 
     def _title_of(self, line_id: str) -> str:
@@ -1054,7 +1056,7 @@ class Catalog:
         """Licence unit check (item 9): when one шт. counts an administrator seat or a session (or the unit is unknown
         and the client counted another unit), the client's number of PCs or people is not the quantity: no total,
         status ambiguous, split_slot «unit_count», candidates = the price of ONE unit, unit_question to ask."""
-        from .units import ASK_UNITS, UNIT_QUESTION, same_unit, unit_from_text
+        from .units import ASK_UNITS, SERVER_SIDE_UNITS, UNIT_QUESTION, same_unit, unit_from_text
         from .variants import priced
 
         o = res.offer
@@ -1064,9 +1066,17 @@ class Catalog:
         if not quantity or int(quantity) <= 1 or res.status not in ("exact", "no_price"):
             return res
         want = unit_from_text(quantity_unit) if quantity_unit else None
+        if quantity_unit and re.match(r"\s*(?:сервер|server)", quantity_unit, re.I):
+            want = "server"
         if want and same_unit(want, o.unit_kind):
             return res
-        block = o.unit_kind in ASK_UNITS or (o.unit_kind == "unknown" and want is not None)
+        if (o.unit_kind in SERVER_SIDE_UNITS and quantity_unit
+                and re.match(r"\s*(?:шт|штук|экз|комплект|копи|pcs)", quantity_unit, re.I)):
+            return res  # «Windows Server 2022 Standard — 4 шт»: the client counts the licences themselves
+        # wave 11 (records 102605, «Notion на 20 человек»): a server, core or site licence never takes a count of
+        # people, computers or «клиентских лицензий» as its quantity; only the client's count of THAT unit passes
+        block = o.unit_kind in ASK_UNITS or (o.unit_kind == "unknown" and want is not None) or \
+            o.unit_kind in SERVER_SIDE_UNITS
         if not block:
             return res
         one = priced(o, 1, 1 if o.unit_kind != "unknown" else None)
@@ -1845,12 +1855,11 @@ class Catalog:
 
     def outside_class(self, text: str, limit: int = 5, quantity: int | None = None) -> OutsideHit | None:
         """A product the client names that the catalog does NOT sell (outside.yaml: Tableau, Power BI, Zoom, Veeam,
-        Jira, ... about 100 names) -> its software class and the catalog's priced lines of that class: Russian vendors
-        first, then lines a new buyer can buy, then known suites, at most 2 per vendor, no add-on lines. Each line has
-        why = «не аналог, а продукты того же класса: <class>». None when the text names no such product, or when the
-        catalog holds it (its vendor, or a line whose title holds the product name)."""
-        from .needs import load_needs
-        from .outside import NOTE, class_rx, find_product, load_outside
+        Jira, ... about 100 names) -> its software class and the catalog's priced lines of that class (class_lines).
+        Each line has why = «не аналог, а продукты того же класса: <class>». None when the text names no such product,
+        or when the catalog holds it (its vendor, or a line whose title holds the product name). A class marked
+        «none» in outside.yaml returns no lines and note = its none_note («в каталоге нет продуктов этого класса»)."""
+        from .outside import NOTE, find_product, load_outside
 
         hit = find_product(text)
         if hit is None:
@@ -1864,7 +1873,35 @@ class Catalog:
             if ftoks and all(t in tt for t in ftoks):
                 return None
         cls = load_outside()["classes"][prod["class"]]
-        rx = class_rx(prod["class"])
+        from .units import unit_from_text
+
+        out = self.class_lines(prod["class"], quantity=quantity, limit=limit, client_unit=unit_from_text(text))
+        for h in out:
+            h.why = f"{NOTE}: {cls['title']}"
+        note = str(cls.get("none_note") or "в каталоге нет продуктов этого класса") if cls.get("none") else NOTE
+        return OutsideHit(product=prod["name"], vendor=prod.get("vendor"), matched=form, class_id=prod["class"],
+                          class_title=cls["title"], note=note, lines=out)
+
+    def class_lines(self, class_id: str, quantity: int | None = None, limit: int = 5,
+                    client_unit: str | None = None) -> list[LineHit]:
+        """The catalog's priced software lines of one outside class (outside.yaml), wave 11 rules:
+        - title_rx on the line title, cat_rx (optional) on its category path, exclude_rx (optional) on the title;
+        - software only (no hardware line), no add-on line;
+        - unit: a server, core or site licence is never a class-mate for a count of people or PCs (quantity > 1),
+          and its total is not computed; the client's own unit word (client_unit) must fit the line's unit when known;
+        - price band: a line whose lowest new price is above 20 × the median of the other candidates is dropped, and
+          a line whose total for the quantity is above 10 × the lowest total of the candidates is dropped;
+        - order: Russian vendors first, lines a new buyer can buy, known suites, more priced offers; 2 per vendor."""
+        from statistics import median
+
+        from .needs import load_needs
+        from .outside import cat_rx, class_rx, exclude_rx, load_outside
+        from .units import SERVER_SIDE_UNITS, same_unit
+
+        cls = load_outside()["classes"][class_id]
+        if cls.get("none"):
+            return []
+        rx, crx, xrx = class_rx(class_id), cat_rx(class_id), exclude_rx(class_id)
         need = next((n for n in load_needs() if n["id"] == cls.get("need")), None)
         need_cats = set(need["category_ids"]) if need else set()
         con = self._con()
@@ -1872,27 +1909,51 @@ class Catalog:
         if rows is None:
             rows = con.execute(f"SELECT {_LINE_COLS} FROM lines WHERE n_priced>0").fetchall()
             self._priced_lines = rows
-        cand = [r for r in rows if rx.search(r[1])]
-        if need_cats:
+        hw = self.__dict__.get("_hw_lines")
+        if hw is None:
+            hw = {r[0] for r in con.execute("SELECT line_id FROM lines WHERE product_type='hardware'")}
+            self._hw_lines = hw
+        cand = [r for r in rows if r[0] not in hw and rx.search(r[1]) and (crx is None or crx.search(r[4] or ""))
+                and not (xrx is not None and xrx.search(r[1]))]
+        if need_cats and not crx:
             in_need = [r for r in cand if con.execute(
                 f"SELECT 1 FROM line_categories WHERE line_id=? AND category_id IN ({','.join('?' * len(need_cats))}) LIMIT 1",
                 (r[0], *need_cats)).fetchone()]
             cand = in_need if len(in_need) >= min(limit, 2) else cand
         hits = [self._line_hit(r) for r in cand]
         hits = [h for h in hits if not h.is_addon]
+        multi = bool(quantity) and int(quantity) > 1
+        if multi:
+            hits = [h for h in hits if h.unit_kind not in SERVER_SIDE_UNITS]
+        if client_unit:
+            hits = [h for h in hits if h.unit_kind in ("", "unknown") or same_unit(client_unit, h.unit_kind)
+                    or {client_unit, h.unit_kind} <= {"user", "workstation", "device", "node", "mailbox"}]
+        self._price_new(hits, None, None)
+        prices = [h.price_min for h in hits if h.price_min]
+        if len(prices) >= 3:
+            med = Decimal(str(median(prices)))
+            hits = [h for h in hits if h.price_min is None or h.price_min <= med * 20]
         hits.sort(key=lambda h: (not h.is_russian, h.n_priced_new == 0, -_known_bonus(h.title, h.vendor), -h.n_priced))
         out, per_vendor = [], {}
         for h in hits:
             if per_vendor.get(h.vendor, 0) >= 2:
                 continue
             per_vendor[h.vendor] = per_vendor.get(h.vendor, 0) + 1
-            h.why = f"{NOTE}: {cls['title']}"
             out.append(h)
-            if len(out) >= limit:
+            if len(out) >= limit + 3:
                 break
-        self._price_new(out, quantity, None)
-        return OutsideHit(product=prod["name"], vendor=prod.get("vendor"), matched=form, class_id=prod["class"],
-                          class_title=cls["title"], note=NOTE, lines=out)
+        out = out[:limit]
+        shown = [h.price_min for h in out if h.price_min]
+        if len(shown) >= 3:  # the same band on the lines that are shown (one line never 20 × the others)
+            med = Decimal(str(median(shown)))
+            out = [h for h in out if h.price_min is None or h.price_min <= med * 20]
+        if quantity:
+            self._price_new(out, quantity, None)
+            tots = [h.price_for_quantity for h in out if h.price_for_quantity]
+            if tots:
+                low = min(tots)
+                out = [h for h in out if h.price_for_quantity is None or h.price_for_quantity <= low * 10]
+        return out[:limit]
 
     def need_categories(self, text: str) -> list[NeedHit]:
         from .needs import match_needs
@@ -1901,6 +1962,20 @@ class Catalog:
 
 
 # ---------- helpers ----------
+def _ue(s):
+    """HTML entities of an old catalog file decoded on read (wave 11; the ingest decodes them since wave 11)."""
+    if not s or "&" not in s:
+        return s
+    import html  # noqa: PLC0415
+
+    for _ in range(3):
+        u = html.unescape(s)
+        if u == s:
+            break
+        s = u
+    return s
+
+
 _RANGE = re.compile(r"(\d{1,5})\s*(?:-|–|—|до)\s*(\d{1,5})\s*(?:шт|мест|рабоч|компьютер|пк|пользовател|сотрудник|устройств|узл|ящик|человек|лиценз)", re.I)
 _CONSOLE = re.compile(r"центр\w* управлени|консол\w* управлени|security center", re.I)
 _EDU = re.compile(r"школ|гимнази|лице[йя]|колледж|техникум|вуз|университет|институт|академи|образоват|учебн|детск\w* сад", re.I)

@@ -5,36 +5,43 @@
 # classes: title (client words), title_rx (regex on the catalog line title + category path), category_ids (optional,
 #   restrict the lines to these categories), need (optional need id of needs.yaml whose categories also count).
 classes:
-  bi: {title: "BI и аналитика данных", title_rx: "\\bbi\\b|datalens|loginom|analytics plus|zoho analytics|dashboards|visiology|форсайт|polymatica|luxms|аналитическ\\w* платформ|бизнес-аналит"}
-  rpa: {title: "Роботизация процессов (RPA)", title_rx: "\\brpa\\b|роботизац|программн\\w* робот|primo|pix robotics|sherpa"}
-  virt: {title: "Виртуализация", need: virtualization, title_rx: "виртуализ|zvirt|брест|vmmanager|space vm|ровер|basis|гипервизор|hypervisor|virtual"}
-  vdi: {title: "Виртуальные рабочие столы (VDI)", title_rx: "termidesk|vdi|виртуальн\\w* рабоч|horizon|getmobit"}
-  backup: {title: "Резервное копирование", need: backup, title_rx: "бэкап|backup|резервн|rubackup|bacula"}
-  cad: {title: "САПР и проектирование", need: sapr, title_rx: "cad|компас|сапр|bim|renga|t-flex|проектир|nanocad"}
-  office: {title: "Офисный пакет", need: office_suite, title_rx: "офис|office|р7|workspace|360 для бизнеса|тариф"}
-  mail: {title: "Почтовый сервер", need: mail_server, title_rx: "почт|mail|communigate|mdaemon|rupost|exchange"}
-  vks: {title: "Видеоконференции", need: vks, title_rx: "толк|trueconf|вкс|видеоконф|конференц|webinar|вебинар|ктолк|mts link|мтс линк|express|dion"}
-  messenger: {title: "Корпоративный мессенджер", title_rx: "мессенджер|messenger|express|пачка|compass|dion|чат"}
-  remote: {title: "Удалённый доступ", need: remote_access, title_rx: "удал[её]нн|remote|anydesk|rudesktop|ассистент|rms|радмин|radmin"}
-  vpn: {title: "VPN и защита каналов", need: vpn, title_rx: "vpn|континент|vipnet|криптошлюз|ngate|с-терра|застава"}
-  firewall: {title: "Межсетевой экран (NGFW)", need: firewall, title_rx: "ngfw|межсетев|usergate|firewall|ideco|traffic inspector|континент"}
-  dlp: {title: "Защита от утечек (DLP)", need: dlp, title_rx: "dlp|утечк|searchinform|контур информационной|infowatch|staffcop|solar dozor|zecurion"}
-  siem: {title: "SIEM и мониторинг событий ИБ", title_rx: "siem|kuma|maxpatrol|событи\\w* (?:иб|безопасн)|security information|ankey|komrad"}
-  antivirus: {title: "Антивирус для компании", need: endpoint_av, title_rx: "антивирус|endpoint|комплексная защита|security|защита рабоч"}
-  graphics: {title: "Графика и дизайн", need: graphics, title_rx: "графич|дизайн|photo|фото|illustr|vector|вектор|paint|draw|design|pixso|movavi"}
-  video: {title: "Видео и аудио монтаж", need: video, title_rx: "видео|video|монтаж|audio|аудио"}
-  dbms: {title: "СУБД", need: dbms, title_rx: "субд|postgres|tantor|jatoba|ред база|database|sql|линтер|pangolin"}
-  os: {title: "Операционная система", need: os, title_rx: "linux|астра|astra|ред ос|альт|рос[аы]|alt |операционн"}
-  crm: {title: "CRM", need: crm_erp, title_rx: "crm|срм|битрикс|мегаплан|amo|клиент|продаж"}
-  erp: {title: "ERP и учёт", need: accounting, title_rx: "1с|erp|учет|учёт|бухгалт|склад|кадр|галактика"}
-  project: {title: "Управление проектами и задачами", title_rx: "проект|project|задач|task|kaiten|yougile|weeek|аспро|planfix|битрикс|projecto|канбан|kanban"}
-  itsm: {title: "Service desk и ИТ-сервис", need: itsm, title_rx: "service ?desk|servicedesk|хелпдеск|helpdesk|itsm|заявк|okdesk|naumen|simpleone"}
-  edms: {title: "Документооборот (СЭД)", need: sed, title_rx: "сэд|документооборот|directum|docsvision|тезис|ecm|logicaldoc|дело"}
-  pdf: {title: "PDF и распознавание", need: pdf_text, title_rx: "pdf|finereader|ocr|распозн|contentreader|акробат|acrobat"}
-  ide: {title: "Средства разработки", need: dev_tools, title_rx: "studio|ide|developer|разработ|delphi|embarcadero|jetbrains|devexpress|gitflic"}
-  monitoring: {title: "Мониторинг сети и серверов", need: network_monitoring, title_rx: "мониторинг|monitor|zabbix|prtg|opmanager|сетев"}
-  esign: {title: "Электронная подпись и криптозащита", need: crypto_signature, title_rx: "криптопро|csp|подпис|эцп|рутокен|jacarta|vipnet"}
-  cloud_storage: {title: "Облачное хранилище и совместная работа", title_rx: "диск|disk|drive|облачн\\w* хранил|nextcloud|360 для бизнеса|workspace|файлообмен"}
+  # wave 11: every class checked against the category tree of the feed (2026-11-25). Keys: cat_rx = regex on the
+  # category path of the line (required when set); exclude_rx = regex on the line title of lines that are
+  # never class-mates (add-ons, CMS editions, CAD, books); none = the catalog holds no priced product of this class,
+  # none_note = the client's sentence. Test: tests/test_wave11_catalog.py (2+ priced lines per class or none).
+  bi: {title: "BI и аналитика данных", cat_rx: "Управление бизнесом|Аналитическ|Программы для программирования", title_rx: "\\bbi\\b|datalens|loginom|analytics plus|zoho analytics|dashboards|visiology|форсайт|polymatica|luxms|аналитическ\\w* платформ|бизнес-аналит", exclude_rx: "servicedesk|msp"}
+  rpa: {title: "Роботизация процессов (RPA)", none: true, none_note: "Программных роботов (RPA) в каталоге магазина нет.", title_rx: "\\brpa\\b|роботизац|программн\\w* робот|primo rpa|pix robotics|sherpa rpa"}
+  virt: {title: "Виртуализация", need: virtualization, cat_rx: "виртуализ|Системные программы", title_rx: "виртуализ|zvirt|брест|vmmanager|space vm|ровер|basis|гипервизор|hypervisor|virtual", exclude_rx: "null modem|serial|com port"}
+  vdi: {title: "Виртуальные рабочие столы (VDI)", cat_rx: "виртуализ|удаленного доступа|Системы автоматизации", title_rx: "termidesk|термидеск|\\bvdi\\b|виртуальн\\w* рабоч|getmobit", exclude_rx: "балансировщик|техподдержк"}
+  backup: {title: "Резервное копирование", need: backup, cat_rx: "резервного копирования|восстановления данных", title_rx: "бэкап|backup|резервн|rubackup|bacula"}
+  cad: {title: "САПР и проектирование", need: sapr, cat_rx: "САПР", title_rx: "cad|компас|сапр|bim|renga|t-flex|проектир|nanocad", exclude_rx: "^modplus|учебн"}
+  office: {title: "Офисный пакет", need: office_suite, cat_rx: "Офисные программы", title_rx: "офис|office|р7|workspace|360 для бизнеса|тариф"}
+  mail: {title: "Почтовый сервер", need: mail_server, cat_rx: "Серверное ПО|Почтов|Офисные программы", title_rx: "почт|mail|communigate|mdaemon|rupost|exchange", exclude_rx: "contacts for|gmail"}
+  vks: {title: "Видеоконференции", need: vks, title_rx: "толк|trueconf|вкс|видеоконф|конференц|webinar|вебинар|ктолк|mts link|мтс линк|express|dion", exclude_rx: "studio|электронн\\w* курс"}
+  messenger: {title: "Корпоративный мессенджер", cat_rx: "онлайн общения|Коммуникац|SaaS|Офисные программы|Сеть и интернет", title_rx: "мессенджер|messenger|express|пачка|compass|dion|\\bчат\\b", exclude_rx: "studio|smartapps"}
+  remote: {title: "Удалённый доступ", need: remote_access, cat_rx: "удаленного доступа|Сетевые утилиты", title_rx: "удал[её]нн|remote|anydesk|rudesktop|ассистент|rms|радмин|radmin|litemanager|joint|эликонт"}
+  vpn: {title: "VPN и защита каналов", need: vpn, cat_rx: "Антивирусы и безопасность", title_rx: "vpn|континент|vipnet|криптошлюз|ngate|с-терра|застава", exclude_rx: "криптоарм"}
+  webfilter: {title: "Контроль и фильтрация интернета (прокси, интернет-шлюз)", cat_rx: "Антивирусы и безопасность", title_rx: "traffic inspector|netpolice|usergate|ideco|webproxy|интернет-шлюз|skydns|контент\\w*[ -]фильтр", exclude_rx: "kaspersky|anti-?virus|антивирус|security для"}
+  firewall: {title: "Межсетевой экран (NGFW)", need: firewall, cat_rx: "Антивирусы и безопасность", title_rx: "ngfw|межсетев|usergate|firewall|ideco|traffic inspector|континент", exclude_rx: "kaspersky|антивирус"}
+  dlp: {title: "Защита от утечек (DLP)", need: dlp, cat_rx: "Антивирусы и безопасность", title_rx: "dlp|утечк|searchinform|контур информационной|infowatch|staffcop|solar dozor|zecurion|lanagent|контрол\\w* персонал"}
+  siem: {title: "SIEM и мониторинг событий ИБ", none: true, none_note: "Систем SIEM с ценой в каталоге магазина нет.", title_rx: "\\bsiem\\b|\\bkuma\\b|maxpatrol siem|security information|ankey siem|komrad"}
+  antivirus: {title: "Антивирус для компании", need: endpoint_av, cat_rx: "Антивирусы и безопасность", title_rx: "антивирус|endpoint|комплексная защита|security|защита рабоч", exclude_rx: "для дома|медиапакет"}
+  graphics: {title: "Графика и дизайн", need: graphics, cat_rx: "графики и дизайна|САПР и ГИС / Программы для дизайна", title_rx: "графич|дизайн|photo|фото|illustr|vector|вектор|paint|draw|design|pixso|movavi"}
+  video: {title: "Видео и аудио монтаж", need: video, cat_rx: "Мультимедиа", title_rx: "видео|video|монтаж|audio|аудио"}
+  dbms: {title: "СУБД", need: dbms, cat_rx: "баз\\w* данных", title_rx: "субд|postgres|tantor|jatoba|ред база|database|sql|линтер|pangolin"}
+  os: {title: "Операционная система", need: os, cat_rx: "Операционные системы", title_rx: "linux|астра|astra|ред ос|альт|рос[аы]|alt |операционн"}
+  crm: {title: "CRM", need: crm_erp, cat_rx: "Управление бизнесом|создания сайтов", title_rx: "\\bcrm\\b|срм|битрикс24|мегаплан|\\bamo", exclude_rx: "1с-битри[кc]с?:"}
+  erp: {title: "ERP и учёт", need: accounting, cat_rx: "Управление бизнесом|Бухгалтерия", title_rx: "\\b1с\\b|\\berp\\b|\\bучет|\\bучёт|бухгалт|склад|кадр|галактика", exclude_rx: "1с-битри|учет программн|учет посетител"}
+  project: {title: "Управление проектами и задачами", cat_rx: "Управление бизнесом|Офисные программы|создания сайтов", title_rx: "проект|project|задач|kaiten|yougile|weeek|аспро|planfix|битрикс24|projecto|канбан|kanban", exclude_rx: "1с-битри[кc]с?:|холдинг|финанс|studiocs|сапр"}
+  # Notion, Confluence, Evernote: notes, wiki and team workspaces (wave 11: never a CMS for holdings or a CAD)
+  wiki: {title: "Заметки, вики и совместная работа", cat_rx: "Офисные программы|Управление бизнесом|создания сайтов", title_rx: "битрикс24|яндекс 360|vk workspace|проекты vk|kaiten|weeek|projecto|teamly|yonote|совместн\\w* работ", exclude_rx: "1с-битри[кc]с?:|холдинг|предоставление доступа"}
+  itsm: {title: "Service desk и ИТ-сервис", need: itsm, cat_rx: "Управление бизнесом", title_rx: "service ?desk|servicedesk|хелпдеск|helpdesk|itsm|okdesk|naumen|simpleone", exclude_rx: "analytics"}
+  edms: {title: "Документооборот (СЭД)", need: sed, cat_rx: "Управление бизнесом|документооборот", title_rx: "сэд|документооборот|directum|docsvision|тезис|\\becm\\b|logicaldoc", exclude_rx: "пакет\\w* сертификац"}
+  pdf: {title: "PDF и распознавание", need: pdf_text, cat_rx: "работы с текстом", title_rx: "pdf|finereader|ocr|распозн|contentreader|акробат|acrobat", exclude_rx: "extract|split"}
+  ide: {title: "Средства разработки", need: dev_tools, cat_rx: "программирования", title_rx: "studio|\\bide\\b|developer|разработ|delphi|embarcadero|jetbrains|devexpress|gitflic"}
+  monitoring: {title: "Мониторинг сети и серверов", need: network_monitoring, cat_rx: "Сеть и интернет|Системные программы", title_rx: "мониторинг|monitor|zabbix|prtg|opmanager", exclude_rx: "voip|usb|serial|port monitor"}
+  esign: {title: "Электронная подпись и криптозащита", need: crypto_signature, cat_rx: "Антивирусы и безопасность", title_rx: "криптопро|csp|подпис|эцп|рутокен|jacarta|vipnet"}
+  cloud_storage: {title: "Облачное хранилище и совместная работа", cat_rx: "Офисные программы|SaaS|файлами", title_rx: "диск|disk|drive|облачн\\w* хранил|nextcloud|360 для бизнеса|workspace|файлообмен", exclude_rx: "дисков\\w* (?:подсистем|пространств)|резервн|предоставление доступа"}
 products:
   - {name: Tableau, forms: [tableau, табло], vendor: Salesforce, class: bi}
   - {name: Power BI, forms: [power bi, powerbi, пауэр би], vendor: Microsoft, class: bi}
@@ -120,11 +127,11 @@ products:
   - {name: SAP ERP, forms: [sap erp, sap s/4hana, s/4hana, sap], vendor: SAP, class: erp}
   - {name: Oracle NetSuite, forms: [netsuite], vendor: Oracle, class: erp}
   - {name: Jira, forms: [jira, джира], vendor: Atlassian, class: project}
-  - {name: Confluence, forms: [confluence, конфлюенс], vendor: Atlassian, class: project}
+  - {name: Confluence, forms: [confluence, конфлюенс], vendor: Atlassian, class: wiki}
   - {name: Trello, forms: [trello, трелло], vendor: Atlassian, class: project}
   - {name: Asana, forms: [asana, асана], vendor: Asana, class: project}
   - {name: Monday, forms: [monday.com], vendor: monday.com, class: project}
-  - {name: Notion, forms: [notion, ноушн], vendor: Notion, class: project}
+  - {name: Notion, forms: [notion, ноушн, ноушен], vendor: Notion, class: wiki}
   - {name: Microsoft Project, forms: [ms project, microsoft project], vendor: Microsoft, class: project}
   - {name: ServiceNow, forms: [servicenow], vendor: ServiceNow, class: itsm}
   - {name: SharePoint, forms: [sharepoint, шарепоинт], vendor: Microsoft, class: edms}
@@ -137,3 +144,14 @@ products:
   - {name: Dropbox, forms: [dropbox, дропбокс], vendor: Dropbox, class: cloud_storage}
   - {name: Box, forms: [box.com], vendor: Box, class: cloud_storage}
   - {name: OneDrive, forms: [onedrive], vendor: Microsoft, class: cloud_storage}
+  - {name: Evernote, forms: [evernote, эверноут], vendor: Evernote, class: wiki}
+  - {name: Miro, forms: [miro, миро], vendor: Miro, class: wiki}
+  # internet access control and web filtering (record 101587: the feed has no «Интернет Контроль Сервер»)
+  - {name: Интернет Контроль Сервер, forms: [интернет контроль сервер, internet control server, интернет-контроль сервер, ИКС сервер], vendor: А-Реал Консалтинг, class: webfilter}
+  - {name: Kerio Control, forms: [kerio control, керио контрол], vendor: GFI, class: webfilter}
+  - {name: Squid, forms: [squid], vendor: Squid, class: webfilter}
+  - {name: Websense, forms: [websense], vendor: Forcepoint, class: webfilter}
+  - {name: Citrix Virtual Apps, forms: [citrix virtual apps, citrix daas], vendor: Citrix, class: vdi}
+  - {name: VMware Horizon, forms: [vmware horizon, horizon view], vendor: VMware, class: vdi}
+  - {name: Adobe Acrobat, forms: [adobe acrobat, acrobat pro, акробат], vendor: Adobe, class: pdf}
+  - {name: PDF-XChange, forms: [pdf-xchange, pdf xchange, pdfxchange], vendor: Tracker Software, class: pdf}

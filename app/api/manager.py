@@ -179,9 +179,24 @@ def fix_summary(summary: str | None, messages: list[dict]) -> str | None:
     return summary.replace(NO_TASK, "«" + first[:200] + "» (первое сообщение клиента)", 1)
 
 
+# the stats group of a reason code (wave 11, item 11d): «нет в фиде» is a product the shop may sell but the price
+# feed does not hold; the manager works it like «нет цены» (ask the vendor for the price)
+CODE_GROUP = {"no_price": "price", "not_in_feed": "price", "not_in_catalog": "catalog", "special_terms": "terms",
+              "tender": "terms", "documents": "terms", "client_request": "client", "low_confidence": "check",
+              "checker_fallback": "check", "model_unavailable": "check"}
+
+
+def code_label(code: str | None) -> str:
+    from app.agent.policy import HANDOFF_LABELS  # noqa: PLC0415
+    return HANDOFF_LABELS.get(code or "", HANDOFF_LABELS["low_confidence"]) if code else ""
+
+
 def _low_conf(row: dict) -> dict:
     if row.get("handoff_code") in LOW_CODES and row.get("status") == "handoff":
         row["confidence"] = "low"
+    if row.get("handoff_code"):
+        row["handoff_label"] = code_label(row["handoff_code"])
+        row["handoff_group"] = CODE_GROUP.get(row["handoff_code"], "check")
     return row
 
 

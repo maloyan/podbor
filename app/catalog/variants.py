@@ -140,6 +140,14 @@ def _distinct(offers: list[Offer], dim: str) -> list:
     return vals
 
 
+NONE_OPTION_VALUES = {"", "не указано", "не определено", "unknown", "другое или отсутствует", "none", "null"}
+
+
+def none_value(v) -> bool:
+    """True for a value that says nothing (None, «не указано», «не определено», «unknown», empty)."""
+    return v is None or str(v).strip().lower() in NONE_OPTION_VALUES
+
+
 def value_text(dim: str, v) -> str:
     """A dimension value in client words."""
     if v is None:
@@ -609,7 +617,8 @@ def _candidates(rem: list[Offer], fits: dict, dim: str | None, limit: int = 4) -
 
 def _ambiguous(rem: list[Offer], fits: dict, q_eff, note: str, open_slots: list[str]) -> PickResult:
     split = open_slots[0]
-    vals = _distinct(rem, split)
+    # wave 11 (record 100782): «не указано», «не определено», «unknown» and empty values are never a choice option
+    vals = [v for v in _distinct(rem, split) if not none_value(v)]
     return PickResult(status="ambiguous", quantity=q_eff, open_slots=open_slots,
                       nearest={d: _distinct(rem, d) for d in open_slots},
                       split_slot=split, split_values=[value_text(split, v) for v in vals][:6],

@@ -28,9 +28,11 @@ from app.agent.ports import as_dict
 
 MAX_ROWS = 40
 CLIENT_CHARS = 60
-STATUSES = ("exact", "check", "needs_unit", "no_price", "not_found")
+STATUSES = ("exact", "check", "needs_unit", "no_price", "not_found", "unparsed")
+# «unparsed» (wave 11, item 8): a line of the list that the parser could not read as a product row. Rows in = rows out:
+# it stays in the table with this status and goes to the manager, never vanishes.
 STATUS_LABELS = {"exact": "точно", "check": "проверьте", "needs_unit": "уточните единицу",
-                 "no_price": "цена по запросу", "not_found": "нет в каталоге"}
+                 "no_price": "цена по запросу", "not_found": "нет в каталоге", "unparsed": "не разобрано"}
 KP_BUTTON = "Сделать КП на точные позиции"
 CLARIFY_BUTTON = "Уточнить позиции «проверьте»"
 MANAGER_BUTTON = "Позвать оператора"  # app/agent/policy.py OPERATOR_BUTTON: the widget calls the operator at once
@@ -72,6 +74,19 @@ ROW_ABBR = [(re.compile(r"(?<![\w])(?:рс|арм)(?![\w])", re.I), "рабоч�
 HOME_RE = re.compile(r"для\s+дома(?!\s+и\s+бизнеса)|\bhome\b(?!\s*(?:&|and)\s*business)|домашн\w*|"
                      r"для\s+физическ\w*|физическ\w+\s+лиц|персональн\w*|для\s+семьи|\bpersonal\b|\bfamily\b|"
                      r"для\s+учеб\w*\s+и\s+дома|для\s+дома\s+и\s+учеб\w*", re.IGNORECASE)
+# a bare ID Store number that opens a list row and is followed by a count (wave 11, item 8: «240281 1 шт»); never a year
+BARE_ID_RE = re.compile(r"^\s*(?!(?:19|20)\d\d\b)(\d{4,7})(?=\s*(?:[-–—:x×х]\s*)?\d{1,5}\s*(?:шт|штук|лиц|экз|pcs)?\.?\s*$)",
+                        re.IGNORECASE)
+# the tender wording around a product name (record 100782): «право на использование программы для ЭВМ …
+# (основной модуль)» is not the product name
+RIGHTS_RE = re.compile(r"(?:неисключительн\w+\s+)?прав\w*\s+на\s+использовани\w*(?:\s+программ\w*(?:\s+для\s+эвм)?)?|"
+                       r"\(?\s*основн\w*\s+модул\w*\s*\)?|программ\w*\s+для\s+эвм", re.IGNORECASE)
+# «КП на:», «нужно КП на 2 продукта», «прошу КП на следующие позиции»: the lines after it are rows even with no count
+KP_LIST_RE = re.compile(r"\bкп\s+на\s*(?::|\d+\s+(?:продукт|позици|наименовани)|следующ|эти|список)|"
+                        r"коммерческ\w+\s+предложени\w+\s+на\s*(?::|следующ)", re.IGNORECASE)
+FREE_LINE_RE = re.compile(r"здравств|добр\w+\s+(?:день|утро|вечер)|спасиб|пожалуйст|прошу|подскаж|сообщ|"
+                          r"\bнужн\w*\s+кп|\bкп\b|итого|оплат|доставк|срок\s+постав|с\s+уважени|"
+                          r"\bдо\s+\d|\?\s*$|:\s*$", re.IGNORECASE)
 PRIVATE_LIST_RE = re.compile(r"физ\.?\s*лиц|физлиц|частн\w+\s+лиц|для\s+себя|домашн\w+\s+(?:пк|компьютер)", re.I)
 
 
@@ -162,6 +177,10 @@ def parse_row(line: str) -> dict:
     else:
         arts = _articles(body)
         article = arts[0] if arts else None
+        if article is None:
+            m_id = BARE_ID_RE.match(body)
+            if m_id:  # «240281 1 шт»: an ID Store number of a list row (the lookup checks that it is an offer id)
+                article = m_id.group(1)
         text_for_slots = body
     term = _term(text_for_slots)
     kind = "renewal" if RENEW_RE.search(text_for_slots) else None
@@ -171,6 +190,7 @@ def parse_row(line: str) -> dict:
         name = name.replace(article, " ")
         name = ID_STORE_RE.sub(" ", name) if article.startswith("ID Store") else name
     name = ARTICLE_WORD_RE.sub(" ", name)
+    name = RIGHTS_RE.sub(" ", name).replace("«", " ").replace("»", " ")
     if qty is None:
         q, unit, span = _qty(_strip_terms(name))
         stripped = _strip_terms(name)
@@ -267,12 +287,64 @@ def _inline_items(text: str) -> tuple[list[dict], str] | None:
     return (rows, " ".join(free)) if len(rows) >= 3 else None
 
 
+def _product_line(seg: str) -> bool:
+    """A line under «КП на:» that names a product with no count: letters, at most 12 words, not a request sentence."""
+    t = BULLET_RE.sub("", seg.strip())
+    return bool(re.search(r"[A-Za-zА-Яа-яЁё]{3,}", t)) and len(t.split()) <= 12 and not FREE_LINE_RE.search(t)
+
+
+def _lost_row(seg: str, inside: bool) -> bool:
+    """A non-row line after the first row is a lost row (status «unparsed») when it sits between two rows, or opens
+    with a list marker, or holds a number next to words; a request sentence or a sign-off is free text."""
+    t = seg.strip()
+    if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", t) or FREE_LINE_RE.search(t) or len(t.split()) > 14:
+        return False
+    return inside or bool(BULLET_RE.match(t)) or bool(re.search(r"\d", t) and re.search(r"[A-Za-zА-Яа-яЁё]{3,}", t))
+
+
+NUM_MARK_RE = re.compile(r"(?:(?<=\s)|^)(\d{1,2})[.)](?=\s)")
+
+
+def _numbered_items(text: str) -> tuple[list[dict], str] | None:
+    """A numbered list typed on one line («1)\t… 2)\t…», record 100782): 2+ markers 1, 2, … in order; each piece
+    names a product and holds a count, a term or an article, or the message asks «КП на …». (rows, free text) or
+    None."""
+    marks = [m for m in NUM_MARK_RE.finditer(text)]
+    run: list[re.Match] = []
+    for m in marks:
+        if int(m.group(1)) == len(run) + 1:
+            run.append(m)
+    if len(run) < 2:
+        return None
+    head = text[:run[0].start()]
+    pieces = [text[a.end(): b.start()] for a, b in zip(run, run[1:])] + [text[run[-1].end():]]
+    tail = ""
+    m_end = re.search(r"[.!?](?=\s+\S)", pieces[-1])
+    if m_end:  # the last row ends at its first sentence end; the rest is the client's free text
+        pieces[-1], tail = pieces[-1][:m_end.start()], pieces[-1][m_end.end():]
+    pieces = [p.replace("\t", " ") for p in pieces]
+    rows = [parse_row(p) for p in pieces]
+    kp = bool(KP_LIST_RE.search(text) or re.search(r"\bкп\b", text, re.I))
+    ok = all(r.get("name") and re.search(r"[A-Za-zА-Яа-яЁё]{3,}", r["name"]) and
+             (r["quantity"] is not None or r["article"] or r["term_months"] is not None or kp) for r in rows)
+    if not ok:
+        return None
+    for r, p in zip(rows, pieces):
+        r["raw"] = mask_pii(" ".join(p.split()))[:CLIENT_CHARS]
+    return rows, " ".join(x for x in (head, tail) if x.strip())
+
+
 def detect(text: str) -> dict | None:
     """{items, overflow, free} of a pasted list, or None when the message is not a list (fewer than 2 items on
     several lines, fewer than 3 items on one line)."""
     if not text:
         return None
     if "\n" not in text.strip() and ";" not in text:
+        num = _numbered_items(text)
+        if num is not None:
+            rows, free = num
+            return {"items": rows[:MAX_ROWS], "overflow": [r["raw"] for r in rows[MAX_ROWS:]],
+                    "free": mask_pii(" ".join(free.split()))[:400]}
         got = _inline_items(text)
         if got is None:
             return None
@@ -285,21 +357,36 @@ def detect(text: str) -> dict | None:
     items: list[dict] = []
     free: list[str] = []
     overflow: list[str] = []
+    kp_head = bool(KP_LIST_RE.search(text))
+    seq: list[tuple[str, dict | None, str]] = []  # (kind, row, line): kind = item | free
     for seg in _segments(text):
         if not seg.strip():
             continue
         if HEADER_RE.match(seg.strip()) and not re.search(r"\d", seg):
             continue  # the header row of a pasted table
         row = parse_row(seg)
-        if _is_item(row):
+        if _is_item(row) or (kp_head and _product_line(seg) and row.get("name")):
+            seq.append(("item", row, seg))
+        else:
+            seq.append(("free", None, seg))
+    n_items = sum(1 for k, _, _ in seq if k == "item")
+    if n_items < 2:
+        return None
+    first = next(i for i, (k, _, _) in enumerate(seq) if k == "item")
+    last = max(i for i, (k, _, _) in enumerate(seq) if k == "item")
+    for i, (kind, row, seg) in enumerate(seq):
+        if kind == "free" and i > first and _lost_row(seg, inside=i < last):
+            # rows in = rows out (wave 11, item 8): a list line the parser could not read stays as a row
+            kind, row = "item", {"raw": mask_pii(" ".join(seg.split()))[:CLIENT_CHARS], "article": None,
+                                 "name": _clean(BULLET_RE.sub("", seg)) or None, "quantity": None, "unit_word": None,
+                                 "term_months": None, "license_kind": None, "org_type": None, "status": "unparsed"}
+        if kind == "item":
             if len(items) < MAX_ROWS:
                 items.append(row)
             else:
                 overflow.append(row["raw"])
         else:
             free.append(" ".join(seg.split()))
-    if len(items) + len(overflow) < 2:
-        return None
     if PRIVATE_LIST_RE.search(text):
         for r in items:
             r["private"] = True
@@ -478,6 +565,14 @@ KIND_RU = {"new": "новая", "renewal": "продление", "upgrade": "о�
            "subscription": "подписка", "crossgrade": "cross-grade", "other": "другое"}
 
 
+_NONE_VALUES = {"", "не указано", "не определено", "unknown", "другое или отсутствует", "none", "null"}
+
+
+def _none_value(v: Any) -> bool:
+    """A value that says nothing: never an option of a question or a quick reply (wave 11, record 100782)."""
+    return v is None or str(v).strip().lower() in _NONE_VALUES
+
+
 def _value_label(slot: str, v: Any) -> str:
     if v is None:
         return "не указано"
@@ -554,7 +649,15 @@ def _from_price(row: dict, pr: dict, off: dict, qty: int | None) -> dict:
             row["unit_price"], row["total"] = _s(g(top, "unit_price")), _s(g(top, "total"))
             row["quantity"], row["covers"] = g(top, "quantity") or qty, g(top, "covers")
         slot = g(pr, "split_slot") or "variant"
-        vals = [v for v in (g(pr, "split_values", default=[]) or []) if v is not None][:6]
+        vals = [v for v in (g(pr, "split_values", default=[]) or []) if not _none_value(v)][:6]
+        if len(vals) < 2 and g(top, "status") == "exact" and row.get("total"):
+            # one real value left after «не указано» went (wave 11, record 100782): no choice to ask; the top pick
+            # stands, only a missing count is asked
+            if qty is None and g(row, "price_unit") != "per_pack":
+                row.update(status="check", slot="quantity", ask="уточните количество: в списке его нет, посчитал 1 шт.")
+            else:
+                row["status"] = "exact"
+            return row
         row.update(status="check", slot=slot, options=[_value_label(slot, v) for v in vals],
                    candidates=[c for c in (_oid(as_dict(g(x, "offer")) or {}) for x in cands) if c],
                    ask=SLOT_ASK.get(slot, "уточните позицию") + (
@@ -657,7 +760,7 @@ def _by_article(catalog: Any, row: dict, row_in: dict) -> dict | None:
             row.update(status="check", slot="variant", candidates=[_oid(o) for o in pool[:4]],
                        ask=f"под артикулом {len(pool)} позиции: уточните, какая нужна")
             for dim in ("license_kind", "term_months", "edition", "org_type"):
-                vals = list(dict.fromkeys(g(o, dim) for o in pool if g(o, dim) is not None))
+                vals = list(dict.fromkeys(g(o, dim) for o in pool if not _none_value(g(o, dim))))
                 if len(vals) >= 2:  # the one slot that tells the offers apart: one question by code
                     labels = [_value_label(dim, v) for v in vals[:4]]
                     row.update(slot=dim, options=labels, _values=vals[:4],
@@ -726,7 +829,11 @@ def _edition_hit(catalog: Any, name: str, hits: list[dict]) -> dict | None:
     if not callable(fn):
         return None
     words = [w for w in _tokens(name) if w not in GENERIC and not (w.isdigit() and len(w) < 2)]
-    for h in hits[:4]:
+
+    def extra(h: dict) -> int:  # title words the client did not write («для Linux»): the plain line first
+        return sum(1 for t in _tokens(str(g(h, "title", default=""))) if len(t) >= 3 and not any(
+            _word_hit(w, t) for w in words))
+    for h in sorted(hits[:4], key=extra):
         title = str(g(h, "title", default="")) + " " + str(g(h, "vendor", default=""))
         rest = [w for w in words if not _word_hit(w, title)]
         core = [w for w in words if w not in rest and not w.isdigit()]
@@ -801,7 +908,7 @@ def _pick(catalog: Any, lid: str, row_in: dict) -> dict:
             continue
         if st == "ambiguous" and not g(pr, "needs_unit_count"):
             slot = g(pr, "split_slot")
-            vals = [v for v in (g(pr, "split_values", default=[]) or []) if v is not None]
+            vals = [v for v in (g(pr, "split_values", default=[]) or []) if not _none_value(v)]
             said = [v for v in vals if isinstance(v, str) and re.search(rf"(?<!\w){re.escape(v.lower())}(?!\w)", text)]
             if slot == "org_type" and "org_type" not in given:
                 said = ["commercial"]
@@ -859,6 +966,9 @@ def _search(catalog: Any, name: str) -> list[dict]:
 def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
     """One row of the list against the catalog. The result holds exactly one status of STATUSES."""
     row = _base(n, row_in)
+    if row_in.get("status") == "unparsed":  # rows in = rows out: the lost line stays, the manager reads it
+        row.update(status="unparsed", note="строку не разобрал: проверит менеджер")
+        return row
     row["_catalog"] = catalog
     try:
         done = None
@@ -899,9 +1009,37 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
             elif done is None and hits and share >= 0.6 and not row_in.get("article"):
                 done = _by_line(catalog, row, row_in, str(g(hits[0], "line_id")), strict=False)
                 done["close_match"] = True  # not the named line itself: never proof that the named product exists
+        vers = _client_versions(row_in.get("name") or "")
+        if done is not None and vers and row_in.get("name") and (done.get("close_match") or not any(
+                re.search(r"(?<![\w.])" + re.escape(v) + r"(?![\w.])", str(done.get("name") or "")) for v in vers)):
+            # the found offer is not of the client's version: the line WITHOUT the version may fit better
+            bare = _clean(re.sub(r"(?<![\w.])(?:" + "|".join(re.escape(v) for v in vers) + r")(?![\w.])", " ",
+                                 row_in["name"]))
+            alt = resolve_row(catalog, {**row_in, "name": bare}, n) if bare and _name_words(bare) else None
+            if alt is not None and alt["status"] != "not_found" and not alt.get("close_match"):
+                done = row = alt
+                row["_catalog"] = catalog
+        if done is None and vers and row_in.get("name"):
+            # a version the feed lacks («nanoCAD 25», the feed has 26): the line without the version, then the note
+            bare = _clean(re.sub(r"(?<![\w.])(?:" + "|".join(re.escape(v) for v in vers) + r")(?![\w.])", " ",
+                                 row_in["name"]))
+            if bare and _name_words(bare):
+                done = resolve_row(catalog, {**row_in, "name": bare}, n)
+                if done["status"] in ("not_found",):
+                    done = None
+                else:
+                    row = done
+                    row["_catalog"] = catalog
+        if done is not None and done.get("close_match") and not _shares_head(row_in, done, catalog):
+            done = None  # «microsoft sql server 2016» → EgoSecure: a «проверьте» row must share the vendor or head word
+            row = _base(n, row_in)
+            row["_catalog"] = catalog
+        if done is not None and vers:
+            _version_note(row, vers, catalog)
         if done is None:
             row["status"] = "not_found"
             row["hint"] = _outside(catalog, row_in.get("name") or "")
+            _absent_state(catalog, row, row_in)
         elif not row_in.get("private") and HOME_RE.search(str(row.get("name") or "")):
             # only a home or private-person offer was found for an organisation: never shown as the answer
             row.update(status="check", slot="variant", offer_id=None, unit_price=None, total=None,
@@ -912,6 +1050,68 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
     if row["status"] not in ("check",):
         row.pop("_values", None)
     return row
+
+
+_VER_RE = re.compile(r"(?<![\w.])(\d{1,2}\.\d{1,2}|\d{2}|(?:19|20)\d{2})(?![\w.])")
+
+
+def _client_versions(name: str) -> list[str]:
+    """Version numbers the client wrote in a row name («nanoCAD 25», «Server 2016», «1.8»)."""
+    return list(dict.fromkeys(m.group(1) for m in _VER_RE.finditer(name or "")))
+
+
+def _version_note(row: dict, vers: list[str], catalog: Any) -> None:
+    """The client's version is not in the found offer: the row says it (never a silent other version), status check."""
+    name = str(row.get("name") or "")
+    title = ""
+    try:
+        off = catalog.get_offer(str(row.get("offer_id"))) if row.get("offer_id") else None
+        line = catalog.get_line(str(g(as_dict(off), "line_id"))) if off is not None else None
+        title = str(g(as_dict(line), "title", default="") or "") if line is not None else ""
+    except Exception:  # noqa: BLE001
+        pass
+    hay = f"{name} {title}"
+    missing = [v for v in vers if not re.search(r"(?<![\w.])" + re.escape(v) + r"(?![\w.])", hay)]
+    if not missing or not row.get("offer_id"):
+        return
+    have = [v for v in _client_versions(title or name) if v not in vers]
+    what = f"в каталоге версия {have[0]}, версии {missing[0]} нет" if have else f"версии {missing[0]} в каталоге нет"
+    row["note"] = "; ".join(x for x in [f"проверьте: {what}", row.get("note")] if x)
+    if row["status"] == "exact":
+        row.update(status="check", slot="variant", options=["да", "нет"],
+                   ask=f"{what}: взять {'версию ' + have[0] if have else 'эту позицию'}?")
+    elif row["status"] == "check" and "версии" not in str(row.get("ask") or ""):
+        row["ask"] = f"{what}; " + str(row.get("ask") or "уточните позицию")
+
+
+def _shares_head(row_in: dict, row: dict, catalog: Any) -> bool:
+    """A close («проверьте») match shares the vendor or the product head word (first significant word) with the
+    client's row (wave 11: «microsoft sql server 2016» never resolves to EgoSecure, «windows 7» never to Forefront)."""
+    words = _name_words(row_in.get("name") or "")
+    if not words:
+        return False
+    hay = str(row.get("name") or "")
+    try:
+        off = catalog.get_offer(str(row.get("offer_id"))) if row.get("offer_id") else None
+        hay += " " + str(g(as_dict(off), "vendor", default="") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return _word_hit(words[0], hay)
+
+
+def _absent_state(catalog: Any, row: dict, row_in: dict) -> None:
+    """A row with no fit: «цена по запросу» when the catalog holds the named line with no price (product_state)."""
+    fn = getattr(catalog, "product_state", None)
+    if not callable(fn) or not row_in.get("name"):
+        return
+    try:
+        st = as_dict(fn(row_in["name"])) or {}
+    except Exception:  # noqa: BLE001
+        return
+    line = as_dict(st.get("line")) or {}
+    if st.get("state") == "no_price" and g(line, "title") and _word_hit((_name_words(row_in["name"]) or [""])[0],
+                                                                       str(g(line, "title")) + " " + str(g(line, "vendor", default=""))):
+        row.update(status="no_price", name=g(line, "title"), quantity=row_in.get("quantity"))
 
 
 def named_offer(catalog: Any, phrase: str | None, quantity: int | None = None, *, private: bool = False,
@@ -1075,6 +1275,8 @@ def answer_text(rows: list[dict], overflow: list[str] | None = None) -> str:
         parts.append(f"цена по запросу {c['no_price']}")
     if c["not_found"]:
         parts.append(f"нет в каталоге {c['not_found']}")
+    if c.get("unparsed"):
+        parts.append(f"не разобрано {c['unparsed']}")  # wave 11, item 8: rows in = rows out
     text = f"Сверил {len(rows)} {_plural(len(rows), ('позицию', 'позиции', 'позиций'))}: " + ", ".join(parts) + "."
     if c["exact"]:
         text += f" Итого по точным позициям: {money(exact_total(rows))}."
@@ -1151,7 +1353,7 @@ def context_text(state: dict) -> str:
 def not_in_kp(rows: list[dict], overflow: list[str] | None = None) -> str:
     """One line for the manager: the rows that did not go into the КП, by status."""
     parts = []
-    for st in ("check", "needs_unit", "no_price", "not_found"):
+    for st in ("check", "needs_unit", "no_price", "not_found", "unparsed"):
         rs = [r for r in rows if r["status"] == st]
         if rs:
             parts.append(f"{STATUS_LABELS[st]}: " + "; ".join(

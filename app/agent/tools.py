@@ -62,12 +62,14 @@ UNIT_NUM_RE = re.compile(
     r"(?<![\w.,])(\d{1,6}|одн\w*|один|два|две|три|четыре|пять)\s+(?:[а-яёa-z-]+\s+){0,2}?"
     r"(администратор\w*|админ\w*|оператор\w*|техник\w*|компьютер\w*|пк\b|рабоч\w+\s+мест\w*|мест\w*|"
     r"пользовател\w*|сотрудник\w*|почтов\w+\s+ящик\w*|ящик\w*|сервер\w*|узл\w*|узел|устройств\w*|"
-    r"сесси\w*|подключени\w*|ядер|ядр\w*)", re.IGNORECASE)
+    r"сесси\w*|подключени\w*|ядер|ядр\w*|человек\w*|чел\b)", re.IGNORECASE)
 # the count AFTER the unit word («админ у нас один», «компьютеров 60»): item 10c
 UNIT_NUM_AFTER_RE = re.compile(
     r"(администратор\w*|админ\w*|оператор\w*|компьютер\w*|пк\b|пользовател\w*|сотрудник\w*|устройств\w*|"
     r"сесси\w*|подключени\w*)\s+(?:(?:у\s+нас|у\s+меня|всего|будет|будут|нужн\w*|примерно|около|—|-|:)\s+){0,2}"
     r"(\d{1,6}|одн(?:ого|а|о)?|один|два|две|три|четыре|пять)(?!\w|[.,]\d)", re.IGNORECASE)
+# wave 11 (record 102967): «(электронная лицензия на одно рабочее место на 5 лет) - 2 шт»
+LICENCE_OF_RE = re.compile(r"лиценз\w*\s+(?:\w+\s+){0,2}на\s*$|\(\s*на\s*$", re.IGNORECASE)
 WORD_NUMS = {"один": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5}
 ADDON_NAME_RE = re.compile(r"\badditional\b|дополнительн|\badd-?on\b|коннектор|connector|plug-?in|плагин",
                            re.IGNORECASE)
@@ -99,6 +101,12 @@ def unit_kind_of(word: str | None) -> str | None:
         return "workstation"
     if re.match(r"подключени", w):
         return "session"
+    if re.match(r"человек|чел$", w):
+        return "user"
+    if re.match(r"сервер", w):
+        return "server"
+    if re.match(r"ядр|ядер", w):
+        return "core"
     return unit_from_text(w)
 
 
@@ -109,6 +117,8 @@ def client_units(texts: list[str] | str) -> list[tuple[int, str, str]]:
     for t in reversed([texts] if isinstance(texts, str) else list(texts or [])):
         for m in UNIT_NUM_RE.finditer(t or ""):
             raw = m.group(1).lower()
+            if (raw.startswith("одн") or raw == "1") and LICENCE_OF_RE.search(t[max(0, m.start() - 30):m.start()]):
+                continue  # «лицензия на одно рабочее место» describes the licence, it is not the client's count
             n = int(raw) if raw.isdigit() else (1 if raw.startswith("одн") else WORD_NUMS.get(raw))
             kind = unit_kind_of(m.group(2))
             if n and kind:
@@ -130,13 +140,22 @@ def same_unit(a: str | None, b: str | None) -> bool:
     return _same(a, b)
 
 
+CANON_UNIT_WORD = {"session": "одновременных подключений", "admin": "администраторов", "server": "количество серверов",
+                   "core": "ядер"}
+
+
 def quantity_unit(ctx: "ToolContext", qty: Any) -> str | None:
     """The client's own unit word for the quantity `qty` («ПК», «пользователей»), or None."""
     try:
         q = int(qty)
     except (TypeError, ValueError):
         return None
-    return next((w for n, w, _ in client_units(client_answers(ctx)) if n == q), None)
+    hit = next(((w, k) for n, w, k in client_units(client_answers(ctx)) if n == q), None)
+    if hit is None:
+        return None
+    # wave 11 (rp11-100993): «10 одновременных подключений» → the word «подключений» alone is not read as a session by
+    # the catalog; the canonical word of the kind is passed
+    return CANON_UNIT_WORD.get(hit[1], hit[0])
 
 
 def unit_quantity(ctx: "ToolContext", offer: dict, qty: Any) -> tuple[int | None, bool]:
@@ -150,17 +169,22 @@ def unit_quantity(ctx: "ToolContext", offer: dict, qty: Any) -> tuple[int | None
         q = int(qty) if qty not in (None, "") else None
     except (TypeError, ValueError):
         q = None
-    if not kind or kind == "unknown" or not q:
+    if not kind or not q:
         return q, False
     units = client_units(client_answers(ctx))
+    if kind == "unknown":
+        # the unit is not known and the client counted people: never × his number (wave 11, «Notion на 20 человек»)
+        from_q = next((k for n, _, k in units if n == q), None)
+        return (1, True) if from_q == "user" and q > 1 else (q, False)
     same = next((n for n, _, k in units if same_unit(k, kind)), None)
     if same is not None:
         return same, False
     from_q = next((k for n, _, k in units if n == q), None)
     if kind in ("admin", "session") and (from_q is None or not same_unit(from_q, kind)) and q > 1:
         return 1, True
-    # a server, core or site licence and the client counted people or computers: never × his number
-    if kind in ("server", "core", "organization") and from_q is not None and not same_unit(from_q, kind) and q > 1:
+    # a server, core or site licence and the client counted people or computers, or gave a bare number («клиентских
+    # лицензий (20)»): never × his number (wave 11, record 102605)
+    if kind in ("server", "core", "organization") and (from_q is None or not same_unit(from_q, kind)) and q > 1:
         return 1, True
     return q, False
 
@@ -482,7 +506,9 @@ def _line(raw: Any, ctx: ToolContext) -> dict:
     if d.get("edition_absent"):
         out["edition_absent"] = d["edition_absent"]
         out["closest"] = d.get("closest")
-    if d.get("unit_kind") and d.get("unit_kind") != "unknown":
+    if d.get("unit_kind") and d.get("unit_kind") != "unknown" and g(d, "unit_source") == "param":
+        # wave 11: a line's unit is the majority of its offers (r-102718: «CSP 5.0 продаётся за сервер» while the
+        # line holds per-workstation offers): the model sees a line unit only when the feed params say it
         out["unit_kind"], out["unit_label"] = d["unit_kind"], d.get("unit_label")
     return {k: v for k, v in out.items() if v is not None}
 
@@ -490,6 +516,13 @@ def _line(raw: Any, ctx: ToolContext) -> dict:
 EDITION_COGNATES = {"business": "бизнес", "standard": "стандарт", "professional": "профессион",
                     "enterprise": "корпорат", "home": "домашн", "advanced": "расширен", "start": "старт",
                     "premium": "премиум"}
+
+
+def unit_said(d: Any) -> bool:
+    """Wave 11, item 6: the licence unit is a fact for the client only when the feed says it (a param or the offer's own
+    name). A vendor rule, the line's majority or a guess is not shown to the model and never stated."""
+    src = g(d, "unit_source")
+    return src in (None, "", "param", "name")
 
 
 def unnamed_addon(line: dict) -> bool:
@@ -517,7 +550,7 @@ def _offer(raw: Any, ctx: ToolContext) -> dict | None:
            "price": _num(g(d, "price")), "price_unit": g(d, "price_unit"),
            "available": g(d, "available"), "source_id": f"offer:{oid}",
            "buyer": g(d, "buyer"), "buyer_note": g(d, "buyer_note"), "fuzzy": g(d, "fuzzy")}
-    if d.get("unit_kind") and d.get("unit_kind") != "unknown":
+    if d.get("unit_kind") and d.get("unit_kind") != "unknown" and unit_said(d):
         out["unit_kind"], out["unit_label"] = d["unit_kind"], d.get("unit_label")
     if d.get("client_types"):
         out["client_types"] = list(d["client_types"])
@@ -1260,6 +1293,16 @@ def pick_with_defaults(ctx: ToolContext, lid: str, qty: int | None, slots: dict)
         pr = as_dict(ctx.catalog.pick_offer(str(lid), quantity=qty, **pkw, **slots))
         note = ("Отдельной версии для дома у линейки нет: показаны обычные позиции. Если позиция только для юрлиц "
                 "(buyer=legal), скажи это.")
+    if g(pr, "status") == "no_match" and slots.get("org_type") == "commercial":
+        # wave 11 (r-102883): «Office для дома и бизнеса 2024» is typed «для дома» in the feed but sold to companies;
+        # a commercial client never gets «нет цены» for it: pick again without org_type (home-only names stay out by
+        # the organisation rule of the loop)
+        pr2 = as_dict(ctx.catalog.pick_offer(str(lid), quantity=qty, **pkw,
+                                             **{k: v for k, v in slots.items() if k != "org_type"}))
+        off = as_dict(g(pr2, "offer")) or {}
+        if g(pr2, "status") in ("exact", "no_price") and re.search(r"дома\s+и\s+бизнес|home\s*(?:&|and)\s*business",
+                                                                   str(g(off, "display_name", "name", default="")), re.I):
+            pr, slots = pr2, {k: v for k, v in slots.items() if k != "org_type"}
     if (g(pr, "status") == "ambiguous" and g(pr, "split_slot") == "org_type" and not slots.get("org_type")
             and not ORG_SPECIAL_RE.search(ctx.client_text or "") and not ctx.dialog_slots.get("org_type")):
         pr2 = as_dict(ctx.catalog.pick_offer(str(lid), quantity=qty, **pkw, **{**slots, "org_type": "commercial"}))

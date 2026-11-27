@@ -45,7 +45,9 @@
   page_url: https://store.softline.ru/
   first: "Нужно КП на список: 1) Kaspersky Endpoint Security для бизнеса Стандартный, новая на 1 год, 25 узлов; 2) КриптоПро CSP 5.0 бессрочная, 3 шт; 3) Microsoft Office для дома и бизнеса 2024, 2 шт; 4) MDaemon Messaging Server на 20 пользователей на 1 год; 5) Windows 11 Pro, 2 шт; 6) Archicad, 1 шт."
   persona: {org_type: "коммерческая", legal_form: "юрлицо"}
-  expect: {kind_any: [offer, clarify_then_offer, handoff], cards_min: 4, exact_offer_any: ["4985", "410137", "473582", "19576", "380385"]}
+  # wave 11 (item 5, «КП на:» makes a list): the message now goes to the row-by-row specification check, so the
+  # model-card expectation (cards_min 4) is stale; every row must be in the table
+  expect: {kind_any: [spec, offer, clarify_then_offer, handoff], spec_rows: 6}
   why: "Five positions have exact priced offers (4985, 410137, 473582, 19576, 380385); Archicad is price 0 and needs a manager."
 
 - id: c-article-wildcard

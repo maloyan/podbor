@@ -89,7 +89,9 @@
 - id: rp-101836-drweb-academic-deadline
   record: "101836"
   persona: {quantity: 80, term: "1 год", org_type: "образовательная", legal_form: "юрлицо"}
-  expect: {kind_any: [offer, clarify_then_offer, clarify], forbid_text: ["Точный ответ на этот вопрос даст оператор"]}
+  # wave 11: all 68 «Dr.Web Security Space» offers of the feed are «Пользователь: Физлицо»; for a school the honest
+  # answer is the home-only hand-off, so «handoff» is now a right kind (the old expectation predates that rule)
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], forbid_text: ["Точный ответ на этот вопрос даст оператор"]}
   why: "w9: deadline fallback text."
 
 - id: rp-101272-continent-deadline
@@ -158,3 +160,36 @@
   persona: {quantity: 1, org_type: "коммерческая", legal_form: "юрлицо"}
   expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], forbid_handoff_code: [tender]}
   why: "w9: «BarTender» fired the tender rule."
+
+# Wave 11, item 0: wrong card facts of the full w10 replay (eval/runs/replay_w10_full_2026-11-27.jsonl, 6 of 1 874).
+# The «facts» check of eval/checks.py fails on a card whose quantity is outside its offer's band.
+- id: rp11-100959-contentreader-band
+  record: "100959"
+  persona: {quantity: 10, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], forbid_offer_any: []}
+  why: "w10: offer 324025 (band 11-25) shown with quantity 1."
+- id: rp11-101607-masterpdf-band
+  record: "101607"
+  persona: {quantity: 10, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff]}
+  why: "w10 turn 2: offer 455668 (конкурентная, band 10-35) with quantity 1 after «10 лицензий»."
+- id: rp11-101153-contentreader-band
+  record: "101153"
+  persona: {quantity: 10, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff]}
+  why: "w10 turn 2: offer 324024 (band 3-10) with quantity 1."
+- id: rp11-100993-masterpdf-band
+  record: "100993"
+  persona: {quantity: 10, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff]}
+  why: "w10 turn 2: offer 455668 (band 10-35) with quantity 1."
+- id: rp11-100872-contentreader-band
+  record: "100872"
+  persona: {quantity: 10, term: "1 год", license_kind: "новая лицензия", org_type: "коммерческая", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff]}
+  why: "w10 turn 2: offer 324024 (band 3-10) with quantity 1."
+- id: rp11-101836-drweb-pack
+  record: "101836"
+  persona: {quantity: 80, term: "1 год", org_type: "бюджетная организация (образование)", legal_form: "юрлицо"}
+  expect: {kind_any: [offer, clarify_then_offer, clarify, handoff], forbid_offer_any: ["332770"]}
+  why: "w10: 16 × the home «специальное предложение на 5 ПК» pack (332770) for 80 licences of a school."

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 ALLOWED_HOSTS = ("store.softline.ru", "docs.softline.com", "lk.softline.ru", "subs.softline.com", "softline.ru",
                  "www.softline.ru", "softline.market", "reestr.digital.gov.ru")
 HANDOFF_CODES = ("no_price", "not_in_catalog", "special_terms", "tender", "documents", "client_request",
-                 "low_confidence", "checker_fallback", "model_unavailable")
+                 "low_confidence", "checker_fallback", "model_unavailable", "not_in_feed")
 URL_RE = re.compile(r"(?:https?://|www\.)[^\s«»<>\"')\]]+", re.IGNORECASE)
 BARE_HOST_RE = re.compile(r"(?<![\w@.-])((?:[a-z0-9-]+\.)+(?:ru|com|net|org|io|xyz|рф|su|info|biz|me))(?:/[^\s«»]*)?\b",
                           re.IGNORECASE)

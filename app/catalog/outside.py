@@ -28,6 +28,20 @@ def class_rx(class_id: str) -> re.Pattern:
     return _class_rx()[class_id]
 
 
+@lru_cache(maxsize=None)
+def cat_rx(class_id: str) -> re.Pattern | None:
+    """Regex on the category path of a class-mate line (optional key cat_rx)."""
+    v = load_outside()["classes"][class_id].get("cat_rx")
+    return re.compile(v, re.I) if v else None
+
+
+@lru_cache(maxsize=None)
+def exclude_rx(class_id: str) -> re.Pattern | None:
+    """Regex on «title + category path» of lines that are never class-mates (optional key exclude_rx)."""
+    v = load_outside()["classes"][class_id].get("exclude_rx")
+    return re.compile(v, re.I) if v else None
+
+
 def find_product(text: str) -> tuple[dict, str] | None:
     """The outside product named in the text and the matched form (whole words, longest form first)."""
     low = " " + re.sub(r"[^\w.+/&-]+", " ", (text or "").lower().replace("ё", "е")) + " "

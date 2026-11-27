@@ -663,7 +663,7 @@
     return box;
   }
   // ---------- specification table (app/agent/spec.py): one card, every number by the server ----------
-  var SPEC_ST = { exact: "точно", check: "проверьте", needs_unit: "уточните единицу", no_price: "цена по запросу", not_found: "нет в каталоге" };
+  var SPEC_ST = { exact: "точно", check: "проверьте", needs_unit: "уточните единицу", no_price: "цена по запросу", not_found: "нет в каталоге", unparsed: "не разобрано" };
   function csvCell(v) {
     var s = v == null ? "" : String(v);
     return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -686,7 +686,7 @@
     head.appendChild(el("span", "pw-spec-title", "Сверка списка: " + t.n + " " + plural(t.n, "позиция", "позиции", "позиций")));
     var c = t.counts || {};
     var sum = el("span", "pw-spec-sum");
-    ["exact", "check", "needs_unit", "no_price", "not_found"].forEach(function (k) {
+    ["exact", "check", "needs_unit", "no_price", "not_found", "unparsed"].forEach(function (k) {
       if (c[k]) sum.appendChild(el("span", "pw-sst pw-sst-" + k, SPEC_ST[k] + " " + c[k]));
     });
     head.appendChild(sum);

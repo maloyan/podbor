@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import html
 import re
 import sqlite3
 import sys
@@ -62,6 +63,21 @@ CREATE VIRTUAL TABLE lines_fts USING fts5(title, vendor, aliases, category, toke
 _RUS_RANK = {"registry": 1, "category": 2, "vendor": 3}
 
 
+
+def clean_text(s: str | None) -> str:
+    """A feed text with HTML entities decoded (wave 11: the feed escapes twice, so «&quot;Termidesk VDI» reached the
+    client); up to 3 passes for «&amp;quot;»."""
+    t = (s or "").strip()
+    for _ in range(3):
+        if "&" not in t:
+            break
+        u = html.unescape(t)
+        if u == t:
+            break
+        t = u
+    return t
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^0-9a-zа-я.+#]+", "-", N.norm_key(text)).strip("-")[:90] or "x"
 
@@ -109,12 +125,12 @@ def parse_offer(el: ET.Element, cat_paths: dict[int, tuple[str, int]]) -> dict:
     params: dict[str, list[str]] = {}
     for p in el.findall("param"):
         params.setdefault(p.get("name") or "", []).append((p.text or "").strip())
-    name = (el.findtext("name") or "").strip()
-    vendor = (el.findtext("vendor") or "").strip()
+    name = clean_text(el.findtext("name"))
+    vendor = clean_text(el.findtext("vendor"))
     url = (el.findtext("url") or "").strip()
     vendor_code = (el.findtext("vendorCode") or "").strip() or None
-    sales_notes = (el.findtext("sales_notes") or "").strip() or None
-    desc = (el.findtext("description") or "").strip() or None
+    sales_notes = clean_text(el.findtext("sales_notes")) or None
+    desc = clean_text(el.findtext("description")) or None
     try:
         cat = int(el.findtext("categoryId") or 0)
     except ValueError:
@@ -201,7 +217,7 @@ def ingest(feed_path: str, db_path: str, verbose: bool = True) -> dict:
         tag = el.tag
         if tag == "category":
             pid = el.get("parentId")
-            cats[int(el.get("id"))] = (int(pid) if pid else None, (el.text or "").strip())
+            cats[int(el.get("id"))] = (int(pid) if pid else None, clean_text(el.text))
             continue
         if tag != "offer":
             continue

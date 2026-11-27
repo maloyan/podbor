@@ -70,7 +70,7 @@ def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None, 
     pick = picks.get(str(offer_id)) or _fallback_pick(d, quantity)
     card = {
         "offer_id": str(offer_id),
-        "name": g(d, "display_name", "name"),
+        "name": _unesc(g(d, "display_name", "name")),
         "article": g(d, "article") or f"ID Store {offer_id}",
         "price": price,
         "price_text": f"{price} ₽" if price else "цена по запросу",
@@ -115,8 +115,22 @@ def render_card(catalog: Any, offer_id: str, picks: dict, quantity: Any = None, 
     return card
 
 
+def _unesc(x: Any) -> Any:
+    """HTML entities of the feed («&quot;») never reach the client (wave 11, item 6)."""
+    if not isinstance(x, str) or "&" not in x:
+        return x
+    import html  # noqa: PLC0415
+    return html.unescape(x)
+
+
 def render_sources(seen: Seen, ids: list[str]) -> list[dict]:
-    return [dict(seen.sources[s]) for s in ids if s in seen.sources]
+    out = []
+    for s in ids:
+        if s in seen.sources:
+            d = dict(seen.sources[s])
+            d["title"] = _unesc(d.get("title"))
+            out.append(d)
+    return out
 
 
 # ---------------------------------------------------------------- side-by-side comparison of the variants

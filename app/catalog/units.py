@@ -21,17 +21,25 @@ UNIT_LABEL = {
     "organization": "организация (площадка)", "piece": "штука (товар)", "unknown": "в фиде не указано",
 }
 UNIT_QUESTION = {
+    "server": "Сколько серверов (или узлов серверной части) нужно? Обычно серверная часть одна, состав подтвердит менеджер.",
+    "core": "Сколько ядер (процессоров) на серверах, где будет работать продукт?",
+    "organization": "Лицензия считается на организацию (сайт или портал): нужна одна лицензия?",
     "admin": "Сколько администраторов (рабочих мест оператора) нужно?",
     "session": "Сколько одновременных подключений (сессий) нужно?",
     "unknown": "Сколько лицензий нужно и на что считается лицензия: на пользователя, на компьютер или на сервер?",
 }
 # Units that a count of computers or people does NOT give: the client's number for another unit is never multiplied.
 ASK_UNITS = {"admin", "session"}
+# Units of the server side (wave 11): the client's count of people, PCs or client licences is never their quantity.
+SERVER_SIDE_UNITS = {"server", "core", "organization"}
 # Units that count the same thing for the client's number.
 GROUPS = [{"workstation", "device", "node"}, {"user", "mailbox"}, {"admin"}, {"session"}, {"server"}, {"core"},
           {"organization"}, {"piece"}]
 
 NAME_RULES: list[tuple[re.Pattern, str]] = [
+    # wave 11 (record 102605): the server side of a VDI or a gateway product is ONE licence per server, never × users
+    (re.compile(r"балансировщик\w*|load[ -]balancer|брокер\w* (?:подключ|соединен)|сервер\w* управлени|"
+                r"серверн\w* част|server part", re.I), "server"),
     (re.compile(r"конкурентн\w* (?:подключ|лиценз)|одновременн\w* (?:подключ|сесси|соединен)|concurrent|"
                 r"\bсесси[йяи]\b|\bsessions?\b", re.I), "session"),
     (re.compile(r"администратор\w*|\bоператор(?:а|ов|ы)?\b|\bтехник(?:ов|ам)?\b|technicians?\b|рабоч\w* мест\w* оператор", re.I), "admin"),
@@ -43,11 +51,15 @@ NAME_RULES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\bпк\b|рабоч\w* (?:мест|станц)|workstations?|\bарм\b", re.I), "workstation"),
     (re.compile(r"\bузл|\bузел|\bnodes?\b", re.I), "node"),
     (re.compile(r"пользовател|\busers?\b|сотрудник|учетн\w* запис|per user|разработчик|developer", re.I), "user"),
-    (re.compile(r"на организацию|site licen[cs]e|на предприятие|на площадку", re.I), "organization"),
+    (re.compile(r"на организацию|site licen[cs]e|на предприятие|на площадку|холдинг|управлени\w* сайт\w*|"
+                r"корпоративн\w* портал", re.I), "organization"),
 ]
 
 # (regex on «vendor title», unit): lines whose offer names do not say the unit (checked on the feed, 2026-11-26).
 VENDOR_RULES: list[tuple[re.Pattern, str]] = [
+    # 1С-Битрикс site and portal editions (Старт, Бизнес, Enterprise): one licence = one site or portal (wave 11,
+    # «Notion на 20 человек» gave 1С-Битрикс Enterprise × 20); the cloud Битрикс24 tariffs are not this rule
+    (re.compile(r"^(?!.*битри[кc]с?24).*1с-битри[кc]", re.I), "organization"),
     (re.compile(r"anydesk|teamviewer|тимвьюер", re.I), "admin"),            # licence = user seat of the operator
     (re.compile(r"radmin|litemanager|rms удал", re.I), "device"),          # per remote computer
     (re.compile(r"rudesktop", re.I), "session"),
