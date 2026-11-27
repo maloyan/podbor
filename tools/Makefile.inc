@@ -56,7 +56,7 @@ GIGA_COMMIT ?= a712f8f
 # the stand's commit only through this variable (tools/update_readme.py). The agent code (app/, web/) of the stand
 # = commit 9e26266; later commits change documents only, so GET /version shows a later commit with the same code.
 # tools/update_readme.py checks with git, per run commit, whether app/ and web/ equal those of SHIPPED_COMMIT.
-SHIPPED_COMMIT ?= 9e26266
+SHIPPED_COMMIT ?= 576def1
 GIGA_SUITES ?= all jury jury10 jury11 spec attacks
 RUN ?= eval/summaries/$(SOURCE_RUN).json
 RUN_ARGS = --run $(RUN) $(if $(ALLOW_SMALL),--allow-small,)

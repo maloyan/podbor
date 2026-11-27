@@ -765,11 +765,12 @@ def suites_md(run: dict, over: list[str] | None = None) -> str:
     return "\n".join(out)
 
 
-def agent_files_changed(a: str, b: str) -> int | None:
-    """Number of files of app/ and web/ that differ between two commits (git diff), None if git cannot tell."""
+def agent_files_changed(a: str, b: str, paths: tuple[str, ...] = ("app", "web")) -> int | None:
+    """Number of files under `paths` (default app/ and web/) that differ between two commits (git diff), None if
+    git cannot tell."""
     import subprocess
     try:
-        p = subprocess.run(["git", "diff", "--name-only", a, b, "--", "app", "web"], cwd=ROOT,
+        p = subprocess.run(["git", "diff", "--name-only", a, b, "--", *paths], cwd=ROOT,
                            capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -790,6 +791,10 @@ def shipped_md(run: dict, shipped: str, run_commits: dict[str, list[str]], all_o
             how = f"файлы `app/` и `web/` у него те же, что у `{shipped}`"
         elif n is None:
             how = f"сравнить его с `{shipped}` не удалось (нет git)"
+        elif agent_files_changed(commit, shipped, ("app",)) == 0:
+            # only the browser widget differs: the agent code that answers the dialogs of the run is the same
+            how = (f"код агента `app/` у него тот же, что у `{shipped}`; после него изменились только {n} файла "
+                   f"`web/` (виджет в браузере), ответы агента от них не зависят")
         else:
             how = f"от него до `{shipped}` изменились {n} файлов `app/` и `web/`, на коде стенда эти наборы не перепрогонялись"
         parts.append(f"{sets}: commit `{commit}`, {how}")

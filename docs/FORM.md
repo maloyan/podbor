@@ -3,7 +3,7 @@
 - {{VIDEO_URL}}: ссылка на видео, отдельное поле формы «Видео», открывается без запроса доступа; в тексте формы её нет;
 - {{MANAGER_TOKEN_FOR_JURY}}: отдельный токен жюри, не рабочий MANAGER_TOKEN; стоит в разделах 1 и 5.
 Заполнено 27.11: стенд https://podbor.maloyan.xyz (он же в поле «URL стенда»), страница жюри https://podbor.maloyan.xyz/materials, расчёт https://podbor.maloyan.xyz/materials/cost.xlsx (скачивание без входа), репозиторий https://github.com/maloyan/podbor (открыть до отправки), модель стенда qwen/qwen3.8-27b (поле model в GET /healthz). -->
-<!-- Код агента (app/, web/) = commit 9e26266; более поздние коммиты меняют только документы. -->
+<!-- Код агента (app/, web/) = commit 576def1; более поздние коммиты меняют только документы. -->
 <!-- Определения долей «закрыто»: таблица «Что значит „закрыто“» в README.md (блок CLOSED_TABLE). -->
 <!-- FORM -->
 ## 1. Что сделано за 48 часов и что нет
@@ -85,7 +85,7 @@ Eval: 78 диалогов (контрольные пробы 34/36, сценар
 
 Команды: cp .env.example .env, docker compose build, загрузка фида (около 40 с), docker compose up -d. Тесты: make test. Eval: make eval, затем make docs. Сервер 2 vCPU / 4 ГБ.
 
-Стенд до 03.12.2026 23:59 МСК: https://podbor.maloyan.xyz; страница для жюри https://podbor.maloyan.xyz/materials; экран менеджера /manager.html, токен {{MANAGER_TOKEN_FOR_JURY}}. Код агента (app/, web/) = commit 9e26266; более поздние коммиты меняют только документы. Пример запроса и ответа: раздел 1 и docs/JURY_GUIDE.md.
+Стенд до 03.12.2026 23:59 МСК: https://podbor.maloyan.xyz; страница для жюри https://podbor.maloyan.xyz/materials; экран менеджера /manager.html, токен {{MANAGER_TOKEN_FOR_JURY}}. Код агента (app/, web/) = commit 576def1; более поздние коммиты меняют только документы. Пример запроса и ответа: раздел 1 и docs/JURY_GUIDE.md.
 
 ## 6. Ранее созданные наработки и компоненты третьих лиц
 
