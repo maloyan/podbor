@@ -2488,6 +2488,25 @@ class Agent:
             return {**ans, "cards": fix["cards"], "text": fix["text"]}
         return ans
 
+    def _pure_need_first(self, ctx: ToolContext, dialog: dict, masked: str, state: dict) -> bool:
+        """Wave 28: turn 1 of the dialog is a pure need request («хотим защитить почту и файлы на 50 сотрудников»):
+        the need map matched it, no product page is open, and the message names no catalog product, vendor or
+        article (the detectors of the fast paths). Only such a dialog gets the need_dialog flag."""
+        if int(state.get("turn_no") or 0) != 1 or dialog["slots"].get("need_dialog"):
+            return False
+        if len(self._client_msgs(ctx.dialog_id)) > 1:
+            return False
+        url = getattr(ctx, "page_url", None) or dialog.get("page_url") or ""
+        if re.sub(r"[?#].*$", "", re.sub(r"^https?://[^/]+", "", url)).strip("/"):
+            return False  # a product or section page names the product
+        hits = state.get("need_hits") or []
+        if not (hits or ctx.slot_updates.get("need_categories") or ctx.slot_updates.get("need_hint_categories")):
+            return False
+        if self._named_vendor(masked) or article_codes(masked) or pf.product_query(masked, self.vendors()):
+            return False
+        plan = (state.get("pre") or {}).get("plan") if isinstance(state.get("pre"), dict) else None
+        return not (plan is not None and getattr(plan, "product_query", None))
+
     def _need_first_cards(self, ctx: ToolContext, dialog: dict, masked: str, answer: dict | None,
                           state: dict) -> dict | None:
         """Wave 28 (R09 fixes 3, 4): the first proposal of a need dialog comes from the code. Conditions: the stored
@@ -2500,6 +2519,8 @@ class Agent:
         if ctx.kp_url or answer is None:
             return None
         slots = dialog["slots"]
+        if not slots.get("need_dialog"):
+            return None  # only the «client does not know the product» dialog, flagged at turn 1 (_pure_need_first)
         cats = slots.get("need_categories") or slots.get("need_hint_categories")  # stored by an earlier turn
         if not cats or slots.get("proposed"):
             return None  # (no questions_asked check: a model question with no «?» is not counted, live run 2)
@@ -4216,6 +4237,11 @@ class Agent:
                       dialog: dict, masked: str, state: dict) -> AsyncIterator[Event]:
         # wave 23: the need guard runs here, where every path of run_turn passes: a slot answer of a need dialog
         # never ends with an absence claim, a not_in_catalog hand-off or zero cards while a priced pair exists
+        try:
+            if self._pure_need_first(ctx, dialog, masked, state):
+                ctx.slot_updates["need_dialog"] = True  # wave 28: set once at turn 1, read by _need_first_cards
+        except Exception as e:  # noqa: BLE001  no flag: the rule stays off
+            log.warning("need dialog flag failed: %s", e)
         try:
             need_ans = self._need_first_cards(ctx, dialog, masked, answer, state)
         except Exception as e:  # noqa: BLE001  the rule never breaks the turn

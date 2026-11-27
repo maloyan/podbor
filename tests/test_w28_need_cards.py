@@ -176,6 +176,52 @@ async def test_no_priced_variant_keeps_the_old_behaviour(cat, tmp_path, monkeypa
     assert [c["offer_id"] for c in a2["cards"]] == ["486991"], a2
 
 
+def _card(oid, text):
+    return {"text": text.format(o=oid), "cards": [oid], "quick_replies": [], "sources": [f"offer:{oid}"],
+            "handoff": False, "confidence": "high"}
+
+
+async def _run_page(agent, msgs, page):
+    did, out = None, []
+    for m in msgs:
+        ev = [e async for e in agent.run_turn(did, m, page if did is None else None)]
+        did = [e.data for e in ev if e.type == "done"][0]["dialog_id"]
+        out.append([e.data for e in ev if e.type == "answer"][0])
+    return did, out
+
+
+ASK = {"text": "Сколько рабочих мест нужно и на какой срок?", "cards": [], "quick_replies": [], "sources": [],
+       "handoff": False, "confidence": "medium"}
+
+
+@real
+@pytest.mark.parametrize("page,first,second,oid,qty", [
+    # r-102952: a price question on the AnyDesk page, then the count: the model's AnyDesk card stays
+    ("https://store.softline.ru/anydesk/anydesk-standard-402267/", "Здравствуйте, сколько стоит лицензия?",
+     "три сотрудника, три компьютера, на год", "402267", 1),
+    # r-102713: a school names Kaspersky, then the count and the OS: the model's KES card stays
+    ("https://store.softline.ru/", "Для школы нужна защита компьютеров Касперским, что посоветуете?",
+     "10 компьютеров Windows, лицензия на год", "4901", 10),
+    # r-101912: КриптоПро named in turn 1, then «на рабочие места»: the model's card stays
+    ("https://store.softline.ru/", "Нужно 19 лицензий КриптоПро CSP 5.0, бессрочно",
+     "на рабочие места, 19 компьютеров Windows", "410137", 19),
+])
+async def test_product_dialogs_are_not_need_dialogs(cat, tmp_path, page, first, second, oid, qty):
+    card = _card(oid, "Подобрал {{{{name:{o}}}}}.")
+    agent = _agent(cat, tmp_path, [ASK, ASK, [("price_offer", {"offer_id": oid, "quantity": qty})],
+                                   card, card, card])
+    did, (_, a2) = await _run_page(agent, [first, second], page)
+    assert not agent.store.get(did)["slots"].get("need_dialog")
+    assert "229556" not in [c["offer_id"] for c in a2["cards"]], a2
+
+
+@real
+async def test_owner_first_turn_sets_the_flag(cat, tmp_path):
+    agent = _agent(cat, tmp_path, [[NEED], ASK, ASK])
+    did, _ = await _run(agent, [FIRST])
+    assert agent.store.get(did)["slots"].get("need_dialog") is True
+
+
 def test_budget_order():
     from app.agent.loop import budget_order
 
