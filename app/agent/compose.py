@@ -247,6 +247,46 @@ def drop_sentences(text: str, pred: Callable[[str], bool], keep_if_empty: bool =
     return res if res.strip() or not keep_if_empty else (text or "").strip()
 
 
+_TIME_PROMISE_RE = re.compile(r"\b(?:до|к|в|после|с)\s+\d{1,2}[:.]\d{2}\b|\b\d{1,2}[:.]\d{2}\b|"
+                              r"\b(?:сегодня|завтра|послезавтра)\b|\bв\s+течени\w+\s+(?:\d+|часа|дня)\s*\w*", re.I)
+
+
+def drop_unsourced_times(text: str, allowed: str) -> str:
+    """Wave 14 (batch 2 E): a sentence of a manager's draft with a time or a date («ответим до 18:00», «завтра») stays
+    only when the dialog or the knowledge base holds that time or date (the `allowed` text). The copilot must never
+    invent a promise."""
+    low = (allowed or "").lower()
+
+    def unsourced(sent: str) -> bool:
+        hits = [m.group(0).lower() for m in _TIME_PROMISE_RE.finditer(sent)]
+        return bool(hits) and not all(h in low or re.sub(r"^(?:до|к|в|после|с)\s+", "", h) in low for h in hits)
+    return drop_sentences(text, unsourced)
+
+
+_GREET_ONLY_RE =re.compile(r"^\W*(?:здравствуйте|добрый\s+(?:день|вечер)|доброе\s+утро|привет)\W*$", re.I)
+# «1 Помочь … 3 Какую позицию»: list digits glued to words, with no marker punctuation (a broken numbered list)
+_NUM_FRAG_RE = re.compile(r"(?<![\w.,/-])\d{1,2}\s+[А-ЯЁ][а-яё]{2,}")
+
+
+def scrub_fragments(text: str) -> str:
+    """Wave 14 (R05): the text of a fallback path never shows a stray greeting inside the answer («Такого вендора нет.
+    Добрый день. Передал оператору») or a numbered fragment («1 Помочь … 3 Какую позицию»). The first sentence may
+    be a greeting; a greeting alone as the whole text stays. Nothing else changes."""
+    sents = split(text)
+    if len(sents) < 2:
+        return text
+    keep: list[Sent] = []
+    for i, s in enumerate(sents):
+        if i > 0 and _GREET_ONLY_RE.match(s.text):
+            continue
+        if not s.list_item and len(_NUM_FRAG_RE.findall(s.text)) >= 2 and not re.search(r"[:;]", s.text):
+            continue
+        keep.append(s)
+    if len(keep) == len(sents) or not keep:
+        return text
+    return join(clean_sents(keep))
+
+
 def clean(text: str) -> str:
     return join(clean_sents(split(text)))
 

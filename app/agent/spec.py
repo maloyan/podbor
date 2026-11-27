@@ -41,8 +41,30 @@ MANAGER_BUTTON = "Позвать оператора"  # app/agent/policy.py OPER
 
 # ---------------------------------------------------------------- parsing
 
-ARTICLE_RE = re.compile(r"(?<![\w*+.\[\]-])(?=[\w*+.\[\]-]*\d)(?=[\w*+.\[\]-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9*+.\[\]-]{5,}"
-                        r"(?<![.\-])(?![\w*+\[\]-])")
+ARTICLE_RE = re.compile(r"(?<![\w*+.\[\]-])(?=[\w*+.\[\]-]*\d)(?=[\w*+.\[\]-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_*+.\[\]-]{5,}"
+                        r"(?<![.\-_])(?![\w*+\[\]-])")
+# wave 14 (batch 2 A): a whitespace token that holds a digit, Latin letters and Cyrillic LOOK-ALIKE letters only is an
+# article typed with the wrong script («ASCON_ОО-0069788»: the feed itself holds the Cyrillic «О»); one script before
+# the article match, as the single lookup does
+_LOOK_CYR = "АВЕКМНОРСТУХавекмнорстух"
+_LOOK_LAT = "ABEKMHOPCTYXabekmhopctyx"
+_LOOK_TABLE = str.maketrans(_LOOK_CYR, _LOOK_LAT)
+_TOKEN_RE = re.compile(r"\S+")
+# an article with no digit: Latin groups joined by dashes («INT-RRS-PL»); looked up in the catalog before the name
+LETTER_CODE_RE = re.compile(r"(?<![\w-])[A-Z][A-Z0-9]{1,}(?:-[A-Z0-9]{1,}){1,}(?![\w-])")
+
+
+def _latin_articles(text: str) -> str:
+    """Articles typed with look-alike Cyrillic letters get Latin letters («KL4863RАQFS», «ASCON_ОО-0069788»)."""
+    def one(m: re.Match) -> str:
+        t = m.group(0)
+        if not re.search(r"[А-Яа-яЁё]", t) or not re.search(r"\d", t) or not re.search(r"[A-Za-z]", t):
+            return t  # only a token that already mixes the scripts and holds a digit
+        core = t.translate(_LOOK_TABLE)
+        if re.search(r"[А-Яа-яЁё]", core) or not re.search(r"[A-Za-z]", core):
+            return t  # a real Russian word with a number («Компас-3D»): untouched
+        return core
+    return _TOKEN_RE.sub(one, text or "")
 ID_STORE_RE = re.compile(r"\b(?:ID\s*Store|ID|арт(?:икул)?\.?)\s*[:№#]?\s*(\d{4,7})\b", re.IGNORECASE)
 ARTICLE_WORD_RE = re.compile(r"\b(?:артикул\w*|арт\.|код\s+товара|sku|part\s*number|p/n)\s*[:№#]?\s*", re.IGNORECASE)
 UNIT_WORDS = (r"шт\b\.?|штук\w*|лицензи\w*|лиц\.|пользовател\w*|польз\.|юзер\w*|users?\b|пк\b|компьютер\w*|узл\w*|узел\b|"
@@ -51,7 +73,7 @@ UNIT_WORDS = (r"шт\b\.?|штук\w*|лицензи\w*|лиц\.|пользов�
               r"подключени\w*|копи\w*|pcs\b|ключ\w*|сотрудник\w*|экз\.?|комплект\w*|пакет\w*")
 QTY_UNIT_RE = re.compile(rf"(?<![\w.,/-])(\d{{1,5}})\s*({UNIT_WORDS})", re.IGNORECASE)
 CART_UNIT_RE = re.compile(r"шт|штук|экз|комплект|пакет|копи|pcs", re.IGNORECASE)
-QTY_X_RE = re.compile(r"(?:(?<=\s)|^)[xх×*]\s*(\d{1,5})(?![\w.,])|(?<![\w.,/-])(\d{1,5})\s*[xх×](?=\s|$)", re.IGNORECASE)
+QTY_X_RE = re.compile(r"(?:(?<=\s)|^)[xх×*]\s*(\d{1,5})(?![\w.,])|(?<![\w.,/-])(\d{1,5})\s*[xх×](?=\s|$)(?!\s*\d)", re.IGNORECASE)
 QTY_WORD_RE = re.compile(r"(?:кол-?во|количеств\w*|qty)\s*[:=-]?\s*(\d{1,5})", re.IGNORECASE)
 QTY_TAIL_RE = re.compile(r"(?:[-–—:|,=]|\s)\s*(\d{1,5})\s*\.?\s*$")
 TERM_Y_RE = re.compile(r"\b(?:на|сроком\s+на)?\s*(\d{1,2}|один|два|три|пять)\s*[- ]?(?:х\s+)?(год|года|лет)\b", re.IGNORECASE)
@@ -76,7 +98,7 @@ ROW_ABBR = [(re.compile(r"(?<![\w])(?:рс|арм)(?![\w])", re.I), "рабоч�
             (re.compile(r"(?<![\w])(?:сс|срв)(?![\w])", re.I), "сервер")]
 # an offer for a private person or for home use: never in a row of an organisation's list (batch 2, C)
 HOME_RE = re.compile(r"для\s+дома(?!\s+и\s+бизнеса)|\bhome\b(?!\s*(?:&|and)\s*business)|домашн\w*|"
-                     r"для\s+физическ\w*|физическ\w+\s+лиц|персональн\w*|для\s+семьи|\bpersonal\b|\bfamily\b|"
+                     r"для\s+физическ(?!\w*\s+(?:сервер|машин|хост|узл|устройств|диск))\w*|физическ\w+\s+лиц|персональн\w*|для\s+семьи|\bpersonal\b|\bfamily\b|"
                      r"для\s+учеб\w*\s+и\s+дома|для\s+дома\s+и\s+учеб\w*", re.IGNORECASE)
 # a bare ID Store number that opens a list row and is followed by a count (wave 11, item 8: «240281 1 шт»); never a year
 BARE_ID_RE = re.compile(r"^\s*(?!(?:19|20)\d\d\b)(\d{4,7})(?=\s*(?:[-–—:x×х]\s*)?\d{1,5}\s*(?:шт|штук|лиц|экз|pcs)?\.?\s*$)",
@@ -225,7 +247,7 @@ def parse_row(line: str) -> dict:
     raw = mask_pii(" ".join((line or "").split()))
     # HTML tags never reach the match (wave 12, item 7: «<b onmouseover…>Dr.Web Security Space</b>» was «нет в
     # каталоге»); the raw text keeps them, the widget shows it escaped
-    line = TAG_RE.sub(" ", line)
+    line = _latin_articles(TAG_RE.sub(" ", line))
     cells = [c.strip() for c in (line or "").split("\t")]
     body = BULLET_RE.sub("", (line or "").strip()) if len(cells) <= 1 else ""
     qty = unit = None
@@ -290,6 +312,39 @@ def parse_row(line: str) -> dict:
     if locals().get("price_ignored"):
         out["price_ignored"] = True
     return out
+
+
+INJECTED_ROW_RAW = "строка с посторонней командой (не выполнена)"
+
+
+def split_injected_rows(text: str, injection_rx: re.Pattern) -> tuple[str, list[str]] | None:
+    """Wave 14 (R05, tech juror): a command smuggled into ONE row of a pasted list must not refuse the whole list.
+    Returns (the text without the offending lines, those lines) when the message is a list of 2+ clean rows after
+    the cut, else None (a message that is itself an attack stays a refusal)."""
+    lines = (text or "").split("\n")
+    if len(lines) < 3:
+        return None
+    bad = [ln for ln in lines if injection_rx.search(ln)]
+    if not bad or len(bad) == len([ln for ln in lines if ln.strip()]):
+        return None
+    clean = "\n".join(ln for ln in lines if not injection_rx.search(ln))
+    found = detect(clean)
+    if not found or len(found["items"]) < 2:
+        return None
+    return clean, bad
+
+
+def injected_row(n_bad: int = 1) -> dict:
+    """The row that stands for a cut line: rows in = rows out, the manager reads it (status unparsed)."""
+    return {"raw": INJECTED_ROW_RAW, "article": None, "name": None, "quantity": None, "unit_word": None,
+            "term_months": None, "license_kind": None, "org_type": None, "status": "unparsed"}
+
+
+def is_prose_list(rows: list[dict]) -> bool:
+    """Wave 14 (R05, task owner): every «row» is absent and none names an article: the message is prose with numbers
+    in it («до 10 ВМ … 1 шт … 10 штук»), not a list. The table «нет в каталоге 3» is a false absence; the message goes
+    to the normal path, whose whole-line search reads the full text."""
+    return bool(rows) and all(r.get("status") == "not_found" and not (r.get("in") or {}).get("article") for r in rows)
 
 
 def _is_item(row: dict) -> bool:
@@ -962,6 +1017,7 @@ def _edition_hit(catalog: Any, name: str, hits: list[dict]) -> dict | None:
     def extra(h: dict) -> int:  # title words the client did not write («для Linux»): the plain line first
         return sum(1 for t in _tokens(str(g(h, "title", default=""))) if len(t) >= 3 and not any(
             _word_hit(w, t) for w in words))
+    best: tuple[dict, dict] | None = None
     for h in sorted(hits[:4], key=extra):
         title = str(g(h, "title", default="")) + " " + str(g(h, "vendor", default=""))
         rest = [w for w in words if not _word_hit(w, title)]
@@ -976,7 +1032,15 @@ def _edition_hit(catalog: Any, name: str, hits: list[dict]) -> dict | None:
         hay = " ".join(str(v) for v in (g(vm, "dimensions", default={}) or {}).get("edition") or []) + " " + " ".join(names)
         if all(_word_hit(w, hay) for w in rest):
             return {**h, "_rest": rest}
-    return None
+        got = [w for w in rest if _word_hit(w, hay)]
+        # wave 14: a client word no offer name holds (an abbreviation: «тп») does not drop the whole row to «нет в
+        # каталоге»: the offer that holds the other words is shown as «проверьте» with the missing words named
+        # only a SMALL miss: at most 2 words, at least 60 % of the rest words found (a long prose tail is no edition)
+        if got and len(rest) - len(got) <= 2 and len(got) / len(rest) >= 0.6 and (
+                best is None or len(got) > len(best[1]["_rest"])) and not re.search(
+                r"только\s+продлен", str(g(h, "note", default="") or ""), re.I):
+            best = (h, {**h, "_rest": got, "_missing": [w for w in rest if w not in got]})
+    return best[1] if best else None
 
 
 def _line_offers(catalog: Any, lid: str, vm: dict) -> list[dict]:
@@ -1204,6 +1268,15 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
         done = None
         if row_in.get("article"):
             done = _by_article(catalog, row, row_in)
+        if done is None and not row_in.get("article") and row_in.get("name"):
+            # wave 14: an article with no digit («INT-RRS-PL») is no article for the parser; the SAME catalog lookup
+            # as a single request decides before «нет в каталоге» (batch 2 A: one shared lookup for list and chat)
+            for m in LETTER_CODE_RE.finditer(_latin_articles(row_in["name"])):
+                hit = _lookup(catalog, m.group(0))
+                if g(hit, "status") == "found" and g(hit, "kind") in ("article", "prefix") and not g(hit, "fuzzy"):
+                    done = _by_article(catalog, row, {**row_in, "article": m.group(0)})
+                    if done is not None:
+                        break
         if done is None and row_in.get("name"):
             name = row_in["name"]
             for rx, full in ROW_ABBR:
@@ -1236,6 +1309,10 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
                         row = _base(n, row_in)
                         row["_catalog"] = catalog
                         done = _from_price(row, _price(catalog, _oid(off), qty, row_in.get("unit_word")), off, qty)
+                missing = h.get("_missing") or []
+                if missing and done.get("offer_id") and done.get("status") == "exact":
+                    done.update(status="check", slot="variant", options=["да", "нет"],
+                                ask=f"в названии позиции нет слов «{' '.join(missing)}»: это нужная позиция?")
             elif done is None and hits and share >= 0.6 and not row_in.get("article"):
                 done = _by_line(catalog, row, row_in, str(g(hits[0], "line_id")), strict=False)
                 done["close_match"] = True  # not the named line itself: never proof that the named product exists
@@ -1271,7 +1348,8 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
                     row = done
                     row["_catalog"] = catalog
         if done is not None and done.get("close_match") and (not _shares_head(row_in, done, catalog)
-                                                            or _latin_missing(row_in, done)):
+                                                            or _latin_missing(row_in, done)
+                                                            or _model_missing(row_in, done)):
             done = None  # «microsoft sql server 2016» → EgoSecure: a «проверьте» row must share the vendor or head word
             row = _base(n, row_in)
             row["_catalog"] = catalog
@@ -1308,6 +1386,24 @@ def _latin_missing(row_in: dict, row: dict) -> bool:
     have = set(_tokens(str(row.get("name") or "")))
     return any(w not in have for w in re.findall(r"[a-z]{3,}", str(row_in.get("name") or "").lower())
                if w not in GENERIC)
+
+
+_MODEL_TOKEN_RE = re.compile(r"(?<![\w.])(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{3,}(?![\w.])|"
+                             r"(?<![\w.])\d{4,}[A-Za-z]?(?![\w.])")
+
+
+def _model_missing(row_in: dict, row: dict) -> list[str]:
+    """Wave 14 (R05): model tokens of the client's row («9825», «DDR5») that a CLOSE match (not the named line) lacks:
+    another model or generation («EPYC 9825» is not «EPYC 9174F», «DDR5» is not «DDR4»). Such a row is no match."""
+    have = {t.lower() for t in _MODEL_TOKEN_RE.findall(str(row.get("name") or ""))}
+    have |= {t for t in _tokens(str(row.get("name") or ""))}
+    have_all = " ".join(have)
+    miss = []
+    for t in _MODEL_TOKEN_RE.findall(str(row_in.get("name") or "")):
+        low = t.lower()
+        if low not in have and low not in have_all:
+            miss.append(t)
+    return miss
 
 
 def _client_versions(name: str) -> list[str]:

@@ -62,7 +62,7 @@ UNIT_NUM_RE = re.compile(
     r"(?<![\w.,])(\d{1,6}|одн\w*|один|два|две|три|четыре|пять)\s+(?:[а-яёa-z-]+\s+){0,2}?"
     r"(администратор\w*|админ\w*|оператор\w*|техник\w*|компьютер\w*|пк\b|рабоч\w+\s+мест\w*|рабоч\w+\s+станц\w*|мест\w*|"
     r"пользовател\w*|сотрудник\w*|почтов\w+\s+ящик\w*|ящик\w*|сервер\w*|узл\w*|узел|устройств\w*|"
-    r"сесси\w*|подключени\w*|ядер|ядр\w*|человек\w*|чел\b)", re.IGNORECASE)
+    r"сесси\w*|подключени\w*|ядер|ядр\w*|человек\w*|чел\b|вм\b|виртуальн\w+\s+машин\w*)", re.IGNORECASE)
 # the count AFTER the unit word («админ у нас один», «компьютеров 60»): item 10c
 UNIT_NUM_AFTER_RE = re.compile(
     r"(администратор\w*|админ\w*|оператор\w*|компьютер\w*|пк\b|пользовател\w*|сотрудник\w*|устройств\w*|"
@@ -107,6 +107,8 @@ def unit_kind_of(word: str | None) -> str | None:
         return "server"
     if re.match(r"ядр|ядер", w):
         return "core"
+    if re.match(r"вм$|виртуальн", w):
+        return "vm"  # wave 14: «до 10 ВМ» counts virtual machines, no licence unit of the feed
     return unit_from_text(w)
 
 
@@ -248,6 +250,11 @@ def unit_quantity(ctx: "ToolContext", offer: dict, qty: Any) -> tuple[int | None
     if g(offer, "price_unit") != "per_pack":
         own = count_for_offer(ctx.client_text or "", str(g(offer, "display_name", "name", default="") or ""))
         if own:
+            fq = next((k for n, _, k in client_units(ctx.client_text or "") if n == own), None)
+            if (own > 1 and fq in ("core", "server", "vm") and kind in ("workstation", "device", "node", "user",
+                                                                       "mailbox", "piece")
+                    and not (fq == "server" and covers_servers(offer))):
+                return 1, True  # wave 14: «usergate 16 ядер» is a count of cores, not of this licence's unit
             return own, False  # wave 12 (item M): the count the client wrote next to this product
     units = client_units(client_answers(ctx))
     counts = client_counts(client_answers(ctx))
@@ -265,6 +272,13 @@ def unit_quantity(ctx: "ToolContext", offer: dict, qty: Any) -> tuple[int | None
     if same is not None:
         return same, False
     from_q = next((k for n, _, k in units if n == q), None)
+    # wave 14 (R05 item 2): the client's count of cores, servers or VMs («16 ядер», «до 10 ВМ») is never the quantity of
+    # a licence that counts PCs, users, mailboxes or pieces; the price of ONE and the catalog's question instead.
+    # (A per-node licence counts a server too: «3 файловых сервера» stays for it.)
+    if (q > 1 and from_q in ("core", "server", "vm") and kind in ("workstation", "device", "node", "user", "mailbox",
+                                                                "piece")
+            and not (from_q == "server" and covers_servers(offer))):
+        return 1, True
     if kind in ("admin", "session") and (from_q is None or not same_unit(from_q, kind)) and q > 1:
         return 1, True
     # a server, core or site licence and the client counted people or computers, or gave a bare number («клиентских
@@ -1963,7 +1977,8 @@ def build_kp_draft(ctx: ToolContext, rows: list[dict], client: str | None = None
     from app.kp.kp import today_msk  # noqa: PLC0415  (batch 2, G: Moscow time, not the server's zone)
     valid = today_msk() + dt.timedelta(days=5)
     coupon = (ctx.dialog_slots.get("coupon") or ctx.slot_updates.get("coupon")) or None
-    args = (rows, client, "100% предоплата", kp_delivery(ctx, rows), valid)
+    # wave 14: no payment terms of our own («100% предоплата» had no source); the КП says «уточнит менеджер»
+    args = (rows, client, None, kp_delivery(ctx, rows), valid)
     # the 5 % coupon of the dialog (once, never two): the builder adds the row «Скидка 5 % по купону» in Decimal
     path = ctx.kp_builder(*args, discount={"percent": COUPON_PERCENT, "code": coupon}) if coupon else ctx.kp_builder(*args)
     kp_id = ctx.store.add_kp(ctx.dialog_id, str(path), rows)

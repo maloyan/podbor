@@ -48,8 +48,18 @@ def kpp_error(kpp: str | None) -> str | None:
     return None
 
 
+LABEL_TAIL_RE = re.compile(r"[\s,;:№#.\-–—]*\b(?:ИНН|КПП|ОГРН\w*)\b[\s,;:№#.\-–—]*$", re.IGNORECASE)
+
+
 def clean_company(company: str | None) -> str:
-    return SPACES_RE.sub(" ", CONTROL_RE.sub(" ", str(company or ""))).strip()
+    """The company name without the control characters and without the label words that stood next to the numbers
+    («ООО Ромашка ИНН 7707…» parsed as «ООО Ромашка ИНН»; wave 14, R05)."""
+    name = SPACES_RE.sub(" ", CONTROL_RE.sub(" ", str(company or ""))).strip()
+    prev = None
+    while prev != name:
+        prev = name
+        name = LABEL_TAIL_RE.sub("", name).strip(" ,;:")
+    return name
 
 
 def validate(company: str | None, inn: str | None, kpp: str | None) -> tuple[dict | None, dict[str, str]]:

@@ -106,7 +106,13 @@ def _word_hits(word: str, toks: list[str]) -> bool:
     return i == len(parts)
 
 
+_COUNTED_CONN_RE = re.compile(r"\d+\s+(?:одновременн\w+\s+)?(?:подключени\w*|рабоч\w+\s+мест\w*|мест\w*\b)",
+                              re.IGNORECASE)
+
+
 def score_need(need: dict, text: str) -> float:
+    # wave 14 (R05): «на 35 подключений» counts a licence unit, it is no word of the need «удалённый доступ»
+    text = _COUNTED_CONN_RE.sub(" ", text or "")
     toks = [t.replace("ё", "е") for t in tokens(text)]
     return float(sum(1 for w in need.get("words", []) if _word_hits(w, toks)))
 

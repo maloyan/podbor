@@ -34,7 +34,30 @@ MIGRATIONS = [
     ("dialogs", "confidence", "TEXT"),     # confidence of the last answer: high | medium | low
     ("dialogs", "telegram_notified", "INTEGER DEFAULT 0"),  # the manager got the Telegram notice
     ("dialogs", "dialog_key", "TEXT"),     # secret of the public dialog view (query ?key= or header X-Dialog-Key)
+    ("kb_added", "draft", "INTEGER DEFAULT 0"),  # wave 14: 1 = «черновик знания», not used by the search until approved
 ]
+
+# wave 14 (batch 2 E): a manager's answer holds facts of ONE dialog when it holds a time or date promise, a money
+# amount, a personal name, a phone or an e-mail. Such an entry is stored as a draft: replaying it to every client
+# («ответим до 18:00», «стоит 4 500 ₽», «Анна Петрова перезвонит») would be wrong for all but the first.
+_REVIEW_RES = [
+    re.compile(r"\b\d{1,2}\s*[:.]\s*\d{2}\b"),                                      # a time: 18:00, 9.30
+    re.compile(r"\b(?:сегодня|завтра|послезавтра|вчера|до\s+конца\s+(?:дня|недели)|на\s+этой\s+неделе)\b", re.I),
+    re.compile(r"\bв\s+течени\w+\s+(?:\d+|одного|двух|трех|трёх|пяти)\s*(?:минут|мин\b|час|дн|рабоч)", re.I),
+    re.compile(r"\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b|\b\d{1,2}\s+(?:январ|феврал|март|апрел|ма[яй]|июн|июл|август|"
+               r"сентябр|октябр|ноябр|декабр)\w*", re.I),                           # a date
+    re.compile(r"\d[\d\s ]*(?:[.,]\d{1,2})?\s*(?:₽|руб\w*\b|р\.(?!\w))", re.I),  # a money amount
+    re.compile(r"(?<![\w-])(?:\+7|8)[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}\b"),   # a phone
+    re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),                                      # an e-mail
+    re.compile(r"\b[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:ович|евич|ична|овна|евна|ыч)\b"),    # a full name with a patronymic
+    re.compile(r"(?i:меня\s+зовут|менеджер|специалист|обращайтесь\s+к|вас\s+проконсультирует)\s+[А-ЯЁ][а-яё]{2,}\b"),
+]
+
+
+def kb_needs_review(text: str) -> bool:
+    """True when a saved manager answer holds a time or date, a money amount, a personal name, a phone or an e-mail."""
+    t = text or ""
+    return any(rx.search(t) for rx in _REVIEW_RES)
 OUTCOMES = ("offer", "kb", "clarify", "handoff", "refuse")
 
 
@@ -292,17 +315,31 @@ class DialogStore:
 
     # learning loop: knowledge base answers written by managers
     def kb_add(self, question: str, answer: str, author: str | None, dialog_id: str | None = None) -> int:
-        cur = self._exec("INSERT INTO kb_added(question, answer, author, created, dialog_id) VALUES (?,?,?,?,?)",
-                         (question, answer, author, time.time(), dialog_id))
+        draft = 1 if kb_needs_review(f"{question} {answer}") else 0
+        cur = self._exec("INSERT INTO kb_added(question, answer, author, created, dialog_id, draft) VALUES (?,?,?,?,?,?)",
+                         (question, answer, author, time.time(), dialog_id, draft))
         return int(cur.lastrowid)
 
-    def kb_added(self, limit: int = 500) -> list[dict]:
-        rows = self._rows("SELECT id, question, answer, author, created, dialog_id FROM kb_added ORDER BY id DESC "
-                          "LIMIT ?", (limit,))
+    def kb_added(self, limit: int = 500, drafts: bool = True) -> list[dict]:
+        """Entries written by managers, newest first; each has «draft» (True = «черновик знания»). drafts=False:
+        the entries that the search may use."""
+        rows = self._rows("SELECT id, question, answer, author, created, dialog_id, COALESCE(draft, 0) AS draft "
+                          "FROM kb_added " + ("" if drafts else "WHERE COALESCE(draft, 0)=0 ") +
+                          "ORDER BY id DESC LIMIT ?", (limit,))
         for r in rows:
             r["date"] = dt.datetime.fromtimestamp(r["created"]).date().isoformat()
             r["source"] = "manager"
+            r["draft"] = bool(r["draft"])
         return rows
+
+    def kb_approve(self, entry_id: int) -> bool:
+        """A manager confirms a draft: the entry joins the search. False when there is no such entry."""
+        cur = self._exec("UPDATE kb_added SET draft=0 WHERE id=?", (int(entry_id),))
+        return cur.rowcount > 0
+
+    def kb_delete(self, entry_id: int) -> bool:
+        cur = self._exec("DELETE FROM kb_added WHERE id=?", (int(entry_id),))
+        return cur.rowcount > 0
 
     def kb_added_search(self, query: str, k: int = 2, threshold: float = 0.6) -> list[dict]:
         """Token-stem overlap of the query with the stored questions."""
@@ -312,7 +349,7 @@ class DialogStore:
         if not q:
             return []
         hits = []
-        for e in self.kb_added():
+        for e in self.kb_added(drafts=False):  # a draft is never replayed to a client
             eq = stems(e["question"])
             if not eq:
                 continue

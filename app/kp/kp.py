@@ -15,6 +15,7 @@ total = sum of line sums. The model never computes a number here.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -337,6 +338,20 @@ def _split(text: str, font: str, size: float, width: float) -> list[str]:
     return simpleSplit(text, font, size, width) or [text]
 
 
+PREPAY_RE = re.compile(r"^\s*100\s*%?\s*предоплат", re.IGNORECASE)
+
+
+def payment_line(payment_terms: str | None) -> str:
+    """The «Условия оплаты» line of the КП. Wave 14 (R05): «100% предоплата» has no source: the knowledge base
+    (app/kb/entries.yaml, the Store delivery and payment pages) names no prepayment rule, and its entry on a
+    deferral says the managers decide («Постоплата и отсрочка ... уточнит менеджер»). So that default text is never
+    printed; any other terms text of the caller (a manager's own words) is."""
+    terms = (payment_terms or "").strip()
+    if not terms or PREPAY_RE.match(terms):
+        terms = MANAGER
+    return f"Условия оплаты: {terms}."
+
+
 def build_kp(
     items: list[KPItem],
     *,
@@ -410,7 +425,7 @@ def build_kp(
     # borders, so the last item, «Итого», the terms and the signer always share the last page
     terms = [
         TAX_SENTENCE,
-        f"Условия оплаты: {payment_terms or MANAGER}.",
+        payment_line(payment_terms),
         f"Срок поставки: {delivery_term or MANAGER}.",
         f"Срок действия коммерческого предложения - до "
         f"{valid_until.strftime('%d.%m.%Y') if valid_until else MANAGER}.",

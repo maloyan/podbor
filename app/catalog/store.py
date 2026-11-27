@@ -264,7 +264,14 @@ class Catalog:
             base = next((h for h in hits if not h.is_addon and core and
                          tokens(re.sub(re.escape(h.vendor or ""), "", h.title, flags=re.I))[:1]
                          and _tok_match(core[0], tokens(re.sub(re.escape(h.vendor or ""), "", h.title, flags=re.I))[0])),
-                        None) or next((h for h in hits if not h.is_addon), hits[0])
+                        None)
+            if base is None:  # the first hit, if it shares ANY product word of the query (never an unrelated line)
+                base = next((h for h in hits if not h.is_addon and any(
+                    _tok_match(c, t) for c in core for t in tokens(h.title))), None)
+            if base is None:
+                # wave 14 (R05, OriginPro): no hit holds the client's product word, so no hit is «the closest line»; the
+                # absent-edition sentence never names an unrelated product («Ближайшее: фотобарабан Sindoh»)
+                return
             for h in hits:
                 h.edition_absent, h.closest = typed, base.title
                 note = f"Редакции «{typed}» в каталоге нет; ближайшее: «{base.title}»"

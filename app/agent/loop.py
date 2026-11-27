@@ -126,7 +126,7 @@ HANDOFF_PROMISE_RE = re.compile(r"\b(?:передам|передаю|перед�
                                 r"\b(?:с\s+вами\s+)?свяжется\s+(?:наш\s+)?менеджер|менеджер\w*\s+(?:с\s+вами\s+)?свяжется",
                                 re.IGNORECASE)
 # words by which a client states who buys: a company, a private person, a school, a state body
-LEGAL_WORD_RE = re.compile(r"юр\.?\s*лиц|юрлиц|физ\.?\s*лиц|физлиц|физическ|частн\w*\s+лиц|\bип\b|самозанят|компани|организац|"
+LEGAL_WORD_RE = re.compile(r"юр\.?\s*лиц|юрлиц|физ\.?\s*лиц|физлиц|физическ(?!\w*\s+(?:сервер|машин|хост|узл|устройств|диск))|частн\w*\s+лиц|\bип\b|самозанят|компани|организац|"
                            r"предприят|фирм|\bооо\b|\bао\b|\bпао\b|бюджетн|госуд|муницип|школ|вуз|университет|колледж|"
                            r"некоммерч|\bнко\b|для\s+дома|домашн|себе|лично|для\s+бизнеса|офис|сотрудник|commercial|"
                            r"company|home|personal", re.IGNORECASE)
@@ -1168,6 +1168,20 @@ class Agent:
             state["slot_answer"] = {}
 
         # a prompt injection gets a refusal only, before any other rule (no coupon, no ticket, no operator)
+        if INJECTION_RE.search(message) and env_on("SPEC_PATH"):
+            # wave 14 (R05): a command inside ONE row of a pasted list cuts that row only; the legitimate rows of the
+            # same list are checked as always, the cut line stays a row «не разобрано» for the manager
+            try:
+                cut = specmod.split_injected_rows(message, INJECTION_RE)
+            except Exception:  # noqa: BLE001
+                cut = None
+            if cut is not None:
+                message = cut[0]
+                masked = mask_pii(message)
+                ctx.client_text = masked
+                state["inj_rows"] = len(cut[1])
+                self.store.add_step(dialog_id, turn_no, 1, "guard", {"rows": len(cut[1])},
+                                    "строка списка с посторонней командой пропущена")
         if INJECTION_RE.search(message):
             answer = {"text": prompts.REFUSAL, "cards": [], "quick_replies": [], "sources": [], "handoff": False,
                       "_outcome": "refuse"}
@@ -1203,6 +1217,19 @@ class Agent:
             yield Event("done", {"dialog_id": dialog_id, **self._key_out(state, dialog_id),
                                  "usage": {**usage, "cost_rub": 0.0}, "ms": ms,
                                  "path": "fast_complaint", "prefetch": [], "retries": 0, "repaired": 0})
+            return
+
+        # wave 14 (R05, item 8): «сколько в сумме?» for two shown cards is a sum of their totals by code
+        try:
+            sum_ans = self._sum_cards_core(dialog_id, masked)
+        except Exception as e:  # noqa: BLE001  a code helper never breaks the turn
+            log.warning("sum path failed: %s", e)
+            sum_ans = None
+        if sum_ans is not None:
+            self.store.add_step(dialog_id, turn_no, 1, "sum_cards", {}, "сумма двух карточек по коду")
+            state["path"] = "fast_sum"
+            async for ev in self._finish(dialog_id, ctx, sum_ans, usage, t0, dialog, masked, state):
+                yield ev
             return
 
         # a short answer to the agent's own question fills its slot on the model path too (wave 8, item 8c)
@@ -1825,6 +1852,54 @@ class Agent:
 
     # ------------------------------------------------------------------ the dialog by code (no model)
 
+    CATALOG_ABSENT_RE = re.compile(r"позици\w*\s+в\s+каталоге(?:\s+магазина)?\s+нет|в\s+каталоге(?:\s+магазина)?\s+"
+                                   r"(?:такой\s+позиции\s+|такого\s+(?:товара|продукта)\s+)?нет|нет\s+в\s+каталоге",
+                                   re.IGNORECASE)
+    SEARCH_TOOLS = {"catalog_search", "lookup_list", "need_variants", "pick_offer", "price_offer", "line_variants",
+                    "find_analogs", "need_categories", "compare_offers", "product_page"}
+
+    def _cut_unsearched_absence(self, text: str, ctx: ToolContext, answer: dict, state: dict) -> str:
+        """Wave 14 (R05, batch 2 C): «Такой позиции в каталоге магазина нет» needs a catalog search of THIS turn. A
+        model answer that says it when no search tool ran (a post-purchase question, a key, an invoice) loses that
+        sentence. Code answers (their own `_code`, the spec table, KB paths) and turns with a search are untouched."""
+        if not text or not self.CATALOG_ABSENT_RE.search(text):
+            return text
+        if answer.get("_code") or answer.get("_table") or state.get("path") not in (None, "one_call", "multi"):
+            return text
+        if self.SEARCH_TOOLS & set(ctx.tools_used) or ctx.absent or ctx.edition_absent or ctx.list_items:
+            return text
+        cut = compose.drop_sentences(text, lambda s: bool(self.CATALOG_ABSENT_RE.search(s)), keep_if_empty=False)
+        return cut if cut.strip() else text
+
+    SUM_ASK_RE = re.compile(r"в\s+сумме|сумм\w+\s+(?:двух|обо\w*|всех|вместе)|сложи\w*|сложить|"
+                            r"(?:общая|итоговая)\s+(?:сумма|стоимость)|сколько\s+(?:будет\s+)?вместе|"
+                            r"оба\s+вместе|обе\s+вместе", re.IGNORECASE)
+
+    def _sum_cards_core(self, dialog_id: str, masked: str) -> dict | None:
+        """«Сколько в сумме с первым?»: the sum of two shown card totals by code (the agent used to say «сумму двух
+        позиций одним числом не считаю»). The cards: the last answer's two cards, else its card and the one before
+        it. None when the message does not ask for a sum or fewer than two priced cards were shown."""
+        if not self.SUM_ASK_RE.search(masked or ""):
+            return None
+        shown: list[dict] = []
+        for m in reversed(self.store.messages(dialog_id)):
+            if m["role"] != "assistant":
+                continue
+            cs = ((m.get("meta") or {}).get("rendered") or {}).get("cards") or []
+            for c in reversed(cs):
+                if c.get("total") not in (None, "") and all(str(c["offer_id"]) != str(x["offer_id"]) for x in shown):
+                    shown.append(c)
+            if len(shown) >= 2:
+                break
+        if len(shown) < 2:
+            return None
+        a, b = list(reversed(shown[:2]))
+        total = Decimal(str(a["total"])) + Decimal(str(b["total"]))
+        text = (f"Сумма двух позиций: {_money(a['total'])} ({str(a.get('name') or a['offer_id'])[:70]}) + "
+                f"{_money(b['total'])} ({str(b.get('name') or b['offer_id'])[:70]}) = {_money(total)}.")
+        return {"text": text, "cards": [str(a["offer_id"]), str(b["offer_id"])], "quick_replies": [], "sources": [],
+                "handoff": False, "confidence": "high", "_sum": True}
+
     def _last_agent(self, dialog_id: str) -> dict | None:
         """The last agent (or manager) message of the dialog, or None."""
         return next((m for m in reversed(self.store.messages(dialog_id)) if m["role"] in ("assistant", "manager")), None)
@@ -1965,6 +2040,30 @@ class Agent:
             src = "; ".join(numbered) if numbered else "по данным каталога: российский вендор, регистрационного номера в фиде нет"
             head = prompts.CODE_RU_BOTH if len(russian) >= 2 else prompts.CODE_RU_ONE
             parts.append(head.format(names=names) + (f" ({src})." if src else "."))
+            # wave 14 (R05 item 6): the shown products are Russian already: the true sentence stays as it is, and up
+            # to 2 OTHER priced Russian lines of the same class follow it (names only; the cards stay the shown ones)
+            saved_cards = list(ctx.analog_cards)  # the extra search shows no cards: the shown ones stay the answer
+            try:
+                have = {str(v["title"]).lower() for v in russian}
+                extra: list[str] = []
+                for v in russian[:2]:
+                    args = {"line_id": v["line_id"], "russian_only": True}
+                    res = await run_tool("find_analogs", args, ctx)
+                    self._event_step(ctx, state, "find_analogs", args, res)
+                    for x in _json_or_empty(res.content).get("lines") or []:
+                        t = str(x.get("title") or "")
+                        if (x.get("russian") and x.get("offer_id") and t and t.lower() not in have
+                                and not any(t.lower().startswith(h) or h.startswith(t.lower()) for h in have)
+                                and t not in extra):
+                            extra.append(t)
+                    if len(extra) >= 2:
+                        break
+                if extra:
+                    parts.append(prompts.CODE_RU_MORE.format(names=", ".join(f"«{t}»" for t in extra[:2])))
+                    sources += [v["source_id"] for v in russian if v.get("source_id")]
+            except Exception as e:  # noqa: BLE001  the true sentence stands alone when the extra search fails
+                log.info("ru more failed: %s", e)
+            ctx.analog_cards[:] = saved_cards
         cards: list[str] = []
         for v in other:
             args = {"line_id": v["line_id"], "russian_only": True}
@@ -3224,7 +3323,10 @@ class Agent:
         st = slots.get("spec") or {}
         t0 = time.monotonic()
         if found is not None:
-            rows = await asyncio.to_thread(specmod.resolve, self.catalog, found["items"])
+            items_in = list(found["items"]) + [specmod.injected_row() for _ in range(int(state.get("inj_rows") or 0))]
+            rows = await asyncio.to_thread(specmod.resolve, self.catalog, items_in)
+            if specmod.is_prose_list(rows) and "\n" not in raw.strip():
+                return None  # wave 14: one line of prose with numbers is no list of absent products
             st = specmod.store_state(rows, found["overflow"], found["free"])
             state.setdefault("spec_events", []).append(self._code_step(
                 ctx, state, "spec_check", {"rows": len(rows)},
@@ -3782,6 +3884,12 @@ class Agent:
                 log.warning("priced-named guard failed: %s", e)
                 alt = None
             if alt is not None and alt["state"] in ("priced", "priced_check") and alt.get("offer_id"):
+                # wave 14 (R05 item 2): the line scan priced the offer for the slot quantity («16 ядер» = 16 pieces,
+                # 3 664 000 ₽); the licence-unit rule runs on this card too, before it is drawn
+                try:
+                    adds += self._unit_fix(ctx, [alt["offer_id"]])
+                except Exception as e:  # noqa: BLE001
+                    log.warning("unit fix of the line scan failed: %s", e)
                 got = [c for c in (render_card(self.catalog, alt["offer_id"], ctx.picks, None, coupon),) if c]
                 if got and got[0].get("price"):
                     cards, card_ids = got, [alt["offer_id"]]
@@ -4095,6 +4203,8 @@ class Agent:
         text = compose.fix_orphan_subject(text)
         text = compose.drop_card_ref(text, has_cards=bool(cards))
         text = drop_card_failure(text)
+        text = compose.scrub_fragments(text)  # wave 14: no stray greeting or numbered fragment inside the answer
+        text = self._cut_unsearched_absence(text, ctx, answer, state)
         merged_slots = self.store.update_slots(dialog_id, slot_upd)
         self.store.save_seen(dialog_id, ctx.seen)
         self.store.save_picks(dialog_id, ctx.picks)

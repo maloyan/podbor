@@ -101,6 +101,12 @@ def _edition_match(o: Offer, v: str) -> bool:
             return True
         if re.search(r"(?<![\w])" + re.escape(f) + r"(?![\w])", name):
             return True
+        # wave 14 (R05, batch 2 F): a phrase of unit or deployment words («физический сервер», «виртуальная машина»,
+        # «рабочая станция») names the offer in another case form («для физического сервера»): every word by its stem
+        words = f.split()
+        if len(words) >= 2 and all(len(w) >= 4 for w in words) and all(
+                re.search(r"(?<![\w])" + re.escape(w[:max(4, len(w) - 3)]), name) for w in words):
+            return True
     return False
 
 
