@@ -60,6 +60,7 @@ needs:
   - id: home_av
     title: Антивирус для дома
     words: [дом, домашн, семь, личн, физлиц, ребенк, ребенок, ребён]
+    strong_re: "(?:антивирус|защит)\\w*.{0,40}(?:домашн|для\\s+дома|для\\s+себя|телефон\\w*\\s+жен|семь)|(?:домашн|для\\s+дома|для\\s+себя|физлиц).{0,40}(?:антивирус|защит)"
     category_ids: [3775]
     keywords: [антивирус, security, premium, standard]
     preferred_lines: [kaspersky/kaspersky-standard, drweb/dr.web-security-space, kaspersky/kaspersky-plus-+-who-calls, pro32/total-security]
@@ -81,7 +82,7 @@ needs:
   # wave 16 (R06 R11): «офис для дома» is a home office suite, not a home antivirus (both needs had one word each)
   - id: home_office
     title: Офисный пакет для дома
-    words: [офис, оффис, office, word, excel, дом, домашн, семь, личн]
+    words: [офис, оффис, office, word, excel, ворд, эксель, эксел, дом, домашн, семь, личн]
     category_ids: [1145]
     keywords: [office, офис, дома, семьи, персональный]
     preferred_lines: [microsoft/microsoft-office-для-дома-2024, microsoft/microsoft-365-персональный, microsoft/microsoft-365-для-семьи]
@@ -91,7 +92,7 @@ needs:
       - "Бессрочная лицензия или подписка на год?"
   - id: office_suite
     title: Офисный пакет
-    words: [офис, оффис, office, word, excel, документ, таблиц, текстов]
+    words: [офис, оффис, office, word, excel, ворд, эксель, эксел, документ, таблиц, текстов]
     category_ids: [1145, 222323, 870]
     keywords: [офис, office, р7, мойофис]
     preferred_lines: [microsoft/microsoft-office-для-дома-и-бизнеса-2024, yandex/360-для-бизнеса, vkworkspace/тариф-базовый, vkworkspace/тариф-расширенный]
@@ -178,6 +179,8 @@ needs:
   - id: remote_access
     title: Удалённый доступ
     words: [удален, удаленн, удалён, удалённ, remote, anydesk, teamviewer, тимвьюер, подключен, rdp]
+    # strong_re (wave 21): +5 to the score when the text matches (a phrase that names this need by itself)
+    strong_re: "подключ\\w*\\s+(?:к\\s+)?(?:сво\\w+\\s+)?(?:рабоч\\w+\\s+)?(?:компьютер|пк|рабоч|машин)|удален\\w*\\s+(?:доступ|рабоч\\w+\\s+стол|подключ|управлен)|доступ\\w*\\s+к\\s+(?:сво\\w+\\s+)?(?:рабоч\\w+\\s+)?(?:компьютер|пк)"
     category_ids: [327029, 327030]
     keywords: [удален, remote, desk, доступ]
     preferred_lines: [peredovietechnologii/rudesktop, anydesk/x, litemanagerteam/litemanager, tektonit/rms-удаленный-доступ-7.1, safib/сафиб-ассистент]

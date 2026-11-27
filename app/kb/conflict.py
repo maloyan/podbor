@@ -125,7 +125,7 @@ def find_conflict(kb: Any, question: str, answer: str) -> dict | None:
         return d
     topic = _topic(kb, question)
     if not topic:
-        return None
+        return find_covered(kb, question, answer)
     head = next((t for t in topic if t["kind"] == "entry"), topic[0])
 
     def hit(why: str, src: dict | None = None) -> dict:
@@ -147,9 +147,57 @@ def find_conflict(kb: Any, question: str, answer: str) -> dict | None:
     if (mine["money"] or _PAID_RE.search(answer or "")) and _ELECTRONIC_RE.search(f"{question} {answer}") \
             and any(t["id"] == "electronic_delivery_time" for t in topic):
         return hit("электронная доставка: в справке магазина ключ приходит на e-mail, платы нет")
+    return find_covered(kb, question, answer)
+
+
+def official_answers(kb: Any, question: str) -> dict | None:
+    """Wave 21 (R07 item 5): the curated official entry that answers the question by itself (score at or above
+    OFFICIAL_SCORE), or None. Then the official entry wins over a manager's entry on the same question."""
+    try:
+        hits = kb.search(question, k=3)
+    except Exception:  # noqa: BLE001
+        return None
+    for h in hits:
+        if h.kind == "entry" and h.score >= OFFICIAL_SCORE:
+            e = kb.entry(h.id) if hasattr(kb, "entry") else None
+            return {"id": h.id, "title": h.source_title, "text": (e or {}).get("answer") or h.answer,
+                    "url": h.source_url}
     return None
 
 
+def find_covered(kb: Any, question: str, answer: str) -> dict | None:
+    """Wave 21: a manager's entry on a topic that the shop's official knowledge base already answers, with no number
+    to compare («через ЭДО документы не отправляем», «принимаем карты иностранных банков»): the official entry that
+    covers it ({..., kind: covered}), or None. The question alone answered by an official entry, or the question and
+    the answer both pointing at the same official entry, is the same topic."""
+    if kb is None:
+        return None
+    off = official_answers(kb, question)
+    if off is None:
+        try:
+            qh = [h for h in kb.search(question, k=3) if h.kind == "entry" and h.score >= PAIR_SCORE]
+            ah = {h.id for h in kb.search(answer, k=3) if h.kind == "entry" and h.score >= PAIR_SCORE}
+        except Exception:  # noqa: BLE001
+            return None
+        same = next((h for h in qh if h.id in ah), None)
+        if same is None:
+            return None
+        e = kb.entry(same.id) if hasattr(kb, "entry") else None
+        off = {"id": same.id, "title": same.source_title, "text": (e or {}).get("answer") or same.answer,
+               "url": same.source_url}
+    return {**off, "text": " ".join(str(off["text"]).split()), "why": "тема есть в справке магазина",
+            "kind": "covered"}
+
+
+OFFICIAL_SCORE = 0.6     # wave 21: an official entry at or above this score answers the question by itself
+PAIR_SCORE = 0.3       # wave 21: question and answer both hit the same official entry at or above this score
+COVERED_PREFIX = "тема есть в справке магазина: "
+
+
 def flag_label(conflict: dict | None) -> str:
-    """The line of the manager list: «расходится с базой знаний: <title>», or ""."""
-    return f"{FLAG_PREFIX}{conflict.get('title') or conflict.get('id')}" if conflict else ""
+    """The line of the manager list: «расходится с базой знаний: <title>» (or «тема есть в справке магазина: <title>»
+    for a covered topic), or ""."""
+    if not conflict:
+        return ""
+    prefix = COVERED_PREFIX if conflict.get("kind") == "covered" else FLAG_PREFIX
+    return f"{prefix}{conflict.get('title') or conflict.get('id')}"

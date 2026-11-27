@@ -114,7 +114,22 @@ def score_need(need: dict, text: str) -> float:
     # wave 14 (R05): «на 35 подключений» counts a licence unit, it is no word of the need «удалённый доступ»
     text = _COUNTED_CONN_RE.sub(" ", text or "")
     toks = [t.replace("ё", "е") for t in tokens(text)]
-    return float(sum(1 for w in need.get("words", []) if _word_hits(w, toks)))
+    score = float(sum(1 for w in need.get("words", []) if _word_hits(w, toks)))
+    # wave 21: a phrase that names the need by itself («подключались к своим рабочим компьютерам») outweighs the
+    # generic words of another need («рабочим», «компьютерам», «сотрудники» of the antivirus need)
+    pat = need.get("strong_re")
+    if pat and re.search(pat, (text or "").replace("ё", "е"), re.IGNORECASE):
+        score += 5.0
+    # wave 21 (R07 D4): a need the client refuses («антивирус не нужен») is out of the match
+    refused = [m.group(1).lower().replace("ё", "е") for m in _REFUSED_RE.finditer(text or "")]
+    if refused and any(_word_hits(w, refused) for w in need.get("words", [])):
+        return 0.0
+    return score
+
+
+_NOT_VENDOR_WORDS = {"нет", "net", "да", "так", "все", "всё", "вот", "как", "это"}
+_REFUSED_RE = re.compile(r"([а-яёa-z]{3,})\s+(?:нам\s+|мне\s+)?не\s+(?:нуж\w*|надо|требу\w*|интересу\w*)",
+                         re.IGNORECASE)
 
 
 def _anchor(text: str, cat: "Catalog") -> tuple[str, dict[int, int]] | None:
@@ -125,6 +140,8 @@ def _anchor(text: str, cat: "Catalog") -> tuple[str, dict[int, int]] | None:
 
     con = cat._con()
     v = cat.vendor_known(text)
+    if v is not None and str(getattr(v, "matched", "") or "").lower() in _NOT_VENDOR_WORDS:
+        v = None  # wave 21: «Нет, антивирус не нужен» is no vendor «Net Software»
     if v is not None:
         rows = con.execute("SELECT lc.category_id, count(*) FROM lines l JOIN line_categories lc ON lc.line_id=l.line_id "
                            "WHERE l.vendor=? AND l.n_priced>0 GROUP BY lc.category_id", (v.vendor,)).fetchall()
@@ -197,6 +214,8 @@ def match_needs(text: str, cat: "Catalog", limit: int = 5) -> list[NeedHit]:
         out.append(NeedHit(need_id=n["id"], title=n["title"], category_ids=ids,
                            categories=[info[c].path for c in ids], questions=n.get("questions", []), score=s))
     out.sort(key=lambda h: -h.score)
+    if out and out[0].score >= 5:  # wave 21: a strong phrase decides; weaker generic-word needs are dropped
+        out = [h for h in out if h.score > out[0].score - 4]
     return out[:limit]
 
 

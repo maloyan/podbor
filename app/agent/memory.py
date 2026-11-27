@@ -400,8 +400,8 @@ class DialogStore:
                 r["conflict"] = json.loads(r["conflict"]) if r.get("conflict") else None
             except (TypeError, ValueError):
                 r["conflict"] = None
-            r["flag"] = (f"расходится с базой знаний: {r['conflict'].get('title') or r['conflict'].get('id')}"
-                         if isinstance(r["conflict"], dict) else "")
+            from app.kb.conflict import flag_label  # noqa: PLC0415
+            r["flag"] = flag_label(r["conflict"]) if isinstance(r["conflict"], dict) else ""
         return rows
 
     def kb_approve(self, entry_id: int) -> bool:

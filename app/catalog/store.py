@@ -1446,6 +1446,13 @@ class Catalog:
         needs = needs_for(category_ids or [], text, need_id)
         if must_cover is None and len(text_cover(text)) >= 2:  # the text itself names several needs
             must_cover = text_cover(text)
+            # wave 21 (R07 D4): «рабочие компьютеры … без своего сервера» of a remote access call is no protection
+            # need: the derived cover needs join only a call whose categories they share
+            prot = {c for nd in load_needs() if nd["id"] in cover_need_ids([k for k, _ in cover_keys(must_cover)])
+                    for c in nd["category_ids"]}
+            if category_ids and not prot & set(category_ids) and not any(
+                    nd["id"] in ("mail_server",) for nd in needs):
+                must_cover = None
         keys = cover_keys(list(must_cover or []))
         if keys:
             have = {nd["id"] for nd in needs}

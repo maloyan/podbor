@@ -1677,6 +1677,10 @@ def _need_extra(fn: Any, a: dict, ctx: ToolContext) -> dict:
             cover = text_cover(" ".join(client_answers(ctx)))
         except Exception:  # optional
             cover = []
+        cats_now = {int(c) for c in (ctx.slot_updates.get("need_categories") or ctx.dialog_slots.get("need_categories")
+                                     or []) if str(c).lstrip("-").isdigit()}
+        if cats_now and not cats_now & GATE_CATEGORIES:
+            cover = []  # wave 21: «почта, файлы, рабочие станции» are the protection needs' words only
         if cover:
             extra["must_cover"] = cover
     return extra
@@ -1687,6 +1691,14 @@ NEED_GATE_QUESTION = ("Чтобы подобрать точно: где рабо
 _INFRA_RE = re.compile(r"облак|cloud|яндекс\s*360|gmail|mail\.ru|сво\w+\s+сервер|локальн|on-?prem|exchange|"
                        r"файлов\w+\s+сервер|почтов\w+\s+сервер|windows|linux|astra|астр[аеы]|ред\s*ос|macos",
                        re.IGNORECASE)
+
+
+# wave 21 (R07 D5): the mail and file server question belongs to the company protection needs only (mail security,
+# business antivirus); a home user («домашний комп и телефон жены») never gets it
+GATE_CATEGORIES = {650, 687, 3656}
+GATE_WORDS_RE = re.compile(r"защит\w*|антивирус\w*|почт\w*", re.IGNORECASE)
+HOME_CLIENT_RE = re.compile(r"домашн\w*|для\s+дома|\bдома\b|физлиц\w*|физическ\w+\s+лиц\w*|для\s+себя|жен[аеыу]\b|"
+                            r"семь[яиюе]|ребен\w*|ребён\w*", re.IGNORECASE)
 
 
 def infra_known(ctx: ToolContext) -> bool:
@@ -1707,6 +1719,8 @@ def _need_variants(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         qty = seats
     slots = _clean_slots(a.get("slots"))
     if (not ctx.dialog_slots.get("proposed") and int(ctx.dialog_slots.get("questions_asked", 0)) == 0
+            and (set(cats) & GATE_CATEGORIES or GATE_WORDS_RE.search(" ".join(texts)))
+            and not HOME_CLIENT_RE.search(" ".join(texts))
             and not infra_known(ctx)):
         # wave 12 (R04b item 11): the refusal names the exact next step; a second call in the same turn is not
         # refused again (the loop asks the question by code, no second model round)

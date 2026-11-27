@@ -284,6 +284,64 @@ def product_named(text: str | None, vendors: dict[str, str] | None = None) -> bo
     return any(w in BRAND_ALIASES and len(w) >= 4 for w in tokens(t))
 
 
+# wave 21 (owner's check scenario, cloud mail wording): a service the client says he HAS (his infrastructure slot:
+# «почта в облаке, Яндекс 360», «Яндекс 360 у нас уже есть») is never the vendor he asks for and never a card
+INFRA_STRONG_RE = re.compile(
+    r"(?:уже|давно)\s+(?:есть|использ\w*|пользу\w*|стоит|работа\w*|куплен\w*)|"
+    r"у\s+нас\s+(?:уже\s+)?(?:есть|стоит)|\bпочт\w*\s+там\b|почт\w*\s+(?:у\s+нас\s+)?в\s+облак\w*|"
+    r"облачн\w+\s+почт\w*|сво\w+\s+почтов\w+\s+сервер|(?:используем|пользуемся)\s", re.IGNORECASE)
+INFRA_WEAK_RE = re.compile(r"почт\w*\s+(?:у\s+нас\s+)?(?:в|на)\s|\bу\s+нас\s", re.IGNORECASE)
+INFRA_BUY_RE = re.compile(r"\b(?:нуж\w*|куп\w*|приобрес\w*|заказ\w*|перей\w*|переход\w*|перевес\w*|перевод\w*|"
+                          r"переех\w*|подключ\w*|сколько\s+сто\w*|цен\w*|стоимост\w*|продл\w*|оформ\w*)", re.IGNORECASE)
+INFRA_VENDOR_RE = re.compile(r"яндекс|yandex|google|mail\.ru|vk\b|microsoft|майкрософт", re.IGNORECASE)
+SLOT_INFRA_RE = re.compile(r"exchange|почтов\w*\s+сервер|файлов\w*\s+сервер|облак|windows|linux|линукс|astra|"
+                           r"астр[аеы]|яндекс\s*360|google|mail\.ru", re.IGNORECASE)
+INFRA_PROTECT_RE = re.compile(r"защит\w*|антивирус\w*|вирус\w*|безопасн\w*", re.IGNORECASE)
+
+
+def infra_named(text: str | None) -> bool:
+    """The message describes what the client already HAS (cloud mail, own mail server), not what he buys."""
+    t = text or ""
+    if INFRA_STRONG_RE.search(t):
+        return True
+    return bool(INFRA_WEAK_RE.search(t)) and (not INFRA_BUY_RE.search(t) or bool(INFRA_PROTECT_RE.search(t)))
+
+
+CLIENT_OS_RE = re.compile(r"\b(mac\s*os|macos|mac|мак\w*|linux|линукс\w*|android|андроид\w*|ios|iphone|айфон\w*|ipad)\b",
+                          re.IGNORECASE)
+_OS_LABEL = {"mac": "macOS", "мак": "macOS", "linux": "Linux", "линукс": "Linux", "android": "Android",
+             "андроид": "Android", "ios": "iOS", "iphone": "iOS", "айфон": "iOS", "ipad": "iOS"}
+
+
+def client_os(text: str | None) -> list[str]:
+    """Wave 21 (F7-r15): the platforms other than Windows that the client names in this message («для Mac»).
+    A message that also names Windows (a Linux mail server and Windows workplaces) is a mixed estate: []."""
+    out: list[str] = []
+    if re.search(r"windows|виндовс|винд", text or "", re.IGNORECASE):
+        return out
+    for m in CLIENT_OS_RE.finditer(text or ""):
+        w = m.group(1).lower().replace(" ", "")
+        lab = next((v for k, v in _OS_LABEL.items() if w.startswith(k)), None)
+        if lab and lab not in out:
+            out.append(lab)
+    return out
+
+
+def os_mismatch(want: list[str], offer: Any) -> bool:
+    """The offer's known platforms (feed param, else its name) hold none of the client's platforms."""
+    if not want or not offer:
+        return False
+    have = [str(x) for x in (g(offer, "platforms", default=None) or [])]
+    name = str(g(offer, "display_name", "name", default="") or "")
+    named = client_os(name) + (["Windows"] if re.search(r"windows|\bпк\b", name, re.IGNORECASE) else [])
+    known = list(dict.fromkeys(have + named))
+    if not known:
+        return False
+    fam = {"Linux": ("linux", "astra", "альт", "ред ос"), "macOS": ("mac",), "iOS": ("ios",), "Android": ("android",)}
+    low = " ".join(known).lower()
+    return not any(any(s in low for s in fam.get(w, (w.lower(),))) for w in want)
+
+
 def org_signal(text: str | None, qty: Any = None) -> bool:
     """The buyer is an organisation (batch 2, C): a legal form, ИНН, «для библиотеки / школы / компании», «юрлицо»,
     «организация», or a quantity above 5; never when the client says he buys for himself or for home."""
@@ -1129,6 +1187,8 @@ class Agent:
         if not res:
             return None
         o = self._offer(res["offer_id"])
+        if os_mismatch(client_os(masked), o):
+            return None  # wave 21 (F7-r15): a Windows-only offer never answers «Office для Mac»; the model answers
         sid = f"offer:{res['offer_id']}"
         ctx.seen.add_offer(res["offer_id"], g(o, "display_name", "name"), g(o, "article"))
         ctx.seen.add_source(sid, str(g(o, "display_name", "name", default=res["name"])), g(o, "url"))
@@ -1154,6 +1214,15 @@ class Agent:
             return None
         e = mh[0]
         conflict = e.get("conflict")
+        if isinstance(conflict, dict) and conflict.get("kind") == "covered":
+            return None  # wave 21: the shop's official entry answers this topic; the usual path answers from it
+        if not conflict and self.kb is not None:
+            try:
+                from app.kb.conflict import official_answers  # noqa: PLC0415
+                if official_answers(self.kb, masked) is not None:
+                    return None  # wave 21: an official entry answers the client's question: it wins
+            except Exception as ex:  # noqa: BLE001  the check never breaks the turn
+                log.warning("official check failed: %s", ex)
         if isinstance(conflict, dict) and conflict.get("text"):
             # wave 16: the entry contradicts the official knowledge base (app/kb/conflict.py, checked at save time):
             # the client gets the official text with its source, never the manager's words, and a manager checks it
@@ -1347,6 +1416,12 @@ class Agent:
         # wave 15 (organizer, 27.11): an after-purchase problem gets the help instruction first; «не помогло» on the
         # next message hands the dialog to a manager
         after = slots.get("aftersale") or {}
+        if not after and aftersale.not_helped(masked) and turn_no > 1:
+            # wave 21 (R07): the model answered the problem turn (no fast path): the problem in one of the last two
+            # client messages, and «не помогло» now, is the same after-purchase thread
+            prev = self._client_msgs(dialog_id)[-3:]
+            if any(aftersale.problem_said(p) for p in prev):
+                after = {"topic": "после покупки", "turn": turn_no - 1}
         if after and turn_no - int(after.get("turn") or 0) <= 2 and aftersale.not_helped(masked) \
                 and not INJECTION_RE.search(message):
             self.store.update_slots(dialog_id, {"aftersale": None})
@@ -1823,7 +1898,14 @@ class Agent:
                     answer = self._pair_fixed(code_ans, ctx, dialog, masked) if code_ans.get("cards") else code_ans
                     state["path"] = "deadline_code"
                     self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "deadline_code", "error": str(e)})
-            if answer is None and not ctx.kp_url and product_named(masked, self.vendors()):
+            # wave 21 (R07 D5, F7-r03): a priced pick of THIS turn is never followed by an absence claim; the partial
+            # answer shows it
+            turn_priced = [o for o, p in ctx.picks.items() if o not in dialog["picks"] and not p.get("candidate")
+                           and (p.get("total") or p.get("price"))]
+            need_turn = bool((dialog["slots"].get("need_categories") or ctx.slot_updates.get("need_categories"))
+                             and not self._named_vendor(masked))  # a slot answer of a need dialog names no product
+            if (answer is None and not ctx.kp_url and not turn_priced and not need_turn
+                    and product_named(masked, self.vendors())):
                 # the named product's state by code before the generic text: absent → the honest hand-off
                 try:
                     st = await self._priced_named(ctx, masked, slots.get("quantity"))
@@ -2170,6 +2252,14 @@ class Agent:
                 hits = []
         named = bool(pre.get("cards") or ctx.list_items or (plan is not None and plan.product_query))
         cats = merged.get("need_categories") or merged.get("need_hint_categories")
+        if named and not pre.get("cards") and not ctx.list_items and slots.get("need_categories") \
+                and int(slots.get("questions_asked", 0) or 0) >= 1 and SLOT_INFRA_RE.search(masked):
+            # wave 21: «почтовый сервер Exchange, на компьютерах Windows» answers the infrastructure question of a
+            # need dialog; it names no product to sell («… для Exchange Server» service lines)
+            nv = self._named_vendor(masked)
+            if not nv or INFRA_VENDOR_RE.search(nv):
+                named = False
+                answer_slots = answer_slots or {k: v for k, v in codeflow.client_facts(masked).items() if v}
         if slots.get("proposed") or (named and not answer_slots):
             return None
         if hits:
@@ -2193,6 +2283,9 @@ class Agent:
         for slot in ("platform", "quantity", "license_kind"):
             if merged.get(slot) in (None, "") and asked_n < MAX_QUESTIONS:
                 q, quick = prompts.CODE_QUESTIONS[slot]
+                home_need = str(ctx.slot_updates.get("need_id") or merged.get("need_id") or "").startswith("home_")
+                if slot == "platform" and home_need:
+                    q, quick = prompts.CODE_HOME_PLATFORM_Q  # wave 21: a home user has devices, not servers
                 head = ""
                 if hits and asked_n == 0:
                     qty = merged.get("quantity")
@@ -2488,6 +2581,9 @@ class Agent:
             return None
         if not hit or not self._client_vendor_word(hit, masked):
             return None
+        if (infra_named(masked) and INFRA_VENDOR_RE.search(str(g(hit, "vendor") or ""))
+                and re.search(r"почт|mail|exchange|360|workspace", masked, re.IGNORECASE)):
+            return None  # wave 21: the client's own mail service is his infrastructure, not the vendor he asks for
         return str(g(hit, "vendor") or "") or None
 
     @staticmethod
@@ -4104,6 +4200,23 @@ class Agent:
                     if not cards and not handoff:
                         handoff, code = True, "not_in_catalog"
                         answer["_reason"] = f"у вендора {nv} подходящей позиции нет"
+        # wave 21 (F7-r15): the client named a platform (Mac, Linux, Android, iOS) in this message: a card whose known
+        # platforms are other ones only is not a fit; none left → the honest «для <платформы> в каталоге нет»
+        want_os = client_os(masked)
+        if cards and not refuse and want_os and not ctx.list_items:
+            wrong = [c for c in cards if os_mismatch(want_os, self._offer(c["offer_id"]))]
+            if wrong:
+                ids = {c["offer_id"] for c in wrong}
+                cards = [c for c in cards if c["offer_id"] not in ids]
+                card_ids = [c for c in card_ids if c not in ids]
+                text = strip_priced_sentences(text, ids)
+                text = compose.drop_sentences(text, lambda x: any(f":{o}}}}}" in x for o in ids), keep_if_empty=False)
+                self._log({"dialog_id": dialog_id, "turn": state.get("turn_no"), "tool": "platform_guard",
+                           "dropped": sorted(ids), "want": want_os})
+                if not cards:
+                    names = f"«{str(wrong[0].get('name') or '')[:80]}»"
+                    text = prompts.OS_ABSENT_TEXT.format(os=" / ".join(want_os), names=names)
+                    quick_extra.append(OPERATOR_BUTTON)
         # wave 11, item 11f (j10-102785, KICS): the client named an article the feed lacks and product words no tool
         # result holds; same-vendor cards of another product (KES Cloud for Industrial CyberSecurity) are not the answer
         if (cards and not refuse and not handoff and not ANALOG_RE.search(masked)
@@ -4176,6 +4289,9 @@ class Agent:
             adds += w8
             if suggest_line:
                 adds.append(suggest_line)
+            if (cards and not handoff and infra_named(masked)
+                    and re.search(r"облак|360|workspace|mail\.ru", masked, re.IGNORECASE)):
+                adds.append(prompts.CLOUD_MAIL_NOTE_TEXT)  # wave 21: honest scope of a cloud mailbox
             if cards and not handoff:
                 adds += [x for x in unit_lines if not x.endswith("?")]
                 adds += [x for x in unit_lines if x.endswith("?")]  # the question ends the answer

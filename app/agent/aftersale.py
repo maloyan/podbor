@@ -14,7 +14,7 @@ from app.agent.policy import OPERATOR_BUTTON
 
 NOT_HELPED_LINE = "Если не помогло, напишите — передам менеджеру."
 
-KEY_RE = re.compile(r"ключ\w*\s+(?:(?:так\s+и|вс[её]\s+ещ[её]|ещ[её]|до\s+сих\s+пор|пока)\s+)?не\s+(?:приш|получ|пришл)|"
+KEY_RE = re.compile(r"ключ\w*\s+(?:[а-яёa-z.]+\s+)?(?:(?:так\s+и|вс[её]\s+ещ[её]|ещ[её]|до\s+сих\s+пор|пока)\s+)?не\s+(?:приш|получ|пришл)|"
                     r"не\s+(?:приш|получ)\w*\s+(?:\w+\s+)?ключ|где\s+(?:мой\s+|наш\s+)?ключ|"
                     r"(?:лицензи|дистрибутив)\w*\s+(?:так\s+и\s+)?не\s+приш", re.I)
 ACT_RE = re.compile(r"не\s+активир|не\s+активац|ошибк\w*\s+(?:при\s+)?активац|активаци\w*\s+не\s+(?:проход|работ|удал|прош)|"
@@ -45,6 +45,12 @@ def topic(text: str) -> str | None:
 
 def not_helped(text: str) -> bool:
     return bool(NOT_HELPED_RE.search(text or ""))
+
+
+def problem_said(text: str) -> bool:
+    """An after-purchase problem anywhere in a message (no length limit, unlike topic)."""
+    t = text or ""
+    return bool(ACT_RE.search(t) or KEY_RE.search(t) or REFUND_RE.search(t))
 
 
 def kbm_title(entry: dict) -> str:
