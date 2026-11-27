@@ -353,6 +353,8 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
     app.include_router(webim_router)
     from app.api.proof import router as proof_router  # noqa: PLC0415  (/proof: scripted-model checks, docs/GUARDS.md)
     app.include_router(proof_router)
+    from app.api.materials import router as materials_router  # noqa: PLC0415  (/materials: page for the jury)
+    app.include_router(materials_router)
     web = Path(web_dir)
     web.mkdir(parents=True, exist_ok=True)
     app.mount("/", NoCacheStaticFiles(directory=str(web), html=True), name="web")

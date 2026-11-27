@@ -2,6 +2,8 @@
 
 **Жюри: что проверить на стенде за 5 минут — [docs/JURY_GUIDE.md](docs/JURY_GUIDE.md).** Текст формы: [docs/FORM.md](docs/FORM.md).
 
+**Материалы для жюри на одной странице стенда: `/materials`** (шаги проверки, видео, расчёт стоимости `/materials/cost.xlsx` без входа, документы; `app/api/materials.py`).
+
 **English summary.** «Подбор» is a chat agent for the Softline online shop. It answers the client's questions at purchase time in the site chat: it selects a software product from the shop's YML feed (136,040 offers), checks editions and versions, asks the missing questions, offers two variants with reasons, answers product questions with a visible source, answers questions about order, payment, delivery, keys and documents from the knowledge base, drafts a КП (quote) for a manager, and hands hard cases to a manager, who answers in the same chat. The model picks the tools and writes the words. Code computes every price and total, renders the product cards from the feed, masks phones, e-mails, tax numbers, person and company names before any model call, and checks every answer before the client sees it. The stand model is Qwen3.8-27B (open weights, Apache-2.0, as the organizer's rule of 27.11 requires), reached through a cloud API for the demo; the same weights run on the customer's own GPU with llama.cpp. The eval, the model comparison, the cost at three loads and a 10-day pilot plan are below; all numbers come from one eval run through `make docs`. Built from zero during the sprint 26-28.11.2026.
 
 ## Что сказал заказчик и где это в продукте

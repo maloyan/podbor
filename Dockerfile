@@ -28,6 +28,13 @@ COPY docs/GUARDS.md ./docs/
 COPY Makefile ./
 # aggregated numbers only (no dialog text): the manager tab and the /proof page read them
 COPY eval/replay_summary.jso[n] eval/attacks_summary.jso[n] ./eval/
+# /materials (app/api/materials.py): the source run (SOURCE_RUN in tools/Makefile.inc) and its aggregated summary,
+# the filled cost sheet, the whitelisted documents. docs/FORM.md is not shipped.
+COPY tools/Makefile.inc ./tools/
+COPY eval/summaries ./eval/summaries/
+COPY docs/cost ./docs/cost/
+COPY docs/JURY_GUIDE.md docs/ECONOMICS.md docs/MODEL_CHOICE.md docs/PILOT.md docs/DEPLOY.md ./docs/
+COPY README.md ./
 
 RUN mkdir -p var/logs var/kp data && chown -R app:app /app/var /app/data
 USER app

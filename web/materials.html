@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Материалы для жюри · «Подбор» · Софтлайн</title>
+<!-- served by app/api/materials.py: the slots in double braces are filled on the server -->
+<link rel="stylesheet" href="/brand.css">
+<style>
+  /* colors, fonts, radius come from brand.css; layout repeats web/proof.html */
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--sl-bg); color: var(--sl-black); font: 15px/1.55 var(--sl-font); }
+  a { color: var(--sl-crimson); }
+  a:hover { color: var(--sl-crimson-hover); }
+  :focus-visible { outline: 2px solid var(--sl-focus); outline-offset: 2px; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 20px; }
+  .demo-bar { background: var(--sl-black); color: var(--sl-surface); font-size: 12.5px; }
+  .demo-bar .wrap { padding-top: 7px; padding-bottom: 7px; }
+  header.top { background: var(--sl-surface); border-bottom: 1px solid var(--sl-divider); }
+  header.top .wrap { display: flex; align-items: center; gap: 20px; min-height: 64px; --sl-logo-h: 34px; flex-wrap: wrap; }
+  header.top nav { margin-left: auto; display: flex; gap: 18px; font-size: 14px; font-weight: 600; flex-wrap: wrap; }
+  header.top nav a { text-decoration: none; }
+  header.top nav a:hover { text-decoration: underline; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 26px 0 6px; }
+  .lead { margin: 0 0 4px; font-size: 16px; }
+  .note { color: var(--sl-graphite); font-size: 13.5px; margin: 0; }
+  .note b { color: var(--sl-black); }
+  section { background: var(--sl-surface); border: 1px solid var(--sl-divider); border-radius: var(--sl-radius-l); padding: 20px 24px; margin: 18px 0; }
+  section h2 { font-size: 19px; margin: 0 0 10px; }
+  section p { margin: 0 0 10px; }
+  .btn { display: inline-block; text-decoration: none; border: 1px solid var(--sl-crimson); background: var(--sl-crimson); color: var(--sl-surface); border-radius: var(--sl-radius-s); padding: 8px 14px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: var(--sl-crimson-hover); border-color: var(--sl-crimson-hover); color: var(--sl-surface); }
+  .btn.ghost { background: transparent; color: var(--sl-crimson); }
+  .btn.ghost:hover { background: var(--sl-crimson-soft); color: var(--sl-crimson); }
+  .steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: flex; flex-direction: column; gap: 12px; }
+  .steps li { counter-increment: s; position: relative; padding-left: 36px; }
+  .steps li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%; background: var(--sl-black); color: var(--sl-surface); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+  .steps li b { display: block; }
+  .steps li span { color: var(--sl-black-mid); font-size: 14px; }
+  .phrase { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 2px; }
+  .phrase code { background: var(--sl-surface-2); border-radius: var(--sl-radius-s); padding: 6px 10px; font-family: var(--sl-font); font-size: 14px; overflow-wrap: anywhere; }
+  .phrase .btn { padding: 5px 10px; font-size: 13px; }
+  .nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 14px 0 0; }
+  .nums div { border: 1px solid var(--sl-divider); border-radius: var(--sl-radius); padding: 10px 12px; }
+  .nums dt { font-size: 12.5px; color: var(--sl-graphite); }
+  .nums dd { margin: 2px 0 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .meta-line { font-size: 13px; color: var(--sl-graphite); margin: 10px 0 0; overflow-wrap: anywhere; }
+  code { font-family: var(--sl-mono); font-size: 12.5px; }
+  .player { width: 100%; max-height: 480px; background: var(--sl-black); border-radius: var(--sl-radius); margin-bottom: 10px; }
+  .docs, .limits { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+  .docs a { font-weight: 600; }
+  footer { color: var(--sl-graphite); font-size: 13px; padding: 4px 0 60px; }
+  @media (max-width: 760px) { .nums { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 560px) {
+    .wrap { padding: 0 16px; }
+    header.top .wrap { --sl-logo-h: 28px; min-height: 56px; gap: 10px; }
+    header.top nav { margin-left: 0; gap: 14px; font-size: 13px; padding-bottom: 8px; }
+    h1 { font-size: 21px; }
+    section { padding: 16px; border-radius: var(--sl-radius); }
+    .nums dd { font-size: 17px; }
+  }
+</style>
+</head>
+<body>
+<div class="demo-bar" role="note"><div class="wrap"><b>Демо-стенд хакатона ИИкузница.</b> Не является сайтом store.softline.ru.</div></div>
+<header class="top">
+  <div class="wrap">
+    <a class="sl-logo" href="/" aria-label="Софтлайн Решения, демо-стенд"><img src="/img/softline-logo-400.png" width="400" height="88" alt="Софтлайн Решения"></a>
+    <nav aria-label="Разделы">
+      <a href="/">Демо-страница с чатом</a>
+      <a href="/manager.html?demo=1">Экран менеджера</a>
+      <a href="/proof">Проверка защит</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Подбор: материалы для жюри</h1>
+  <p class="lead">Чат-агент магазина Store: подбирает программу по каталогу, считает сумму кодом, готовит черновик КП и передаёт сложные случаи менеджеру.</p>
+  <p class="note"><b>{{MODEL}}</b> (тот же источник, что <a href="/healthz">/healthz</a>, поле model).</p>
+
+  <section aria-labelledby="h-steps">
+    <h2 id="h-steps">Проверить за 10 минут</h2>
+    <ol class="steps">
+      <li><b><a href="/" target="_blank" rel="noopener">Чат клиента</a></b>
+        <span>Откройте чат кнопкой на странице и вставьте фразу заказчика. Ответьте на вопросы агента, например «Exchange, Windows, новая на год».</span>
+        <div class="phrase"><code id="phrase">не знаю, что нужно, но хотим защитить почту и файлы на 50 сотрудников</code><button class="btn ghost" type="button" id="copy">Копировать</button></div>
+      </li>
+      <li><b>Черновик КП</b>
+        <span>Напишите «а есть ли российский аналог?», затем «первый вариант». В чате появится PDF «черновик КП» с той же суммой, что в карточке.</span></li>
+      <li><b><a href="/manager.html?demo=1" target="_blank" rel="noopener">Экран менеджера, просмотр</a></b>
+        <span>Диалоги, причины передачи и КП без прав записи. Вход с полными правами менеджера есть в тексте формы.</span></li>
+      <li><b>Цикл обучения</b>
+        <span>Менеджер отвечает на переданный вопрос, ответ попадает в базу знаний, и следующий клиент с тем же вопросом получает его сразу.</span></li>
+      <li><b><a href="/proof" target="_blank" rel="noopener">Проверка защит</a></b>
+        <span>Фейковая модель пишет неверную цену и артикул, код это ловит. Здесь же атаки и доступ к чужим данным.</span></li>
+    </ol>
+  </section>
+
+  {{MEDIA}}
+
+  <section aria-labelledby="h-cost">
+    <h2 id="h-cost">Расчёт стоимости</h2>
+    <p>Заполненный шаблон организатора. Скачивается без входа.</p>
+    {{COST_LINK}}
+    {{NUMBERS}}
+  </section>
+
+  <section aria-labelledby="h-docs">
+    <h2 id="h-docs">Документы</h2>
+    <ul class="docs">
+{{DOCS}}
+    </ul>
+  </section>
+
+  <section aria-labelledby="h-limits">
+    <h2 id="h-limits">Что проверено и чего нет</h2>
+    <ul class="limits">
+      <li>Цены, суммы и артикулы код сверяет с фидом. Ошибки подбора эта проверка не ловит: ложное «нет в каталоге» и не та линейка встречаются.</li>
+      <li>Нет API магазина, кабинета, CRM и 1С (условие задачи). Цена и наличие только из фида. Позиции без цены уходят менеджеру.</li>
+      <li>Счёт не делается: в ТЗ хакатона он необязателен. Агент делает черновик КП для менеджера.</li>
+      <li>Адаптер Webim проверен на нашем эмуляторе. Живого аккаунта Webim у нас нет.</li>
+      <li>Ответ из Telegram в чат не построен. Уведомление менеджеру есть.</li>
+      <li>Нет метрики покупок. Её даёт только пилот на живом трафике.</li>
+    </ul>
+  </section>
+  <footer>Код страницы: <code>web/materials.html</code>, <code>app/api/materials.py</code>. Все числа читаются из файла прогона при загрузке страницы.</footer>
+</main>
+<script>
+  (function () {
+    var b = document.getElementById("copy");
+    b.addEventListener("click", function () {
+      var t = document.getElementById("phrase").textContent;
+      var done = function () { b.textContent = "Скопировано"; setTimeout(function () { b.textContent = "Копировать"; }, 1500); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t).then(done, function () { b.textContent = "Выделите текст"; });
+      } else { b.textContent = "Выделите текст"; }
+    });
+  })();
+</script>
+</body>
+</html>

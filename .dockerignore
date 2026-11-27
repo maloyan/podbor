@@ -12,8 +12,15 @@ data
 eval/*
 !eval/replay_summary.json
 !eval/attacks_summary.json
+!eval/summaries
 docs/*
 !docs/GUARDS.md
+!docs/JURY_GUIDE.md
+!docs/ECONOMICS.md
+!docs/MODEL_CHOICE.md
+!docs/PILOT.md
+!docs/DEPLOY.md
+!docs/cost
 *.sqlite
 *.db
 .DS_Store
