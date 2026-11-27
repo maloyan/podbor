@@ -219,6 +219,21 @@ def is_question(answer: dict) -> bool:
     return not answer.get("cards") and "?" in (answer.get("text") or "")
 
 
+def cut_text(text: str) -> bool:
+    """Wave 20: a sentence cut in the middle of a clause («В каталоге я»): under 5 words and no final punctuation.
+    Placeholders ({{name:…}}) are not words of this test."""
+    raw = str(text or "").strip()
+    t = PH_RE.sub("", raw).strip()
+    if not t or PH_RE.search(raw):
+        return False
+    return not re.search(r"[.!?…:)»\"]$", t) and len(re.findall(r"\w+", t)) < 5
+
+
+# wave 20: the client's turn answers the clarifying question (a count, the OS, the mail server, a term)
+SLOT_ANSWER_RE = re.compile(r"\d|windows|linux|mac\s*os|astra|exchange|сервер|рабоч\w*\s+(?:мест|станц)|облак|"
+                            r"лицензи|\bгод\b|\bпк\b|компьютер|почт|файл", re.IGNORECASE)
+
+
 def article_codes(text: str) -> list[str]:
     """Article-like codes of a client message: letters and digits, 6+ chars (kl4863rakfs, lbs-ac-12m-25-a3, kl4500ra*fs)."""
     out = []
@@ -1849,6 +1864,15 @@ class Agent:
                 answer = code_ans
                 state["path"] = "checker_code"
                 self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "checker_code"})
+        need_ans = self._need_fallback(ctx, dialog, masked, answer, state)
+        if need_ans is not None:
+            answer = need_ans
+            state["path"] = "need_code"
+            self._log({"dialog_id": dialog_id, "turn": turn_no, "tool": "need_code", "cards": answer["cards"]})
+        elif answer is not None and not answer.get("cards") and cut_text(answer.get("text")):
+            # wave 20: a cut sentence («В каталоге я») is never sent: the code's operator text instead
+            answer = {**answer, "text": prompts.PARTIAL_TEXT_OPERATOR, "confidence": "low",
+                      "quick_replies": [OPERATOR_BUTTON]}
         if answer is None:
             reason = reason or "лимит шагов"
             answer = {"text": "", "cards": [], "quick_replies": [], "sources": [], "handoff": True,
@@ -2220,6 +2244,47 @@ class Agent:
         if fix.get("_pair_fixed"):
             return {**ans, "cards": fix["cards"], "text": fix["text"]}
         return ans
+
+    def _need_fallback(self, ctx: ToolContext, dialog: dict, masked: str, answer: dict | None,
+                       state: dict) -> dict | None:
+        """Wave 20: a need dialog, the client's turn answers the clarifying question, and the model's turn ends with
+        no cards (checker rejection, empty or cut text, low-confidence fallback, deadline). The code calls
+        need_variants with the dialog's slots and answers with the two top variants (the text and the card order of
+        the wave-17 selection guard). None: the old behaviour stays (no need, a topic change, no priced pair)."""
+        if ctx.kp_url or ctx.handoff is not None:
+            return None
+        if answer is not None:
+            text = str(answer.get("text") or "")
+            weak = (answer.get("confidence") == "low" or answer.get("_partial") or not text.strip() or cut_text(text)
+                    or state.get("path") == "deadline_code")
+            # a question (the model's or the code's next slot question) is a full turn, not a lost one
+            if (answer.get("cards") or answer.get("handoff") or answer.get("kp_url") or not weak
+                    or text.rstrip().endswith("?")):
+                return None
+        slots = dialog["slots"]
+        if slots.get("proposed") or int(slots.get("questions_asked", 0)) < 1:
+            return None
+        merged = {**slots, **{k: v for k, v in ctx.slot_updates.items() if v not in (None, "")}}
+        cats = merged.get("need_categories") or merged.get("need_hint_categories")
+        if not cats or not self._need_mode(ctx, dialog):
+            return None
+        # the client's turn fills the slots; a question, an operator ask, a discount or an analog ask is another topic
+        if ("?" in masked or wants_operator(masked) or discount_ask(masked) or ANALOG_RE.search(masked)
+                or not SLOT_ANSWER_RE.search(masked)):
+            return None
+        if len(ctx.variant_pair) != 2:
+            from app.agent.tools import _need_variants  # noqa: PLC0415
+            try:
+                _need_variants({"category_ids": list(cats), **({"quantity": int(merged["quantity"])}
+                                                                if merged.get("quantity") else {})}, ctx)
+            except Exception as e:  # noqa: BLE001  the old behaviour stays
+                log.warning("need fallback need_variants failed: %s", e)
+                return None
+        if len(ctx.variant_pair) != 2:
+            return None
+        pair = list(ctx.variant_pair)
+        return {"text": self._pair_text(ctx, pair), "cards": pair, "quick_replies": [], "sources": [],
+                "handoff": False, "confidence": "high"}
 
     def _pair_text(self, ctx: ToolContext, pair: list[str]) -> str:
         """Wave 17 (item 0): the text of the two variants the code ranked, one reason line each (as _code_variants)."""
