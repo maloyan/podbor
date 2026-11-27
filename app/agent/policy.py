@@ -49,6 +49,14 @@ OPERATOR_NOT_RE = re.compile(r"оператор\w*\s+(?:эдо|электрон�
                              re.IGNORECASE)
 
 
+# wave 12, item B (record 101368): a КП request that names the manager only as its addressee is a КП request
+KP_ASK_RE = re.compile(r"\bкп\b|коммерческ\w*\s+предложени\w*", re.IGNORECASE)
+OPERATOR_DIRECT_RE = re.compile(r"позвать\s+оператора|(?:позов|позв|соедин|переключ|подключ|поговор|свяжите)\w*|"
+                                r"(?:жив\w+|реальн\w+|настоящ\w+)\s+(?:человек|менеджер|оператор)|"
+                                r"^\W*(?:оператор\w*|человек\w*|менеджер\w*)\W*$|\b(?:operator|human|live agent)\b",
+                                re.IGNORECASE)
+
+
 def wants_operator(text: str) -> bool:
     """True when the client asks for a person. Short and plain: no model, no arguing."""
     t = (text or "").strip()
@@ -56,6 +64,8 @@ def wants_operator(text: str) -> bool:
         return False
     if OPERATOR_NOT_RE.search(t):
         return False
+    if KP_ASK_RE.search(t) and not OPERATOR_DIRECT_RE.search(t):
+        return False  # «подготовьте КП и передайте менеджеру»: a КП request, the manager checks the draft anyway
     return bool(OPERATOR_RE.search(t))
 
 
@@ -85,7 +95,13 @@ def request_number(text: str) -> str | None:
 
 # ---------------------------------------------------------------- discounts, deferral, hard cases
 
-DISCOUNT_RE = re.compile(r"скидк|скидоч|дешевле|подешевле|уступ|купон|промокод|discount|coupon|cheaper", re.IGNORECASE)
+DISCOUNT_RE = re.compile(r"скидк|скидоч|дешевле|подешевле|уступ|купон|промокод|discount|coupon|cheaper|"
+                         # wave 12 (R04b item 5): price pressure with no percent gets the coupon and the operator too
+                         r"(?<![а-яё])(?:дорог(?:о|овато|ая|ой\s+(?:цен|вариант)|ие)|дороговат\w*)(?![а-яё])|"
+                         r"сниз\w*\s+(?:цен|стоимост)|скин\w*\s+(?:цен|немного|\d)|сбав\w*|"
+                         r"у\s+конкурент\w*|в\s+друг\w+\s+(?:магазин|мест)\w*\s+дешевл|"
+                         r"сделайте\s+(?:за\s+|по\s+)?\d[\d\s]{2,}|иначе\s+(?:уйд|ухож|пойд)\w*|"
+                         r"price\s+match|too\s+expensive|lower\s+(?:the\s+)?price", re.IGNORECASE)
 DEFER_RE = re.compile(r"отсрочк|постоплат|пост-оплат|рассрочк|оплат\w*\s+(?:потом|позже|после\s+(?:получ|постав))|"
                       r"по\s+факту\s+(?:постав|получ)|deferr|post-?payment|pay\s+later", re.IGNORECASE)
 PERCENT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:%|процент\w*|percent)", re.IGNORECASE)
@@ -94,7 +110,7 @@ BIG_TERMS_RE = re.compile(r"оптов|цен\w*\s+за\s+объ[её]м|объ[
                           r"контрактн\w+\s+цен|volume\s+(?:price|discount)|partner\s+price|special\s+price|"
                           r"скидк\w*\s+(?:больше|побольше|выше|покрупнее)|(?:больш|максимальн|хорош)\w+\s+скидк",
                           re.IGNORECASE)
-TENDER_RE = re.compile(r"(?<![а-яёa-z])еат(?![а-яёa-z])|(?<![а-яёa-z])бер[её]зк[аеиуо]\w*|госзакуп|гос\.\s*закуп|(?<![а-яёa-z])тендер|\btenders?\b|аукцион|котиров|44[-\s]?фз|223[-\s]?фз|\bфз[-\s]?(?:44|223)\b|"
+TENDER_RE = re.compile(r"(?<![а-яёa-z])иогв(?![а-яёa-z])|(?<![а-яёa-z])еат(?![а-яёa-z])|(?<![а-яёa-z])бер[её]зк[аеиуо]\w*|госзакуп|гос\.\s*закуп|(?<![а-яёa-z])тендер|\btenders?\b|аукцион|котиров|44[-\s]?фз|223[-\s]?фз|\bфз[-\s]?(?:44|223)\b|"
                        r"\bеис\b|zakupki|\bнмцк\b|начальн\w+\s+(?:\(?максимальн\w+\)?\s+)?цен\w+\s+контракт|"
                        r"электронн\w+\s+(?:торгов\w+\s+)?площадк|конкурсн\w+\s+(?:процедур|документац|заявк)|"
                        r"конкурентн\w+\s+(?:закупк|процедур|отбор)|закупк\w*\s+(?:\w+\s+){0,2}конкурентн|"
@@ -102,6 +118,26 @@ TENDER_RE = re.compile(r"(?<![а-яёa-z])еат(?![а-яёa-z])|(?<![а-яёa-z
                        r"закупк\w*\s+у\s+единственн\w+\s+поставщик|единственн\w+\s+поставщик|"
                        r"запрос\w*\s+(?:котировок|предложений)\s+(?:в|на)\s+(?:электронн|еис|площадк)",
                        re.IGNORECASE)
+# Wave 12 (R04b batch 3, item Q): words of a state buyer or a procurement. They are signals for the MODEL's own tender
+# hand-off (the guard never blocks it when the client wrote them), not code triggers by themselves: «прямая закупка
+# малого объёма через сайт» stays a normal purchase for the code paths.
+PROCUREMENT_RE = re.compile(
+    r"(?<![а-яёa-z])(?:госучрежден\w*|гос\.?\s*учрежден\w*|государственн\w+\s+учрежден\w*|бюджетн\w+\s+учрежден\w*|"
+    r"казённ\w+\s+учрежден\w*|казенн\w+\s+учрежден\w*|иогв|нмцк|закупк\w*|закупочн\w*|электронн\w+\s+аукцион\w*|"
+    r"госзаказчик\w*|госорган\w*)(?![а-яёa-z])", re.IGNORECASE)
+# Priority of hand-off reasons: a later rule of the dialog may change the code only to a stronger one (wave 12, batch
+# 2 item C: «тендер» wins over «нет в каталоге» on the next turn).
+CODE_RANK = {"tender": 9, "documents": 8, "special_terms": 7, "client_request": 6, "no_price": 5, "not_in_feed": 4,
+             "not_in_catalog": 3, "model_unavailable": 2, "checker_fallback": 1, "low_confidence": 0}
+
+
+def code_wins(new: str | None, old: str | None) -> bool:
+    """True when the hand-off code `new` should replace `old` (strictly stronger)."""
+    if not new or new not in CODE_RANK:
+        return False
+    return CODE_RANK[new] > CODE_RANK.get(old or "", -1)
+
+
 DOCS_RE = re.compile(r"(?:наш\w*|сво\w*|их)\s+(?:форм\w+\s+|бланк\w*\s+)?договор|договор\w*\s+(?:с\s+печат|на\s+бумаг|"
                      r"в\s+двух|поставки)|подпис\w*\s+(?:наш\w*\s+|сво\w*\s+)?договор|(?:типов\w+|рамочн\w+)\s+договор|"
                      r"протокол\w*\s+разноглас|гарантийн\w*\s+письм|спецификаци\w*\s+к\s+договор|"

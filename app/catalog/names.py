@@ -207,8 +207,24 @@ _RX_TERM_M = re.compile(r"(\d+)\s*(?:мес|месяц)", re.I)
 _RX_PERP = re.compile(r"бессрочн|perpetual", re.I)
 
 
+# Wave 12 (R04b item P): «на 1 год с правом бессрочного использования» (Р7-Офис, Granulex) IS a perpetual right
+_RX_PERP_RIGHT = re.compile(r"с\s+правом\s+(?:последующего\s+)?бессрочн", re.I)
+PERPETUAL_RIGHT_TEXT = ("лицензия на 1 год с правом бессрочного использования: по окончании года пользоваться "
+                        "программой можно бессрочно")
+# «, 1 год» / «(2 года)» / «— 3 года» with no «на» (Kaiten «(версия Стандарт), 1 год»)
+_RX_TERM_Y_BARE = re.compile(r"(?:,|\(|—|-)\s*(\d{1,2})\s*(?:год|года|лет)\b", re.I)
+_RX_TERM_YEARLY = re.compile(r"(?<![а-яё])годов(?:ая|ой|ую|ые)(?![а-яё])", re.I)
+
+
+def perpetual_right(name: str) -> bool:
+    """True for «на 1 год с правом бессрочного использования»: the feed's own words for a perpetual right."""
+    return bool(_RX_PERP_RIGHT.search(name or ""))
+
+
 def term_months(name: str, params: dict[str, list[str]]) -> int | None:
-    """Term in months; 0 = бессрочная; None = unknown."""
+    """Term in months; 0 = бессрочная (also «с правом бессрочного использования»); None = unknown."""
+    if perpetual_right(name):
+        return 0
     m = _RX_TERM_Y.search(name)
     if m:
         return int(m.group(1)) * 12
@@ -217,6 +233,11 @@ def term_months(name: str, params: dict[str, list[str]]) -> int | None:
         return int(m.group(1))
     if _RX_PERP.search(name):
         return 0
+    m = _RX_TERM_Y_BARE.search(name)
+    if m and 0 < int(m.group(1)) <= 10:
+        return int(m.group(1)) * 12
+    if _RX_TERM_YEARLY.search(name) and not re.search(r"техническ\w* поддержк|сертификат", name, re.I):
+        return 12
     for v in params.get("Срок действия", []):
         v = v.strip().lower()
         if v.startswith("бессроч"):
@@ -293,7 +314,7 @@ def edition(name: str, vendor: str, stem: str, params: dict[str, list[str]]) -> 
     canon: list[str] = []
     stem_l = stem.lower().replace("»", "").replace("«", "")
     for f in found:
-        c = EDITION_SYNONYMS.get(f.lower().replace("ё", "е"), f)
+        c = edition_synonym(f, vendor, name)
         cl = c.lower()
         # «Стандартный уровень» is a support level, «Рабочая станция» / «Серверная» a purpose: own slots.
         if cl in stem_l or cl.endswith(" уровень") or cl == "рабочая станция" or cl.startswith("сервер") or cl == "server":
@@ -307,6 +328,27 @@ EDITION_SYNONYMS = {
     "усиленный": "Воронеж", "усиленная": "Воронеж", "максимальный": "Смоленск", "максимальная": "Смоленск",
     "базовый": "Орел", "орёл": "Орел", "орел": "Орел", "воронеж": "Воронеж", "смоленск": "Смоленск",
 }
+# The literal Astra edition names: these stay as they are for every vendor (Панорама «для Astra Linux … Смоленск»).
+_ASTRA_LITERAL = {"орел", "воронеж", "смоленск"}
+_ASTRA_RX = re.compile(r"astra|астра", re.I)
+
+
+def is_astra(vendor: str | None, name: str | None = None) -> bool:
+    """True for the lines of the vendor Группа Астра (Astra Linux): the only lines where «Максимальный» = «Смоленск».
+    A product of another vendor «для Astra Linux» is not one: its «базовая» edition is its own."""
+    return bool(_ASTRA_RX.search(vendor or ""))
+
+
+def edition_synonym(word: str, vendor: str | None, name: str | None = None) -> str:
+    """Wave 12 (R04b item 1): the Astra alias table («Максимальный» = «Смоленск», «Усиленный» = «Воронеж», «Базовый»
+    = «Орел») applies ONLY to Astra lines. A global table gave Secret Net Studio 8 («максимальная защита») the made-up
+    edition «Смоленск». A literal Astra name keeps its one spelling everywhere."""
+    key = str(word).lower().replace("ё", "е")
+    if key in _ASTRA_LITERAL:
+        return EDITION_SYNONYMS[key]
+    if key in EDITION_SYNONYMS and is_astra(vendor, name):
+        return EDITION_SYNONYMS[key]
+    return word
 
 
 # ---------- bands and quantity ----------
@@ -646,3 +688,28 @@ def platform_fit(have: list[str], want: list[str]) -> int:
     if set(have) & fam:  # the family only: 2 for a family hint, 1 for a distro hint («Linux» for «Astra»)
         return 2 if any(_FAMILY.get(w, w) == w for w in want if _FAMILY.get(w, w) in set(have)) else 1
     return 0
+
+
+
+def pack_claim_ok(offers: list, n: int, per_unit_ok: bool = True) -> bool:
+    """Wave 12 (R04b item 6): a statement «линейка X на N пользователей» is true only when an offer of the line sells
+    exactly N: a pack of N, a per-unit band that holds N, or (per_unit_ok) a per-unit offer with no band. A claim
+    about a pack or band size («линейка на 3 пользователя») passes per_unit_ok=False. Mathcad: packs of 10, 25, 50 …
+    → no 3-seat pack, the statement is cut."""
+    def get(o, k):
+        return o.get(k) if isinstance(o, dict) else getattr(o, k, None)
+    for o in offers or []:
+        unit = get(o, "price_unit")
+        pack = get(o, "pack_size")
+        lo, hi = get(o, "band_from"), get(o, "band_to")
+        if unit == "per_pack":
+            if (pack or hi) and int(pack or hi) == int(n):
+                return True
+            continue
+        if lo is None and hi is None:
+            if per_unit_ok:
+                return True
+            continue
+        if (lo is None or int(lo) <= n) and (hi is None or n <= int(hi)):
+            return True
+    return False

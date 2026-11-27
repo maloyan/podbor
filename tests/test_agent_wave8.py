@@ -277,7 +277,7 @@ async def test_outside_product_gets_same_class_cards(tmp_path):
               q("Tableau в каталоге нет.", handoff=True, handoff_code="not_in_catalog")]
     agent, _ = make_agent(tmp_path, script)
     a, _ = await run(agent, "нужен Tableau на 5 рабочих станций")
-    assert not a["handoff"] and a["cards"] and "того же класса" in a["text"]
+    assert a["handoff"] and a["cards"] and "того же класса" in a["text"]  # wave 12: the owner's hand-off rule
 
 
 # ---------------------------------------------------------------- 5. priced offer → never «нет цены»; consent → КП

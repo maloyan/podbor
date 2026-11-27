@@ -48,7 +48,7 @@ def test_manager_messages_are_not_sent_as_assistant(tmp_path):
     st.add_message(did, "user", "привет", masked="привет")
     st.add_message(did, "manager", "Здравствуйте, это менеджер")
     _, recent = st.history_for_model(did)
-    assert recent[-1]["role"] == "assistant" and recent[-1]["content"].startswith("[менеджер]")
+    assert recent[-1]["role"] == "assistant" and recent[-1]["content"].startswith("[сообщение менеджера магазина (достоверно)]")
 
 
 def test_kp_and_draft(tmp_path):

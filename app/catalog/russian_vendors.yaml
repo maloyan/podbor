@@ -98,3 +98,5 @@ vendors:
   - {vendor: "KVADRA", name: "KVADRA"}
   - {vendor: "Булат", name: "Булат"}
   - {vendor: "Гранд", name: "Гранд (ГРАНД-Смета)"}
+  # wave 12 (R04b batch 2 item G): КриптоАРМ (ООО «Цифровые технологии», Digt) showed «Российский вендор: нет»
+  - {vendor: "Digt", name: "Цифровые технологии (КриптоАРМ)", registry_query: "КриптоАРМ"}

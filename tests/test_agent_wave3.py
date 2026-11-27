@@ -315,10 +315,11 @@ def test_covers_text_and_kp_note(tmp_path):
     cat = FakeCatalog()
     picks = {"2002": {"quantity": 1, "unit_price": "80818.40", "total": "80818.40", "covers": 50}}
     card = render_card(cat, "2002", picks)
-    assert card["covers_text"] == "пакет на 50 мест"
+    # wave 12 (R04b item 2): the unit word is the offer's own («пакет на 50 пользователей» in its name)
+    assert card["covers_text"] == "пакет на 50 пользователей"
     ctx = ctx_for(cat, "да, оформите")
     ctx.picks.update(picks)
-    assert kp_rows(ctx, ["2002"])[0]["note"] == "1 шт. (пакет на 50 мест)"
+    assert kp_rows(ctx, ["2002"])[0]["note"] == "1 шт. (пакет на 50 пользователей)"
 
 
 # ---- «есть ли российский аналог?»: priced analog lines come with cards (up to 3)

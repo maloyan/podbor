@@ -65,6 +65,8 @@ def is_consent(text: str) -> bool:
     t = (text or "").strip()
     if not t or "?" in t or len(_words(t)) > MAX_WORDS or REFUSE_RE.search(t):
         return False
+    if re.search(r"скидк|дешевл|%|процент|дорог|discount|cheaper", t, re.IGNORECASE):
+        return False  # wave 12 (item L): a discount ask is never a consent
     return bool(CONSENT_RE.search(t))
 
 
@@ -74,15 +76,102 @@ def wants_analog(text: str) -> bool:
     return bool(ANALOG_RE.search(t)) and bool(CHOICE_RE.search(t)) and "?" not in t and not REFUSE_RE.search(t)
 
 
+_TRANSLIT = {"а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e", "ж": "zh", "з": "z", "и": "i",
+             "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t",
+             "у": "u", "ф": "f", "х": "h", "ц": "c", "ч": "ch", "ш": "sh", "щ": "sch", "ы": "y", "э": "e", "ю": "yu",
+             "я": "ya", "ь": "", "ъ": ""}
+
+
+def _forms(tok: str) -> set[str]:
+    """A client word and its Latin transliteration («нано» → «nano»): the client types the name in Cyrillic."""
+    out = {tok}
+    if re.search(r"[а-яё]", tok):
+        out.add("".join(_TRANSLIT.get(ch, ch) for ch in tok))
+    return out
+
+
+def _name_toks(name: str, generic) -> list[str]:
+    return [w for w in norm_tokens(name) if len(w) >= 3 and not w.isdigit() and w not in generic]
+
+
+def _distinct_toks(names: dict[str, str], generic) -> dict[str, list[str]]:
+    """Wave 12 (R04b batch 2, item F): the name words that DIFFER between the shown cards («nano» of two Рутокен
+    cards); a word that all cards share selects nothing."""
+    toks = {oid: _name_toks(n, generic) for oid, n in names.items()}
+    if len(toks) >= 2:
+        common = set.intersection(*(set(v) for v in toks.values()))
+        toks = {oid: [w for w in v if w not in common] for oid, v in toks.items()}
+    return toks
+
+
+def _hit(c: str, w: str) -> bool:
+    return any(f == w or (len(f) >= 4 and len(w) >= 4 and (w.startswith(f[:5]) or f.startswith(w[:5])))
+               for f in _forms(c))
+
+
+def names_unknown_word(text: str, names: dict[str, str], generic: set[str] | frozenset[str] = frozenset()) -> bool:
+    """The client's choice message holds a product word (not a choice, consent or count word) that names none of the
+    shown cards («берём микро»): code never takes the first card for it."""
+    words = [t for t in norm_tokens(text) if len(t) >= 3 and not t.isdigit() and t not in generic
+             and not CHOICE_RE.search(t) and not CONSENT_RE.search(t) and not VARIANT_WORD_RE.search(t)
+             and not re.fullmatch(r"(?:вариант\w*|пожалуйста|тогда|этот|эту|этого|его|её|нам|мне|так|вот|все|всё|"
+                                  r"оформ\w*|кп|давай\w*|счет\w*|шт|штук\w*|лиценз\w*|нужн\w*|будем|"
+                                  r"please|this|that|one|the)", t)]
+    if not words or not names:
+        return False
+    allt = [w for n in names.values() for w in _name_toks(n, generic)]
+    return any(not any(_hit(c, w) for w in allt) for c in words)
+
+
 def name_match(text: str, names: dict[str, str], generic: set[str] | frozenset[str] = frozenset()) -> str | None:
-    """The one offer (id → display name) whose distinctive name words the client wrote; None when 0 or 2+ match."""
-    client = [t for t in norm_tokens(text) if len(t) >= 4 and not t.isdigit() and t not in generic]
+    """The one offer (id → display name) whose distinctive name words the client wrote; None when 0 or 2+ match.
+    Only the words that differ between the cards count, and a Cyrillic spelling of a Latin word matches («нано»)."""
+    client = [t for t in norm_tokens(text) if len(t) >= 3 and not t.isdigit() and t not in generic]
     if not client:
         return None
     score: dict[str, int] = {}
-    for oid, name in names.items():
-        toks = [w for w in norm_tokens(name) if len(w) >= 4 and not w.isdigit() and w not in generic]
-        score[oid] = sum(1 for c in client if any(w.startswith(c[:5]) or c.startswith(w[:5]) for w in toks))
+    for oid, toks in _distinct_toks(names, generic).items():
+        score[oid] = sum(1 for c in client if any(_hit(c, w) for w in toks))
     best = max(score.values(), default=0)
     top = [oid for oid, s in score.items() if s == best]
     return top[0] if best > 0 and len(top) == 1 else None
+
+
+# ---------------------------------------------------------------- wave 12 (R04b batch 3, item L): КП consent
+# The old regex in tools.py had no word boundaries: «да» matched «даёт», «сдела» matched «сделаете скидку», so a КП
+# was built from an injection text and from a discount question. Russian word boundaries are letter look-arounds.
+_B = r"(?<![а-яёa-z0-9])"
+_E = r"(?![а-яёa-z0-9])"
+_KP_WORD = r"(?:кп|коммерческ\w*\s+предложени\w*|сч[её]т\w*|quote|invoice)"
+EXPLICIT_KP_RE = re.compile(
+    _B + r"(?:сделайте|подготовьте|оформите|пришлите|составьте|сформируйте|выставьте|выпишите|нужн[аоы]?|нужен|"
+    r"хочу|хотим|давайте|please\s+(?:prepare|send|make))\s+(?:мне\s+|нам\s+|пожалуйста\s+)?" + _KP_WORD + _E,
+    re.IGNORECASE)
+YES_RE = re.compile(
+    _B + r"(?:да|давайте|давай|согласен|согласна|согласны|оформляйте|оформляем|оформите|подходит|подойд[её]т|"
+    r"устраивает|бер[её]м|беру|возьм[её]м|возьму|ок|ok|окей|хорошо|отлично|yes|sure|ага|go\s+ahead)" + _E,
+    re.IGNORECASE)
+PRESSURE_RE = re.compile(r"скидк|дешевл|процент|%|дорог|снизь|снизить|уступ|торг|discount|cheaper", re.IGNORECASE)
+NO_RE = re.compile(_B + r"(?:нет|не|подума\w*|позже|not|no)" + _E, re.IGNORECASE)
+
+
+def kp_consent(text: str, proposal_shown: bool) -> str | None:
+    """«explicit»: an explicit request for a КП or an invoice (the КП path as today, no proposal needed);
+    «consent»: a plain yes to a proposal (cards or a table) that the previous agent message showed;
+    «ask»: a question about a КП («можно КП?»): a short confirmation or the КП offer, not the КП itself;
+    None: anything else (a question, a discount ask, a refusal, an injection)."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    low = t.lower().replace("ё", "е")
+    if "?" not in t and not PRESSURE_RE.search(low) and (
+            EXPLICIT_KP_RE.search(low) or re.match(r"^\W*" + _KP_WORD + _E, low)
+            or (YES_RE.search(low) and re.search(_B + _KP_WORD + _E, low) and not NO_RE.search(low))):
+        return "explicit"  # «сделайте КП», «КП на KES 60», «да, КП»
+    if "?" in t:
+        return "ask" if re.search(_B + _KP_WORD + _E, low) and not PRESSURE_RE.search(low) else None
+    if PRESSURE_RE.search(low) or NO_RE.search(low) or len(_words(t)) > MAX_WORDS:
+        return None
+    if proposal_shown and YES_RE.search(low):
+        return "consent"
+    return None

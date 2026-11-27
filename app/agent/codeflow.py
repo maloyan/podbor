@@ -27,7 +27,8 @@ NEW_WORD_RE = re.compile(r"^\W*(?:нов\w*|первая|впервые|поку
 RENEW_WORD_RE = re.compile(r"продл|renew", re.IGNORECASE)
 CLOUD_RE = re.compile(r"облак|cloud|яндекс\s*360|google|gmail|mail\.ru|vk\s*workspace", re.IGNORECASE)
 OWN_SERVER_RE = re.compile(r"сво\w+\s+сервер|локальн|on-?prem", re.IGNORECASE)
-BUDGET_RE = re.compile(r"(?:бюджет\w*|в\s+пределах|не\s+(?:более|больше|дороже)|максимум|до)\s*[:—-]?\s*"
+BUDGET_RE = re.compile(r"(?:бюджет\w*|в\s+пределах|не\s+(?:более|больше|дороже)|максимум|до|budget|under|below|"
+                       r"up\s+to|within|max(?:imum)?|less\s+than)\s*[:—-]?\s*"
                        r"(\d[\d\s]{0,9}(?:[.,]\d+)?)\s*(тыс\w*\.?|т\.?\s*р|к\b|k\b|млн\w*\.?)?\s*"
                        r"(?:руб\w*\.?|₽|р\.?\b)?", re.IGNORECASE)
 SHORT_WORDS = 6
@@ -41,7 +42,8 @@ def client_budget(text: str) -> int | None:
     for m in BUDGET_RE.finditer(text or ""):
         raw, mult = m.group(1), (m.group(2) or "").lower()
         tail = (text or "")[m.end(1):m.end(1) + 12].lower()
-        money = bool(mult) or bool(re.match(r"\s*(?:руб|₽|р\b|р\.)", tail)) or m.group(0).lower().startswith("бюджет")
+        money = bool(mult) or bool(re.match(r"\s*(?:руб|₽|р\b|р\.|rub)", tail)) or \
+            m.group(0).lower().startswith(("бюджет", "budget"))
         if not money:
             continue
         try:
@@ -75,6 +77,31 @@ def platform_of(text: str) -> str | None:
     return None
 
 
+# wave 12 (R04b item 10): an explicit correction «не 10, а 25», «не 50, а 30 тысяч»: the new value replaces the old
+CORRECTION_RE = re.compile(r"(?<![\w])не\s+(\d[\d\s]{0,8})\s*(тыс\w*\.?|т\.?\s*р\.?|к\b|k\b|млн\w*)?\s*,?\s*а\s+"
+                           r"(\d[\d\s]{0,8}(?:[.,]\d+)?)\s*(тыс\w*\.?|т\.?\s*р\.?|к\b|k\b|млн\w*)?\s*(руб\w*|₽)?",
+                           re.IGNORECASE)
+
+
+def correction(text: str) -> dict:
+    """{budget: N} or {quantity: N} of an explicit correction, else {}."""
+    m = CORRECTION_RE.search(text or "")
+    if not m:
+        return {}
+    mult = (m.group(4) or m.group(2) or "").lower()
+    try:
+        v = float(re.sub(r"\s", "", m.group(3)).replace(",", "."))
+    except ValueError:
+        return {}
+    if mult.startswith(("тыс", "т", "к", "k")):
+        return {"budget": int(v * 1000)}
+    if mult.startswith("млн"):
+        return {"budget": int(v * 1_000_000)}
+    if m.group(5) or v >= 1000:
+        return {"budget": int(v)}
+    return {"quantity": int(v)} if 0 < v < 100000 else {}
+
+
 def client_facts(text: str) -> dict:
     """Slots the client named in this message (only what is plainly said)."""
     out: dict = dict(client_slots(text))
@@ -90,6 +117,7 @@ def client_facts(text: str) -> dict:
     b = client_budget(text)
     if b:
         out["budget"] = b
+    out.update(correction(text))
     return out
 
 

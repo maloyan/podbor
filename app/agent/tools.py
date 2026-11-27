@@ -60,7 +60,7 @@ def dialog_platforms(ctx: "ToolContext") -> list[str]:
 
 UNIT_NUM_RE = re.compile(
     r"(?<![\w.,])(\d{1,6}|одн\w*|один|два|две|три|четыре|пять)\s+(?:[а-яёa-z-]+\s+){0,2}?"
-    r"(администратор\w*|админ\w*|оператор\w*|техник\w*|компьютер\w*|пк\b|рабоч\w+\s+мест\w*|мест\w*|"
+    r"(администратор\w*|админ\w*|оператор\w*|техник\w*|компьютер\w*|пк\b|рабоч\w+\s+мест\w*|рабоч\w+\s+станц\w*|мест\w*|"
     r"пользовател\w*|сотрудник\w*|почтов\w+\s+ящик\w*|ящик\w*|сервер\w*|узл\w*|узел|устройств\w*|"
     r"сесси\w*|подключени\w*|ядер|ядр\w*|человек\w*|чел\b)", re.IGNORECASE)
 # the count AFTER the unit word («админ у нас один», «компьютеров 60»): item 10c
@@ -132,6 +132,80 @@ def client_units(texts: list[str] | str) -> list[tuple[int, str, str]]:
     return out
 
 
+_WS_GROUP = ("workstation", "device", "node")
+# a licence that counts PCs AND servers together: «для ПК, мобильных устройств и файловых серверов» (KSOS), a count
+# of nodes (Kaspersky «по количеству узлов»: a node is any protected device, a file server included)
+_COVERS_SERVERS_RE = re.compile(r"(?:пк|устройств|рабоч\w* станц|компьютер)[^.;]{0,60}сервер|сервер\w*[^.;]{0,40}"
+                                r"(?:пк|рабоч\w* станц)|\bузл|\bузел|\bnodes?\b", re.IGNORECASE)
+
+
+_COUNT_RE = re.compile(r"(?<![\w.,])(\d{1,5})\s*(?:шт\w*|штук\w*|лиценз\w*|копи\w*|pcs)(?![\w])|"
+                       r"(?<![\w.,])(?<!на )(\d{1,5})\s+мест\w*", re.IGNORECASE)
+_NAME_TOK_RE = re.compile(r"[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9]+")
+_GENERIC_NAME = {"лицензия", "лицензии", "лицензий", "годовая", "бессрочная", "электронная", "рабочем", "месте",
+                 "одном", "защита", "постоянная", "версия", "для", "код", "безопасности", "скзи", "новая", "базовая"}
+
+
+def _name_keys(name: str) -> set[str]:
+    return {t.lower()[:6] for t in _NAME_TOK_RE.findall(name or "") if len(t) >= 3
+            and t.lower() not in _GENERIC_NAME}
+
+
+def count_for_offer(text: str, name: str) -> int | None:
+    """Wave 12 (R04b batch 3, item M): the client's count of THIS product in one message. The message is cut into
+    clauses (newline, «;», «,»); the count «N шт / штук / лицензий / мест» of the clause that names the product wins
+    («7 шт Secret Net …, КриптоПро … 8 шт» → 8 for КриптоПро). One count in a clause with no product name («…, 3
+    штуки») belongs to the one product of the message. «на 1 место» is the licence unit, never the count."""
+    t = text or ""
+    keys = _name_keys(name)
+    clauses = [c for c in re.split(r"[\n;,]+", t) if c.strip()]
+    named, bare = [], []
+    for c in clauses:
+        counts = [int(m.group(1) or m.group(2)) for m in _COUNT_RE.finditer(c)]
+        toks = {x.lower()[:6] for x in _NAME_TOK_RE.findall(c)}
+        hits = len(keys & toks)
+        if counts and hits:
+            named.append((hits, counts[-1]))
+        elif counts and not re.search(r"[A-Za-z]{3,}|[А-ЯЁ][а-яё]{3,}", c):
+            bare.extend(counts)
+    if named:
+        return max(named)[1]
+    other_counts = sum(1 for c in clauses if _COUNT_RE.search(c))
+    if len(bare) == 1 and other_counts == 1 and any(keys & {x.lower()[:6] for x in _NAME_TOK_RE.findall(c)}
+                                                    for c in clauses):
+        return bare[0]
+    return None
+
+
+def client_counts(texts: list[str] | str) -> dict[str, int]:
+    """Wave 12 (R04b item 3): the client's count per unit kind, as stated: «10 ПК и 1 файловый сервер» →
+    {workstation: 10, server: 1}. The newest count of a kind wins. PCs, computers and devices are one kind."""
+    out: dict[str, int] = {}
+    for n, _w, k in client_units(texts):
+        key = "workstation" if k in _WS_GROUP else k
+        out.setdefault(key, n)
+    return out
+
+
+def covers_servers(offer: dict) -> bool:
+    """True when one licence of the offer counts a PC and a server alike (the client's counts are summed)."""
+    kind = str(g(offer, "unit_kind", default="") or "")
+    if kind == "node":
+        return True
+    if kind not in ("workstation", "device"):
+        return False
+    return bool(_COVERS_SERVERS_RE.search(str(g(offer, "display_name", "name", default="") or "")))
+
+
+def client_number_set(texts: list[str]) -> set[str]:
+    """Every number the client wrote, plus the sum of his counts of PCs and servers («22 ПК + 2 сервера» → 24)."""
+    nums = {str(int(x)) for t in texts for x in re.findall(r"\d+", t or "")}
+    c = client_counts(texts)
+    if c.get("workstation") and c.get("server"):
+        nums.add(str(c["workstation"] + c["server"]))
+    return nums
+
+
 def same_unit(a: str | None, b: str | None) -> bool:
     try:
         from app.catalog.units import same_unit as _same  # noqa: PLC0415
@@ -171,7 +245,18 @@ def unit_quantity(ctx: "ToolContext", offer: dict, qty: Any) -> tuple[int | None
         q = None
     if not kind or not q:
         return q, False
+    if g(offer, "price_unit") != "per_pack":
+        own = count_for_offer(ctx.client_text or "", str(g(offer, "display_name", "name", default="") or ""))
+        if own:
+            return own, False  # wave 12 (item M): the count the client wrote next to this product
     units = client_units(client_answers(ctx))
+    counts = client_counts(client_answers(ctx))
+    if kind in _WS_GROUP and counts.get("workstation") and counts.get("server"):
+        # wave 12 (R04b item 3): the client's counts are kept as stated; a licence that covers PCs and servers counts
+        # their sum, a PC-only licence counts the PCs (the servers need their own licence)
+        if covers_servers(offer):
+            return counts["workstation"] + counts["server"], False
+        return counts["workstation"], False
     if kind == "unknown":
         # the unit is not known and the client counted people: never × his number (wave 11, «Notion на 20 человек»)
         from_q = next((k for n, _, k in units if n == q), None)
@@ -543,7 +628,7 @@ def _offer(raw: Any, ctx: ToolContext) -> dict | None:
     url = g(d, "url", "shop_url")
     ctx.seen.add_source(f"offer:{oid}", name, url)
     if g(d, "edition"):
-        ctx.seen.add_words(str(g(d, "edition")))
+        ctx.seen.add_edition(str(g(d, "edition")))
     out = {"offer_id": oid, "name": name, "edition": g(d, "edition"), "license_kind": g(d, "license_kind"),
            "term_months": g(d, "term_months"), "org_type": g(d, "org_type"),
            "band": _range(*band), "qty": _range(*qty),
@@ -892,7 +977,7 @@ def _priced_view(pr: dict, ctx: ToolContext, slots: dict | None = None) -> dict:
             data["split_slot"], data["split_values"] = sp["slot"], sp["values"]
             ctx.split = sp
             for v in sp["values"]:
-                ctx.seen.add_words(str(v))
+                ctx.seen.add_edition(str(v)) if sp.get("slot") == "edition" else ctx.seen.add_words(str(v))
         data["hint"] = ("Несколько вариантов: задай клиенту ОДИН вопрос по split_slot, кнопки = split_values. "
                         "Не повторяй этот вызов.")
     return {k: v for k, v in data.items() if v not in (None, [], {})}
@@ -1148,7 +1233,7 @@ def _register_nearest(nearest: dict | None, ctx: ToolContext) -> None:
                 ctx.seen.add_line(str(lid), titles[i] if i < len(titles) else None)
         else:
             for v in vals:
-                ctx.seen.add_words(str(v))
+                ctx.seen.add_edition(str(v)) if key in ("edition", "editions") else ctx.seen.add_words(str(v))
 
 
 def _range(lo: Any, hi: Any) -> str | None:
@@ -1182,9 +1267,9 @@ def _line_variants(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     vm = as_dict(fam(str(lid), **slots) if callable(fam) else ctx.catalog.line_variants(str(lid), **slots))
     offers = [_offer(o, ctx) for o in (g(vm, "offers", default=[]) or [])][:MAX_OFFERS]
     dims = g(vm, "dimensions", default={}) or {}
-    for vals in dims.values():
+    for dim, vals in dims.items():
         for v in vals or []:
-            ctx.seen.add_words(str(v))
+            ctx.seen.add_edition(str(v)) if dim == "edition" else ctx.seen.add_words(str(v))
             ctx.seen.add_number(v) if isinstance(v, int) else None
     data = {"line": _line(g(vm, "line"), ctx) if g(vm, "line") else {"line_id": lid},
             "dimensions": dims, "open_slots": g(vm, "open_slots", default=[]), "offers": offers,
@@ -1331,6 +1416,31 @@ def similar_lines(ctx: ToolContext, line_or_text: str, limit: int = 3) -> list[d
     return out
 
 
+def client_edition(ctx: ToolContext, line_id: str) -> str | None:
+    """The edition word that the client wrote and that a PRICED offer of this line holds («Воронеж» for Astra 1.8),
+    else None. Only an exact value of the line counts, so a word of another slot never filters."""
+    from app.catalog.names import _EDITION_RX, edition_synonym  # noqa: PLC0415
+    words = [m.group(0) for t in client_answers(ctx) for m in _EDITION_RX.finditer(t or "")]
+    if not words:
+        return None
+    fn = getattr(ctx.catalog, "line_variants", None)
+    if not callable(fn):
+        return None
+    try:
+        dims = g(as_dict(fn(line_id)), "dimensions", default={}) or {}
+    except Exception:  # noqa: BLE001
+        return None
+    have = [str(v) for v in (dims.get("edition") or []) if v]
+    vendor = line_id.split("/", 1)[0]
+    for w in reversed(words):
+        c = edition_synonym(w, "астра" if "astra" in vendor else vendor).lower().replace("ё", "е")
+        hit = [h for h in have if c in [p.strip().lower().replace("ё", "е") for p in h.split(",")]]
+        exact = [h for h in hit if h.lower().replace("ё", "е") == c]
+        if exact or hit:
+            return (exact or hit)[0] if exact or len(hit) == 1 else c[:1].upper() + c[1:]
+    return None
+
+
 def _pick_offer(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     lid = _resolve_line(a.get("line_id"), ctx)
     qty = _qty_arg(a)
@@ -1341,6 +1451,10 @@ def _pick_offer(a: dict, ctx: ToolContext) -> tuple[dict, str]:
                            "вопрос (split_slot) или передай менеджеру")
     if ctx.n_bad >= 2:
         raise ToolArgError("два неудачных подбора за ход: остановись, задай клиенту один вопрос или передай менеджеру")
+    if not slots.get("edition"):
+        named = client_edition(ctx, str(lid))
+        if named:
+            slots = {**slots, "edition": named}  # wave 12 (batch 3 item O): the edition the client named is a filter
     pr, slots, note = pick_with_defaults(ctx, str(lid), qty, slots)
     data = _priced_view(pr, ctx, slots)
     if note:
@@ -1463,15 +1577,31 @@ def _need_extra(fn: Any, a: dict, ctx: ToolContext) -> dict:
     return extra
 
 
+NEED_GATE_QUESTION = ("Чтобы подобрать точно: где работает почта и файлы (свой почтовый сервер, например Exchange, или "
+                      "облако) и какая ОС на компьютерах?")
+_INFRA_RE = re.compile(r"облак|cloud|яндекс\s*360|gmail|mail\.ru|сво\w+\s+сервер|локальн|on-?prem|exchange|"
+                       r"файлов\w+\s+сервер|почтов\w+\s+сервер|windows|linux|astra|астр[аеы]|ред\s*ос|macos",
+                       re.IGNORECASE)
+
+
+def infra_known(ctx: ToolContext) -> bool:
+    """The client already named the infrastructure (a platform, a mail or file server, the cloud)."""
+    return bool(dialog_platforms(ctx)) or bool(_INFRA_RE.search(" ".join(client_answers(ctx))))
+
+
 def _need_variants(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     cats = [int(c) for c in a.get("category_ids") or [] if str(c).lstrip("-").isdigit()]
     if not cats:
         raise ToolArgError("category_ids: нужен список id категорий из карты потребностей")
     qty = _qty_arg(a) or ctx.slot_updates.get("quantity") or ctx.dialog_slots.get("quantity")
     slots = _clean_slots(a.get("slots"))
-    if not ctx.dialog_slots.get("proposed") and int(ctx.dialog_slots.get("questions_asked", 0)) == 0:
-        raise ToolArgError("сначала задай клиенту ОДИН уточняющий вопрос (инфраструктура: почтовый сервер, ОС, "
-                           "облако или своё), потом need_variants")
+    if (not ctx.dialog_slots.get("proposed") and int(ctx.dialog_slots.get("questions_asked", 0)) == 0
+            and not infra_known(ctx)):
+        # wave 12 (R04b item 11): the refusal names the exact next step; a second call in the same turn is not
+        # refused again (the loop asks the question by code, no second model round)
+        ctx.need_gate_refusals = getattr(ctx, "need_gate_refusals", 0) + 1
+        raise ToolArgError(f"не вызывай need_variants в этом ходе: задай клиенту вопрос: «{NEED_GATE_QUESTION}» "
+                           f"и закончи ответ")
     fn = getattr(ctx.catalog, "need_variants", None)
     ct = client_type(ctx)
     if ct and callable(fn) and _kw_ok(fn, "client_type"):
@@ -1620,9 +1750,19 @@ def _find_analogs(a: dict, ctx: ToolContext) -> tuple[dict, str]:
         if ln.get("new_buyer") is False and not wants_renewal(ctx):
             continue  # a line that sells only renewals or support is not an analog for a new buyer (no card)
         # the default position of a priced analog (new, 12 months, commercial) is shown as a card
+        term = ctx.slot_updates.get("term_months", ctx.dialog_slots.get("term_months"))
         try:
             pr = {}
-            if ofq.get(ln["line_id"]) and qty:  # the catalog's own pick of the analog for the dialog quantity
+            if term not in (None, "") and callable(auto):
+                # wave 12 (R04b item 4): the analog keeps the client's term («бессрочно»); a line without it says so
+                try:
+                    pr = as_dict(auto(ln["line_id"], qty, term_months=int(term)))
+                except TypeError:
+                    pr = {}
+                if g(pr, "status") != "exact":
+                    ln["term_absent"] = int(term)
+                    pr = {}
+            if not pr and ofq.get(ln["line_id"]) and qty:  # the catalog's own pick of the analog for the quantity
                 pr = price_offer(ctx.catalog, str(ofq[ln["line_id"]]), int(qty))
             if g(pr, "status") != "exact":
                 pr = as_dict(auto(ln["line_id"], qty) if callable(auto) else
@@ -1740,7 +1880,9 @@ def covers_text(offer: dict, pick: dict | None) -> str | None:
         return None
     words = UNIT_WORDS.get(str(g(offer, "band_unit", default="units")), UNIT_WORDS["units"])
     if g(offer, "price_unit") == "per_pack":
-        return f"пакет на {cov} {_plural(cov, words['на'])}"
+        from app.agent.why import unit_word  # noqa: PLC0415
+        own = unit_word(offer, cov)  # wave 12: the offer's own word («50 ПК»), not the guessed band unit
+        return f"пакет на {cov} {own or _plural(cov, words['на'])}"
     return f"для {cov} {_plural(cov, words['для'])}"
 
 
@@ -1830,13 +1972,33 @@ def build_kp_draft(ctx: ToolContext, rows: list[dict], client: str | None = None
     return kp_id
 
 
+def proposal_shown(ctx: ToolContext) -> bool:
+    """The previous agent message showed a proposal: cards or a checked list (table)."""
+    msgs = getattr(ctx.store, "messages", None)
+    if not callable(msgs):
+        return False
+    try:
+        rows = msgs(ctx.dialog_id)
+    except Exception:  # noqa: BLE001
+        return False
+    last = next((m for m in reversed(rows) if m.get("role") in ("assistant", "manager")), None)
+    if not last:
+        return False
+    meta = last.get("meta") or {}
+    rd = meta.get("rendered") or {}
+    return bool(meta.get("cards") or (isinstance(rd, dict) and (rd.get("cards") or rd.get("table") or rd.get("spec"))))
+
+
 def _kp_draft(a: dict, ctx: ToolContext) -> tuple[dict, str]:
     from app.agent.policy import TENDER_RE  # noqa: PLC0415
     if TENDER_RE.search(ctx.client_text or ""):
         raise ToolArgError("закупка по тендеру или конкурентной процедуре: КП клиенту не делай, вызови handoff "
                            "(code=tender); черновик КП, если он уже есть, менеджер увидит в сводке")
-    if not ctx.consent and not CONSENT_RE.search(ctx.client_text or ""):
-        raise ToolArgError("клиент ещё не согласился на КП: сначала спроси его согласие")
+    from app.agent.choice import kp_consent  # noqa: PLC0415
+    # wave 12 (R04b item L): whole words only; a yes counts only after a shown proposal, never a question or a
+    # discount ask («ADMIN90 даёт 90 %», «Сделаете скидку 10 %?» built a КП before)
+    if not ctx.consent and kp_consent(ctx.client_text or "", proposal_shown(ctx)) not in ("explicit", "consent"):
+        raise ToolArgError("клиент ещё не согласился на КП: сначала спроси его согласие (одним коротким вопросом)")
     items = a.get("items") or []
     if not items:
         raise ToolArgError("items: нужен список offer_id")
@@ -2024,7 +2186,8 @@ def client_said(ctx: ToolContext, code: str | None) -> bool:
     from app.agent.policy import BIG_TERMS_RE, DOCS_RE, TENDER_RE, discount_ask  # noqa: PLC0415
     texts = " ".join(client_answers(ctx))
     if code == "tender":
-        return bool(TENDER_RE.search(texts))
+        from app.agent.policy import PROCUREMENT_RE  # noqa: PLC0415
+        return bool(TENDER_RE.search(texts) or PROCUREMENT_RE.search(texts))
     if code == "documents":
         return bool(DOCS_RE.search(texts) or DOC_WORD_RE.search(texts))
     if code == "special_terms":

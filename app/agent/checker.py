@@ -264,6 +264,16 @@ class Seen:
     # text quoted from a product page (tool product_page): its words count as seen ONLY in a sentence that
     # repeats that snippet, never elsewhere in the answer
     quotes: list[str] = field(default_factory=list)
+    # real edition values of the offers that tools returned (wave 12: an option of a question or a quick reply that
+    # names an edition must be one of these)
+    editions: set[str] = field(default_factory=set)
+
+    def add_edition(self, value: str | None) -> None:
+        for part in str(value or "").split(","):
+            p = part.strip().lower().replace("ё", "е")
+            if p:
+                self.editions.add(p)
+        self.add_words(value)
 
     def add_quote(self, text: str | None) -> None:
         t = " ".join(str(text or "").split())[:600]
@@ -326,7 +336,8 @@ class Seen:
         return json.dumps({"offer_ids": sorted(self.offer_ids), "line_ids": sorted(self.line_ids),
                            "sources": self.sources, "articles": sorted(self.articles),
                            "vocab": sorted(self.vocab), "numbers": sorted(self.numbers),
-                           "versions": sorted(self.versions), "quotes": self.quotes}, ensure_ascii=False)
+                           "versions": sorted(self.versions), "quotes": self.quotes,
+                           "editions": sorted(self.editions)}, ensure_ascii=False)
 
     @classmethod
     def from_json(cls, raw: str | None) -> "Seen":
@@ -335,7 +346,7 @@ class Seen:
         d = json.loads(raw)
         return cls(set(d.get("offer_ids", [])), set(d.get("line_ids", [])), d.get("sources", {}),
                    set(d.get("articles", [])), set(d.get("vocab", [])), set(d.get("numbers", [])),
-                   set(d.get("versions", [])), list(d.get("quotes", [])))
+                   set(d.get("versions", [])), list(d.get("quotes", [])), set(d.get("editions", [])))
 
 
 @dataclass
@@ -489,6 +500,54 @@ def _check_text(text: str, seen: Seen, client_vocab: set[str], where: str,
     return list(dict.fromkeys(errors))
 
 
+def _edition_words(text: str) -> list[str]:
+    from app.catalog.names import _EDITION_RX  # noqa: PLC0415 (catalog vocabulary of edition words)
+
+    return [m.group(0).lower().replace("ё", "е") for m in _EDITION_RX.finditer(text or "")]
+
+
+_NOT_EDITION = ("рабочая станция", "server", "сервер", "уровень")
+
+
+def drop_foreign_editions(options: list[str], seen: Seen) -> list[str]:
+    """Wave 12 (R04b item 1): a short option (a quick reply, a button) that names an edition no offer of the dialog
+    holds is dropped by code. Observed: Secret Net Studio 8 offered «Смоленск», an Astra Linux edition."""
+    out = []
+    for q in options:
+        words = re.findall(r"[\wё]+", q or "", re.I)
+        eds = [w for w in _edition_words(q) if not any(w.startswith(x) or x in w for x in _NOT_EDITION)]
+        if eds and len(words) <= 4:
+            def known(w: str) -> bool:
+                return any(e == w or e.startswith(w[:5]) or w.startswith(e[:5]) for e in seen.editions if len(e) >= 3)
+            if not all(known(w) for w in eds):
+                continue
+        out.append(q)
+    return out
+
+
+_ASK_NOT_EDITION_RE = re.compile(r"архитектур|разрядност|x86|arm|на\s+какой\s+срок|какой\s+срок|сколько|количеств|"
+                                 r"нов\w+\s+или\s+продлен|продлени\w*\s+или", re.IGNORECASE)
+_ASK_EDITION_RE = re.compile(r"редакци|вариант\w*\s+(?:защит|поставк)|уровень\s+защит|edition", re.IGNORECASE)
+
+
+def drop_off_slot_options(text: str, options: list[str]) -> list[str]:
+    """Wave 12 (batch 2 item E): the buttons answer the question asked. A question about the architecture, the term
+    or the count never gets edition buttons («x86-64 или ARMv8?» with «Воронеж / Орёл / Смоленск»)."""
+    qs = [q for q in re.split(r"(?<=[.!?])\s+", text or "") if q.rstrip().endswith("?")]
+    if not qs:
+        return options
+    last = qs[-1]
+    if not _ASK_NOT_EDITION_RE.search(last) or _ASK_EDITION_RE.search(last):
+        return options
+    out = []
+    for q in options:
+        eds = [w for w in _edition_words(q) if not any(w.startswith(x) or x in w for x in _NOT_EDITION)]
+        if eds and len(re.findall(r"[\wё]+", q, re.I)) <= 3:
+            continue
+        out.append(q)
+    return out
+
+
 NOT_SENTENCE_ERR = ("text: ответ не фраза (только сумма, число или знаки): напиши предложение словами; цену и итог — "
                     "только плейсхолдерами {{price:ID}} / {{total:ID}}")
 # words that do not make a sentence next to a number: currency, units, «итого», «цена»
@@ -576,6 +635,9 @@ def check_answer(raw: str | dict, seen: Seen, client_text: str = "", base_vocab:
         errors += _check_text(q, seen, client_vocab, "quick_replies", base_vocab, len(cards), lang, client_versions,
                               soft_fix)
     slots = d.get("slots") if isinstance(d.get("slots"), dict) else {}
+    if seen.editions:
+        qrs = drop_foreign_editions(qrs, seen)
+    qrs = drop_off_slot_options(text, qrs)
     answer = {"text": text.strip(), "cards": list(dict.fromkeys(cards))[:6],
               "quick_replies": [q.strip() for q in qrs if q.strip()][:5],
               "sources": list(dict.fromkeys(sources)), "handoff": handoff, "slots": slots}

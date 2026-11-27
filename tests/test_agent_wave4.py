@@ -384,7 +384,7 @@ async def test_telegram_notice_sent_once_with_masked_text_and_link(tmp_path):
     url, payload = tr.sent[0]
     assert url.endswith("/sendMessage") and payload["chat_id"] == "42"
     assert f"https://demo.example/manager.html#dialog={did}" in payload["text"]
-    assert "916" not in payload["text"] and "тендер" in payload["text"]
+    assert "916 123" not in payload["text"] and "тендер" in payload["text"]  # the dialog id may hold «916»
 
 
 async def test_telegram_failure_does_not_break_the_turn(tmp_path):

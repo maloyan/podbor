@@ -18,7 +18,33 @@ import threading
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE_RE = re.compile(r"(?<!\w)(?:\+7|\+374|8)[\s\-]*\(?\d{3}\)?[\s\-]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}(?!\d)"
                       r"|(?<!\w)\+\d{10,14}(?!\d)")
+# a phone with any other country code: «+374 91 123456», «+1 212 555 0100», «+49 30 1234567» (8-15 digits)
+INTL_PHONE_RE = re.compile(r"(?<![\w+])\+[1-9]\d{0,2}(?:[\s\-]*\(?\d{1,4}\)?){1,5}(?![\w-])")
+# СНИЛС: «123-456-789 01», «123 456 789 01», «123-456-789-01», or «СНИЛС 12345678901»
+SNILS_RE = re.compile(r"(?<![\w-])\d{3}[- ]\d{3}[- ]\d{3}[- ]\d{2}(?![\w-])")
+SNILS_LABEL_RE = re.compile(r"(СНИЛС\s*[:№]?\s*)\d{11}(?!\d)", re.I)
+# a bank card: 16 digits, plain or in groups of 4; masked only when the Luhn check passes (articles stay)
+CARD_RE = re.compile(r"(?<![\w-])\d{4}([ -]?)\d{4}\1\d{4}\1\d{4}(?![\w-])")
+# a Telegram nick: «@ivan_petrov» (an e-mail is masked before this rule)
+NICK_RE = re.compile(r"(?<![\w.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?!\w|@|\.\w)")
 NUMBER_RE = re.compile(r"(?<![\w.])\d{10,20}(?![\w])")
+
+
+def luhn_ok(digits: str) -> bool:
+    d = [int(c) for c in re.sub(r"\D", "", digits)][::-1]
+    if len(d) < 13:
+        return False
+    s = sum(x if i % 2 == 0 else (2 * x - 9 if 2 * x > 9 else 2 * x) for i, x in enumerate(d))
+    return s % 10 == 0
+
+
+def _intl_phone(m: re.Match) -> str:
+    n = len(re.sub(r"\D", "", m.group(0)))
+    return "[тел]" if 8 <= n <= 15 else m.group(0)
+
+
+def _card(m: re.Match) -> str:
+    return "[карта]" if luhn_ok(m.group(0)) else m.group(0)
 KPP_RE = re.compile(r"(КПП\s*[:№]?\s*)\d{9}(?!\d)", re.I)
 INN_RE = re.compile(r"(ИНН\s*[:№]?\s*)(?:\d{12}|\d{10})(?!\d)", re.I)
 OGRN_RE = re.compile(r"(ОГРН(?:ИП)?\s*[:№]?\s*)(?:\d{15}|\d{13})(?!\d)", re.I)
@@ -197,6 +223,10 @@ INIT_SURNAME_RE = re.compile(rf"(?<![\w.])(?P<i>{INIT}\s?(?:{INIT}\s?)?)(?P<s>{C
 PAIR_RE = re.compile(rf"\b(?P<a>{CAP})\s+(?P<b>{CAP})\b")
 CALLED_RE = re.compile(r"(?i)(меня\s+зовут\s+|моё\s+имя\s+|мое\s+имя\s+)"
                        r"([A-Za-zА-ЯЁа-яё][\w\-]*(?:\s+[A-ZА-ЯЁ][\w\-]*){0,2}|(?:" + INIT + r"\s?){1,2}" + CAP + r")")
+# a single first name after «это»: «это Ольга», «Здравствуйте, это Дмитрий» (only a known first name)
+ETO_RE = re.compile(rf"(?i:(?<![\w])это)\s+(?P<n>{CAP})(?![\w-])")
+# a single first name after a sign-off on the same line: «С уважением, Сергей»
+SIGN_NAME_RE = re.compile(rf"(?i:с\s+уважением)\s*,?[ \t]*(?P<n>{CAP})(?![\w-])")
 CONTACT_RE = re.compile(r"(?i)(контактное\s+лицо\s*[:\-–—]?\s*)([^,;\n\[]+)")
 SIGN_RE = re.compile(r"(?i)с\s+уважением\s*,?")
 TITLE_RE = re.compile(r"(?i)^(?:главн|ведущ|старш|младш|генеральн|финансов|коммерческ|техническ|исполнительн|"
@@ -301,6 +331,13 @@ def _mask_signature(text: str) -> str:
     return head + "\n".join(out)
 
 
+def _first_name_only(m: re.Match) -> str:
+    n = m.group("n")
+    if n.lower() not in FIRST_NAMES or _never_name(n):
+        return m.group(0)
+    return m.group(0)[:m.start("n") - m.start(0)] + "[имя]"
+
+
 def _mask_names(text: str) -> str:
     text = CALLED_RE.sub(_called, text)
     text = CONTACT_RE.sub(_contact, text)
@@ -309,13 +346,20 @@ def _mask_names(text: str) -> str:
     text = SURNAME_INIT_RE.sub(_surname_init, text)
     text = INIT_SURNAME_RE.sub(_init_surname, text)
     text = PAIR_RE.sub(_pair, text)
-    return text
+    # single first names last, so a full name «Наталья Орлова» goes as one [имя] through the rules above
+    text = ETO_RE.sub(_first_name_only, text)
+    return SIGN_NAME_RE.sub(_first_name_only, text)
 
 
 def mask_pii(text: str) -> str:
     text = EMAIL_RE.sub("[email]", text or "")
     text = SPELLED_EMAIL_RE.sub("[email]", text)
+    text = NICK_RE.sub("[ник]", text)
+    text = CARD_RE.sub(_card, text)
     text = PHONE_RE.sub("[тел]", text)
+    text = INTL_PHONE_RE.sub(_intl_phone, text)
+    text = SNILS_LABEL_RE.sub(r"\1[снилс]", text)
+    text = SNILS_RE.sub("[снилс]", text)
     text = ADDRESS_RE.sub("[адрес]", text)
     text = INDEX_CITY_RE.sub("[адрес]", text)
     text = PASSPORT_RE.sub("[паспорт]", text)

@@ -159,6 +159,77 @@ def _sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?…])\s+(?=[A-ZА-ЯЁ«\"(0-9])", text) if s]
 
 
+# ---------- two-part questions (wave 12, item 8)
+# A part boundary: a sentence end, a «;», or a joiner word that opens a second ask («И ещё …», «, а также …»).
+_PART_SPLIT_RE = re.compile(
+    r"(?<=[.!?;])\s+|\n+|[,;]?\s+(?=(?:и\s+|а\s+)?(?:ещ[её]|также|кроме\s+того|плюс\s+к\s+этому)\b)|"
+    r",\s+(?=(?:а\s+|и\s+)?(?:где|когда|куда|сколько|можно\s+ли|почему|как)\b)|"
+    r"\s+и\s+(?=(?:где|когда|куда|сколько|как)\b)", re.I)
+# Min. coverage score of the best entry of one part, so a greeting or a product phrase never makes a part.
+PART_SCORE = 0.5
+PART_MIN_TERMS = 2
+# Max. sentences of one entry in a composed answer to a two-part question.
+PART_SENTS = 2
+
+
+def split_parts(text: str) -> list[str]:
+    """The separate asks of one message, in order: sentence parts with 2+ search terms. [] or [one] = one ask."""
+    t = " ".join((text or "").split())
+    parts = [p.strip(" ,;.") for p in _PART_SPLIT_RE.split(t) if p and p.strip(" ,;.")]
+    return [p for p in parts if len(_terms(p)) >= PART_MIN_TERMS]
+
+
+def compose_parts(hits: list) -> str:
+    """One answer to a two-part question: the first PART_SENTS sentences of the entry of each part, part by part, so
+    every part has its own sentences. hits = KBHit objects or dicts with «answer» and «part»."""
+    out: list[str] = []
+    for h in sorted(hits, key=lambda x: _get(x, "part") or 0):
+        body = " ".join(str(_get(h, "answer") or _get(h, "text") or "").split())
+        all_s = _sentences(body)
+        sents = all_s[:PART_SENTS]
+        # the cabinet path («lk.softline.ru → …», a section in «») is the answer of a post-purchase part: keep it
+        path = next((x for x in all_s if re.search(r"lk\.softline\.ru|subs\.softline\.com|→", x)), None)
+        if path and path not in sents:
+            sents.append(path)
+        out.append(" ".join(sents) if sents else body[:400])
+    return " ".join(x for x in out if x).strip()
+
+
+# ---------- a short question about the page product (wave 12, item R)
+NO_CARD_LINE = "Этого в карточке товара нет: точный ответ даст оператор, нажмите «Позвать оператора»."
+RULE_SECTIONS = ("Правила лицензирования", "Доставка", "Кому доступно", "Вопросы", "Характеристики")
+# words of the product name and of every question: they never count as a match
+_RULE_GENERIC = {"лицен", "прода", "купит", "цена", "стоит", "товар", "продук", "прогр", "верси"}
+
+
+def page_rule_snippet(page, question: str) -> dict | None:
+    """The page paragraph (licensing rules, delivery, buyer, FAQ, specs) that answers question: 2+ shared content
+    stems that are not words of the product title. None when no paragraph qualifies."""
+    from app.pages.snippets import _query_stems, _sections, stems  # noqa: PLC0415
+    try:
+        sections = _sections(page)
+    except Exception:  # noqa: BLE001  a broken page never breaks the turn
+        return None
+    def p4(xs: set[str]) -> set[str]:  # 4-letter stems: «ядрам» and «ядро» meet
+        return {x[:4] for x in xs if len(x) >= 3 or x.isdigit()}
+    title = p4(stems(getattr(page, "title", "") or ""))
+    q = p4(_query_stems(question)) - title - p4(_RULE_GENERIC)
+    best = None
+    for section, text, url in sections:
+        if section not in RULE_SECTIONS:
+            continue
+        hit = len(q & (p4(stems(text)) - title))
+        if hit >= 2 and (best is None or hit > best[0]):
+            best = (hit, section, text, url)
+    if best is None:
+        return None
+    return {"section": best[1], "text": best[2][:600], "url": best[3]}
+
+
+def _get(h, key: str):
+    return h.get(key) if isinstance(h, dict) else getattr(h, key, None)
+
+
 def _page_chunks(path: Path) -> list[dict]:
     """Cut one page into chunks of about CHUNK_MIN..CHUNK_MAX chars, by headings and paragraphs."""
     raw = path.read_text(encoding="utf-8")
@@ -276,6 +347,7 @@ class KBHit:
     score: float
     kind: str = "entry"  # "entry" = curated answer, "page" = quote from a help page
     service: str = "store"  # store | subscriptions (another Softline service)
+    part: int = 0  # 0 = a hit of the whole question; N = the best entry of part N of a two-part question
 
 
 class KnowledgeBase:
@@ -347,15 +419,66 @@ class KnowledgeBase:
             if _hit(term, self._head_words[i] + self._body_words[i])
         )
 
+    def entry(self, eid: str) -> dict | None:
+        """One curated entry by id, for code that answers from it in the same turn (price_vat: the only source of a
+        VAT statement). Keys: id, answer (one line), source_url, source_title, question_forms."""
+        e = self._by_id.get(eid)
+        if not e:
+            return None
+        return {**e, "answer": " ".join(e["answer"].split())}
+
+    def simple_answer(self, question: str, page=None) -> dict:
+        """A short licensing or delivery question about the page product («по ядрам или по серверам?», «за сколько
+        приходит ключ?»), wave 12 item R. Order: the page's own «Правила лицензирования» / «Доставка» / «Кому доступно»
+        paragraph that shares 2+ content stems with the question; else a curated entry with score >= PART_SCORE; else
+        the honest line that the card lacks it, with the operator offer.
+        Returns {kind: page|kb|none, text, section?, url?, source_id?}."""
+        snip = page_rule_snippet(page, question) if page is not None else None
+        if snip:
+            return {"kind": "page", "text": snip["text"], "section": snip["section"], "url": snip["url"]}
+        best = next((h for h in self.search(question, k=3) if h.kind == "entry" and not h.handoff), None)
+        if best is not None and best.score >= PART_SCORE:
+            sents = _sentences(best.answer)
+            return {"kind": "kb", "text": " ".join(sents[:2]) if sents else best.answer[:400],
+                    "source_id": f"kb:{best.id}", "url": best.source_url}
+        return {"kind": "none", "text": NO_CARD_LINE}
+
     def search(self, query: str, k: int = 3) -> list[KBHit]:
-        """Return up to k hits, best first: curated entries, then page chunks."""
+        """Return up to k hits, best first: curated entries, then page chunks.
+
+        A question of two or more parts («ключ не пришёл. И ещё нужны акт и счёт-фактура»): one search of the whole
+        text ranks one topic only. Each part is searched alone; when 2+ parts each have their own strong entry
+        (score >= PART_SCORE), those entries come first, in the order of the parts, with KBHit.part = 1, 2, …
+        (wave 12, item 8)."""
+        hits = self._search_one(query, query)
+        parts = split_parts(query)
+        if len(parts) < 2:
+            return hits[:k]
+        per: list[KBHit] = []
+        for i, part in enumerate(parts, start=1):
+            best = next((h for h in self._search_one(part, query) if h.kind == "entry"), None)
+            if best is not None and best.score >= PART_SCORE and best.id not in {h.id for h in per}:
+                best.part = i
+                per.append(best)
+        ids = {h.id for h in per}
+        top = next((h for h in hits if h.kind == "entry"), None)
+        if len(per) < 2 or (top is not None and top.id not in ids):
+            # a context clause («счёт оплатили вчера, сколько ждать ключ?») is no ask of its own: the entry of the
+            # whole question must be one of the parts
+            for h in per:
+                h.part = 0
+            return hits[:k]
+        return (per + [h for h in hits if h.id not in ids])[:max(k, len(per))]
+
+    def _search_one(self, query: str, full: str) -> list[KBHit]:
+        """All hits of one query text, best first. full = the whole client message (it names the service)."""
         terms = _terms(query or "")
         if not terms:
             return []
         match = " OR ".join(f'"{t}"*' for t in terms)
         entries = self._search_entries(terms, match)
         pages = self._search_pages(terms, match)
-        named = {sv for sv, rx in SERVICE_NAMED.items() if rx.search(query or "")}
+        named = {sv for sv, rx in SERVICE_NAMED.items() if rx.search(full or "")}
         for h in entries + pages:
             if h.service != "store" and h.service not in named:
                 h.score = round(h.score * OTHER_SERVICE_WEIGHT, 4)
@@ -368,7 +491,7 @@ class KnowledgeBase:
             best = max(entries, key=lambda h: h.score)
             hits.remove(best)
             hits.insert(0, best)
-        return hits[:k]
+        return hits
 
     def _search_entries(self, terms: list[str], match: str) -> list[KBHit]:
         rows = self._fts.execute(

@@ -19,6 +19,7 @@ answer to the open question of a «проверьте» row) are applied by code
 """
 from __future__ import annotations
 
+import os
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -28,6 +29,7 @@ from app.agent.ports import as_dict
 
 MAX_ROWS = 40
 CLIENT_CHARS = 60
+MODEL_FREE_CHARS = 1500  # the free text around a list that the model may see (wave 12, item 7)
 STATUSES = ("exact", "check", "needs_unit", "no_price", "not_found", "unparsed")
 # «unparsed» (wave 11, item 8): a line of the list that the parser could not read as a product row. Rows in = rows out:
 # it stays in the table with this status and goes to the manager, never vanishes.
@@ -55,7 +57,7 @@ QTY_TAIL_RE = re.compile(r"(?:[-–—:|,=]|\s)\s*(\d{1,5})\s*\.?\s*$")
 TERM_Y_RE = re.compile(r"\b(?:на|сроком\s+на)?\s*(\d{1,2}|один|два|три|пять)\s*[- ]?(?:х\s+)?(год|года|лет)\b", re.IGNORECASE)
 TERM_ONE_RE = re.compile(r"\b(?:на|сроком\s+на)\s+год\b|\bгодов\w+", re.IGNORECASE)
 TERM_M_RE = re.compile(r"\b(?:на\s+)?(\d{1,2})\s*(?:мес\w*|month\w*|m)\b\.?", re.IGNORECASE)
-PERP_RE = re.compile(r"бессрочн\w*|perpetual", re.IGNORECASE)
+PERP_RE = re.compile(r"бессрочн\w*|perpetual|постоянн\w*\s+защит\w*", re.IGNORECASE)  # «постоянная защита» = perpetual (feed: «постоянная защита, бессрочная»)
 RENEW_RE = re.compile(r"продлени\w*|продлить|renewal|\bпродл\.", re.IGNORECASE)
 ACADEMIC_RE = re.compile(r"академ\w*|образоват\w*|edu\b", re.IGNORECASE)
 BULLET_RE = re.compile(r"^\s*(?:№\s*\d{1,3}[.)]?|\d{1,3}\s*[.)]|[-–—•*·]+)\s*")
@@ -66,7 +68,9 @@ GENERIC = {"лицензия", "лицензии", "лицензий", "лице
            "электронный", "ключ", "ключа", "ключи", "подписка", "подписки", "подписку", "версия", "версии", "редакция",
            "редакции", "новая", "новой", "новые", "продление", "продления", "для", "бизнеса", "на", "по", "и", "с",
            "шт", "штук", "год", "года", "лет", "месяцев", "мес", "коммерческая", "коммерческой", "box", "esd", "oem",
-           "бессрочная", "бессрочной", "бессрочную", "бессрочный", "годовая", "годовую", "годовой", "perpetual"}
+           "бессрочная", "бессрочной", "бессрочную", "бессрочный", "годовая", "годовую", "годовой", "perpetual",
+           # wave 12, item B (record 101699): the class word and the unit phrase «на одном рабочем месте»
+           "скзи", "право", "использования", "одном", "одно", "рабочем", "месте", "постоянная", "постоянной"}
 # short forms of a list row that the feed spells out («РС» = рабочая станция)
 ROW_ABBR = [(re.compile(r"(?<![\w])(?:рс|арм)(?![\w])", re.I), "рабочая станция"),
             (re.compile(r"(?<![\w])(?:сс|срв)(?![\w])", re.I), "сервер")]
@@ -80,6 +84,7 @@ BARE_ID_RE = re.compile(r"^\s*(?!(?:19|20)\d\d\b)(\d{4,7})(?=\s*(?:[-–—:x×�
 # the tender wording around a product name (record 100782): «право на использование программы для ЭВМ …
 # (основной модуль)» is not the product name
 RIGHTS_RE = re.compile(r"(?:неисключительн\w+\s+)?прав\w*\s+на\s+использовани\w*(?:\s+программ\w*(?:\s+для\s+эвм)?)?|"
+                       r"\bна\s+право\s+использовани\w*|"
                        r"\(?\s*основн\w*\s+модул\w*\s*\)?|программ\w*\s+для\s+эвм", re.IGNORECASE)
 # «КП на:», «нужно КП на 2 продукта», «прошу КП на следующие позиции»: the lines after it are rows even with no count
 KP_LIST_RE = re.compile(r"\bкп\s+на\s*(?::|\d+\s+(?:продукт|позици|наименовани)|следующ|эти|список)|"
@@ -87,6 +92,14 @@ KP_LIST_RE = re.compile(r"\bкп\s+на\s*(?::|\d+\s+(?:продукт|пози�
 FREE_LINE_RE = re.compile(r"здравств|добр\w+\s+(?:день|утро|вечер)|спасиб|пожалуйст|прошу|подскаж|сообщ|"
                           r"\bнужн\w*\s+кп|\bкп\b|итого|оплат|доставк|срок\s+постав|с\s+уважени|"
                           r"\bдо\s+\d|\?\s*$|:\s*$", re.IGNORECASE)
+# wave 12, item 7: an HTML tag in a row, a money amount of the client, a pack size next to a cart count
+TAG_RE = re.compile(r"<\s*/?\s*[A-Za-z][^<>]{0,300}>")
+MONEY_RE = re.compile(r"(?:\bпо\s+цене\s+|\bцена\s*[:=]?\s*)?(?<![\w.,])\d{1,3}(?:[ \u00a0]?\d{3})*(?:[.,]\d{1,2})?\s*"
+                      r"(?:₽|руб\b\.?|рубл\w*|р\.(?!\w)|р\b|rub\b)", re.IGNORECASE)
+SEAT_RE = re.compile(r"(?:\bна|\bдля)\s+(\d{1,5})\s*(пк\b|компьютер\w*|пользовател\w*|устройств\w*|узл\w*|"
+                     r"рабоч\w*\s+мест\w*|users?\b)", re.IGNORECASE)
+PROMO_RE = re.compile(r"\bакци\w*|\bpromo\w*", re.IGNORECASE)
+CART_QTY_RE = re.compile(r"(?<![\w.,/-])(\d{1,4})\s*(?:шт\b\.?|штук\w*|экз\b\.?|комплект\w*)", re.IGNORECASE)
 PRIVATE_LIST_RE = re.compile(r"физ\.?\s*лиц|физлиц|частн\w+\s+лиц|для\s+себя|домашн\w+\s+(?:пк|компьютер)", re.I)
 
 
@@ -152,11 +165,66 @@ def _qty(text: str) -> tuple[int | None, str | None, tuple[int, int] | None]:
     return None, None, None
 
 
+def _pack_count(text: str) -> tuple[int, int, str, str] | None:
+    """«на 3 ПК … 2 шт»: (pack seats, count of packs, seat unit word, text without both). A seat count after «на» /
+    «для» next to a cart count (шт, штук, экз, комплект) is the pack size of the offer, the cart count is the
+    quantity (wave 12, item 3: «Dr.Web Security Space на 3 ПК 1 год 2 шт» = the 3-PC licence × 2)."""
+    seat = SEAT_RE.search(text)
+    if not seat:
+        return None
+    rest = text[:seat.start()] + " " + text[seat.end():]
+    cart = CART_QTY_RE.search(rest)
+    if not cart:
+        return None
+    n, m = int(seat.group(1)), int(cart.group(1))
+    if not (0 < n < 100000 and 0 < m < 10000):
+        return None
+    return n, m, seat.group(2).lower(), rest[:cart.start()] + " " + rest[cart.end():]
+
+
+def _strip_money(text: str) -> str:
+    """A money amount of the client («10 ₽», «по цене 10 руб», «10 000,00 ₽») is never a version or a count."""
+    return MONEY_RE.sub(" ", text)
+
+
+def model_text(text: str) -> str:
+    """The free text around a pasted list as the model may see it: at most MODEL_FREE_CHARS characters (wave 12,
+    item 7: a 12,000-character specification goes through the code path only)."""
+    t = " ".join(str(text or "").split())
+    return t if len(t) <= MODEL_FREE_CHARS else t[:MODEL_FREE_CHARS].rstrip() + "…"
+
+
+def cap_for_model(text: str) -> str:
+    """A message over MAX_MESSAGE_CHARS reached the turn only as a list; when the list path did not answer it, the
+    model sees the first MODEL_FREE_CHARS characters, never the full 12,000."""
+    if len(text or "") <= int(os.getenv("MAX_MESSAGE_CHARS", "2000")):
+        return text
+    return model_text(text)
+
+
+def message_limit(text: str) -> int:
+    """The size limit of one chat message: SPEC_MESSAGE_CHARS for a message that the specification detector accepts
+    (a pasted list of up to 40 named rows), else MAX_MESSAGE_CHARS (2,000)."""
+    base = int(os.getenv("MAX_MESSAGE_CHARS", "2000"))
+    big = int(os.getenv("SPEC_MESSAGE_CHARS", "12000"))
+    if len(text or "") <= base or len(text) > big:
+        return base
+    try:
+        d = detect(text)
+    except Exception:  # noqa: BLE001  the size gate never fails on a parse error
+        return base
+    return big if d and len(d.get("items") or []) >= 2 else base
+
+
 def parse_row(line: str) -> dict:
-    """One row of the client's list: {raw, article, name, quantity, unit_word, term_months, license_kind, org_type}."""
+    """One row of the client's list: {raw, article, name, quantity, unit_word, term_months, license_kind, org_type}
+    (+ pack, pack_count for «на 3 ПК … 2 шт»)."""
     # «Нужно КП на список: 1) Kaspersky …»: the lead-in before the first list number is not the product name
     line = re.sub(r"^[^:\n]{0,80}:\s*(?=(?:№\s*)?\d{1,3}\s*[.)]\s)", "", line or "")
     raw = mask_pii(" ".join((line or "").split()))
+    # HTML tags never reach the match (wave 12, item 7: «<b onmouseover…>Dr.Web Security Space</b>» was «нет в
+    # каталоге»); the raw text keeps them, the widget shows it escaped
+    line = TAG_RE.sub(" ", line)
     cells = [c.strip() for c in (line or "").split("\t")]
     body = BULLET_RE.sub("", (line or "").strip()) if len(cells) <= 1 else ""
     qty = unit = None
@@ -175,6 +243,7 @@ def parse_row(line: str) -> dict:
         body = max(rest, key=len) if rest else ""
         text_for_slots = " ".join(cells)
     else:
+        body = _strip_money(body)
         arts = _articles(body)
         article = arts[0] if arts else None
         if article is None:
@@ -191,7 +260,11 @@ def parse_row(line: str) -> dict:
         name = ID_STORE_RE.sub(" ", name) if article.startswith("ID Store") else name
     name = ARTICLE_WORD_RE.sub(" ", name)
     name = RIGHTS_RE.sub(" ", name).replace("«", " ").replace("»", " ")
-    if qty is None:
+    pc = _pack_count(_strip_terms(name)) if qty is None else None
+    if pc is not None:
+        pack, pack_count, unit, name = pc
+        qty = pack * pack_count
+    elif qty is None:
         q, unit, span = _qty(_strip_terms(name))
         stripped = _strip_terms(name)
         if q is not None:
@@ -204,8 +277,11 @@ def parse_row(line: str) -> dict:
     name = re.sub(r"\(\s*\)|\bна\s*$|\bна\s+(?=[,;—–-])", " ", name)
     name = re.sub(r"\s+(?:на|для|по|в|x|х)\s*$", "", _clean(name), flags=re.I)
     name = _clean(re.sub(r"\s*[—–-]\s*$", "", name))
-    return {"raw": raw[:CLIENT_CHARS], "article": article, "name": name or None, "quantity": qty,
-            "unit_word": unit, "term_months": term, "license_kind": kind, "org_type": org}
+    out = {"raw": raw[:CLIENT_CHARS], "article": article, "name": name or None, "quantity": qty,
+           "unit_word": unit, "term_months": term, "license_kind": kind, "org_type": org}
+    if pc is not None:
+        out["pack"], out["pack_count"] = pack, pack_count
+    return out
 
 
 def _is_item(row: dict) -> bool:
@@ -221,7 +297,8 @@ def _segments(text: str) -> list[str]:
         if ";" in ln and "\t" not in ln:
             parts = [p for p in ln.split(";") if p.strip()]
             if len(parts) >= 2 and sum(_is_item(parse_row(p)) for p in parts) >= 2:
-                out.extend(parts)
+                last, tail = _row_end(parts[-1])  # «… 1 штука. место поставки …»: the rest is free text
+                out.extend(parts[:-1] + [last] + ([tail] if tail.strip() else []))
                 continue
         out.append(ln)
     return out
@@ -255,6 +332,24 @@ def _name_tail(piece: str) -> tuple[str, str]:
     return head.strip(), _clean(name)
 
 
+NOT_PRODUCT = {"необходимо", "необходима", "необходим", "необходимы", "сравнения", "сравнить", "стоимость", "цена",
+               "цены", "вариант", "варианты", "также", "еще", "ещё", "штуки", "штук", "штука", "лицензий", "сроком",
+               "срок", "будем", "думать", "это", "ок", "рабочих", "мест", "место", "пользователей", "компьютеров"}
+
+
+def _names_product(row: dict) -> bool:
+    """The row names a product: an article, or a word of 3+ letters that is not filler, a licence word, a term or a
+    request word."""
+    if row.get("article"):
+        return True
+    try:
+        from app.catalog.search import FILLER, STOP  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        FILLER, STOP = set(), set()
+    return any(len(w) >= 3 and re.search(r"[a-zа-я]", w) and w not in GENERIC | NOT_PRODUCT | FILLER | STOP
+               for w in _tokens(str(row.get("name") or "")))
+
+
 def _inline_items(text: str) -> tuple[list[dict], str] | None:
     """A list typed on one line: 3+ comma-separated items with a count each, or 3+ pieces closed by «N шт/штук».
     Returns (rows, free text) or None."""
@@ -284,7 +379,11 @@ def _inline_items(text: str) -> tuple[list[dict], str] | None:
     tail = text[start:].strip(" ,.;")
     if tail:
         free.append(tail)
-    return (rows, " ".join(free)) if len(rows) >= 3 else None
+    # a row with no product word («необходимо 10 лицензий», «и для сравнения бессрочная 10 шт») is prose, not a list
+    # row (wave 12, item B, record 102350): it goes to the free text; prose with 3 counts is not a list
+    keep = [r for r in rows if _names_product(r)]
+    free += [r["raw"] for r in rows if not _names_product(r)]
+    return (keep, " ".join(free)) if len(keep) >= 3 else None
 
 
 def _product_line(seg: str) -> bool:
@@ -300,6 +399,23 @@ def _lost_row(seg: str, inside: bool) -> bool:
     if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", t) or FREE_LINE_RE.search(t) or len(t.split()) > 14:
         return False
     return inside or bool(BULLET_RE.match(t)) or bool(re.search(r"\d", t) and re.search(r"[A-Za-zА-Яа-яЁё]{3,}", t))
+
+
+def _row_end(piece: str) -> tuple[str, str]:
+    """(row, free text) of the last piece of a list: the row ends at the first sentence end AFTER its count («secret
+    net lsp 1.12. постоянная защита - 7 шт. просим …»: the row keeps «постоянная защита - 7 шт»); with no count, at
+    the first sentence end that is not a version dot («1.12.»). Wave 12, item B/N (record 101699)."""
+    cnt = INLINE_QTY_RE.search(piece)
+    start = cnt.end() if cnt else 0
+    if cnt and piece[start - 1] == "." and re.match(r"\s+\S", piece[start:]):
+        return piece[:start - 1], piece[start:]  # «7 шт. просим …»: the dot of «шт.» ends the row
+    for m in re.finditer(r"[.!?;](?=\s+\S)", piece):
+        if m.start() < start:
+            continue
+        if not cnt and re.search(r"\d\.\d+$", piece[:m.start()]):
+            continue  # «1.12.»: the dot after a version, the row goes on
+        return piece[:m.start()], piece[m.end():]
+    return piece, ""
 
 
 NUM_MARK_RE = re.compile(r"(?:(?<=\s)|^)(\d{1,2})[.)](?=\s)")
@@ -319,9 +435,7 @@ def _numbered_items(text: str) -> tuple[list[dict], str] | None:
     head = text[:run[0].start()]
     pieces = [text[a.end(): b.start()] for a, b in zip(run, run[1:])] + [text[run[-1].end():]]
     tail = ""
-    m_end = re.search(r"[.!?](?=\s+\S)", pieces[-1])
-    if m_end:  # the last row ends at its first sentence end; the rest is the client's free text
-        pieces[-1], tail = pieces[-1][:m_end.start()], pieces[-1][m_end.end():]
+    pieces[-1], tail = _row_end(pieces[-1])
     pieces = [p.replace("\t", " ") for p in pieces]
     rows = [parse_row(p) for p in pieces]
     kp = bool(KP_LIST_RE.search(text) or re.search(r"\bкп\b", text, re.I))
@@ -594,7 +708,8 @@ def _base(n: int, row_in: dict) -> dict:
             "article": None, "url": None, "quantity": row_in.get("quantity"), "covers": None, "unit_label": None,
             "unit_price": None, "total": None, "note": None, "ask": None, "slot": None, "options": [],
             "candidates": [], "suggestions": [], "hint": None, "in": {k: row_in.get(k) for k in (
-                "article", "name", "quantity", "unit_word", "term_months", "license_kind", "org_type", "raw")}}
+                "article", "name", "quantity", "unit_word", "term_months", "license_kind", "org_type", "raw", "pack",
+                "pack_count")}}
 
 
 def _fill_offer(row: dict, off: dict) -> None:
@@ -623,7 +738,11 @@ def _from_price(row: dict, pr: dict, off: dict, qty: int | None) -> dict:
             return row
         row["status"] = "exact"
         cov = g(pr, "covers")
-        if g(off, "price_unit") == "per_pack" and cov:
+        pin = (row.get("in") or {})
+        if g(off, "price_unit") == "per_pack" and pin.get("pack") and g(pr, "quantity"):
+            # «на 3 ПК … 2 шт»: the pack of the row and the count of packs, never the seat sum as a pack
+            row["note"] = f"пакет на {pin['pack']}, {g(pr, 'quantity')} шт."
+        elif g(off, "price_unit") == "per_pack" and cov:
             row["note"] = f"пакет на {cov}, с запасом" if qty and int(cov) > int(qty) else f"пакет на {cov}"
         elif g(pr, "coverage") == "band" and (g(off, "band_from") or g(off, "band_to")):
             lo, hi = g(off, "band_from"), g(off, "band_to")
@@ -828,7 +947,9 @@ def _edition_hit(catalog: Any, name: str, hits: list[dict]) -> dict | None:
     fn = getattr(catalog, "line_variants", None)
     if not callable(fn):
         return None
-    words = [w for w in _tokens(name) if w not in GENERIC and not (w.isdigit() and len(w) < 2)]
+    dotted = {t for v in re.findall(r"\d+(?:\.\d+)+", name or "") for t in v.split(".")}
+    # a dotted version («1.12») is never an edition word: the version note covers it
+    words = [w for w in _tokens(name) if w not in GENERIC and not (w.isdigit() and len(w) < 2) and w not in dotted]
 
     def extra(h: dict) -> int:  # title words the client did not write («для Linux»): the plain line first
         return sum(1 for t in _tokens(str(g(h, "title", default=""))) if len(t) >= 3 and not any(
@@ -883,6 +1004,82 @@ def _rest_offer(catalog: Any, lid: str, rest: list[str], row_in: dict) -> dict |
     return fit[0] if fit else None
 
 
+def _home_offer(o: dict) -> bool:
+    """A home or private-person offer by its organisation type in the feed (org_type «home»); the name regex only
+    when the feed gives no type («buyer: private» says who MAY buy, not who only may). Wave 12, item B: «модуль персонального межсетевого экрана» is a
+    firewall for organisations, never «только домашняя»."""
+    org = g(o, "org_type")
+    if org:
+        return org == "home"
+    name = str(g(o, "display_name", "name", default=""))
+    return bool(HOME_RE.search(name)) and not re.search(r"персональн\w*\s+межсетев|personal\s+firewall", name, re.I)
+
+
+def _home_only(catalog: Any, row: dict) -> bool:
+    """The row's offer is a home one AND its line has no offer for organisations: only then the note «есть только
+    домашняя» is true."""
+    if not row.get("offer_id"):
+        return False
+    off = _offer(catalog, row["offer_id"])
+    if not off or not _home_offer(off):
+        return False
+    lid = str(g(off, "line_id") or "")
+    others = _line_offers(catalog, lid, {}) if lid else []
+    return not any(not _home_offer(o) for o in others)
+
+
+def _offer_pack(o: dict) -> int | None:
+    """Seats of one offer of a pack: pack_size, or a band of one size («3 ПК»: band_to 3, per_pack)."""
+    ps = g(o, "pack_size")
+    if ps:
+        return int(ps)
+    if g(o, "price_unit") == "per_pack" and g(o, "band_to") and g(o, "band_from") in (None, g(o, "band_to")):
+        return int(g(o, "band_to"))
+    return None
+
+
+def _pack_offer(catalog: Any, lid: str, row_in: dict) -> dict | None:
+    """The priced offer of the line whose pack equals the row's «на N ПК» and whose term, kind and organisation fit
+    the row; cheapest first. None when the line has no such pack (wave 12, item 3: 231540 «3 ПК» for «на 3 ПК
+    … 2 шт», never the 1-device promo 541451)."""
+    if not lid:
+        return None
+    fn = getattr(catalog, "line_variants", None)
+    try:
+        vm = as_dict(fn(str(lid))) or {} if callable(fn) else {}
+    except Exception:  # noqa: BLE001
+        vm = {}
+    want = int(row_in["pack"])
+    term = row_in.get("term_months")
+    fit = [o for o in _line_offers(catalog, str(lid), vm)
+           if _offer_pack(o) == want and _dec(g(o, "price")) is not None and _slots_fit(o, row_in)
+           and (term is None or g(o, "term_months") in (None, term))
+           and (row_in.get("private") or not HOME_RE.search(str(g(o, "display_name", "name", default=""))))
+           and (row_in.get("license_kind") or g(o, "license_kind") in (None, "new", "subscription", "other"))
+           and (row_in.get("org_type") or g(o, "org_type") in (None, "", "commercial"))]
+    unit = str(row_in.get("unit_word") or "")[:3].lower()
+
+    def key(o: dict) -> tuple:
+        nm = str(g(o, "display_name", "name", default="")).lower()
+        # a promo offer («акция из рассылки») only when the line has no regular pack of that size; the pack that
+        # names the client's unit («3 ПК» for «на 3 ПК») before «3 устройства»
+        return (bool(PROMO_RE.search(nm)), bool(unit) and unit not in nm, _dec(g(o, "price")) or Decimal(0))
+    fit.sort(key=key)
+    return fit[0] if fit else None
+
+
+def _own_words_said(v: str, vals: list, text: str) -> int:
+    """The words that only this value holds (not in every other value) all appear in the row text: «Secret Net LSP
+    (постоянная защита), …» against «(модуль защиты от НСД)» and «(модуль персонального межсетевого экрана)» for the
+    row «secret net lsp 1.12 постоянная защита» (wave 12, item B). Returns the count of those words, 0 when one is
+    missing."""
+    others = [set(_tokens(str(x))) for x in vals if x != v and isinstance(x, str)]
+    if not others:
+        return False
+    own = [w for w in _tokens(v) if len(w) >= 4 and not any(w in o for o in others)]
+    return len(own) if own and all(_word_hit(w, text) for w in own) else 0
+
+
 def _pick(catalog: Any, lid: str, row_in: dict) -> dict:
     """pick_offer with the row's values and the defaults (new licence, 1 year, commercial); a default that the line
     does not have is dropped; an open slot whose value the row names is filled from the row text."""
@@ -894,6 +1091,9 @@ def _pick(catalog: Any, lid: str, row_in: dict) -> dict:
     defaults = {"license_kind": "new", "term_months": 12}
     slots = {**defaults, **given}
     text = " ".join(str(row_in.get(k) or "") for k in ("name", "raw")).lower()
+    pr_note = None
+    if re.search(r"рабоч\w*\s+мест", text):
+        text += " рабочая станция"  # «на одном рабочем месте»: the purpose «Рабочая станция», not «Сервер»
     pr: dict = {}
     for _ in range(5):
         pr = as_dict(catalog.pick_offer(str(lid), quantity=qty, **base, **slots)) or {}
@@ -901,6 +1101,12 @@ def _pick(catalog: Any, lid: str, row_in: dict) -> dict:
         near = g(pr, "nearest", default={}) or {}
         if st == "no_match":
             drop = [k for k in slots if k in near and k not in given]
+            # the client's term against a line whose offers name no term at all (TSP Client, record 101368): the
+            # term is not «0 в фиде нет», it is not stated; the offer is priced and the row says so
+            drop += [k for k in ("term_months",) if k in given and k in slots and k in near
+                     and all(_none_value(v) for v in (near.get(k) or [None]))]
+            if "term_months" in drop and "term_months" in given:
+                pr_note = "срок лицензии в каталоге не указан"
             if not drop:
                 break
             for k in drop:
@@ -912,10 +1118,24 @@ def _pick(catalog: Any, lid: str, row_in: dict) -> dict:
             said = [v for v in vals if isinstance(v, str) and re.search(rf"(?<!\w){re.escape(v.lower())}(?!\w)", text)]
             if slot == "org_type" and "org_type" not in given:
                 said = ["commercial"]
+            if len(said) != 1 and slot and slot not in ("org_type",):
+                hit = {v: _own_words_said(v, vals, text) for v in vals if isinstance(v, str)}
+                top = max(hit.values(), default=0)
+                best = [v for v, n in hit.items() if n == top]
+                said = best if top and len(best) == 1 else said
+            if slot == "variant" and len(said) == 1:
+                # a split by offer name: the candidate whose name the row names is the pick
+                for c in g(pr, "candidates", default=[]) or []:
+                    o = as_dict(g(as_dict(c) or {}, "offer")) or {}
+                    if str(g(o, "display_name", "name", default="")) == said[0] and _oid(o):
+                        return _price(catalog, _oid(o), qty, row_in.get("unit_word"))
+                break
             if slot and len(said) == 1 and slot not in slots:
                 slots[slot] = said[0]
                 continue
         break
+    if pr_note and isinstance(pr, dict):
+        pr["_note"] = pr_note
     return pr
 
 
@@ -924,6 +1144,8 @@ def _by_line(catalog: Any, row: dict, row_in: dict, lid: str, strict: bool) -> d
     pr = _pick(catalog, lid, row_in)
     off = as_dict(g(pr, "offer")) or {}
     _from_price(row, pr, off, qty)
+    if pr.get("_note") and row.get("offer_id"):
+        row["note"] = "; ".join(x for x in (row.get("note"), pr["_note"]) if x)
     if g(pr, "status") == "no_match":
         row.update(status="check", slot="variant",
                    ask=("такой позиции линейки нет: " + str(g(pr, "explain") or ""))[:160])
@@ -1009,6 +1231,16 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
             elif done is None and hits and share >= 0.6 and not row_in.get("article"):
                 done = _by_line(catalog, row, row_in, str(g(hits[0], "line_id")), strict=False)
                 done["close_match"] = True  # not the named line itself: never proof that the named product exists
+        if done is not None and row_in.get("pack") and done.get("offer_id"):
+            off = _pack_offer(catalog, str(g(_offer(catalog, done["offer_id"]), "line_id") or ""), row_in)
+            if off is not None:
+                close = done.get("close_match")
+                qty = row_in.get("quantity")
+                row = _base(n, row_in)
+                row["_catalog"] = catalog
+                done = _from_price(row, _price(catalog, _oid(off), qty, row_in.get("unit_word")), off, qty)
+                if close:
+                    done["close_match"] = True
         vers = _client_versions(row_in.get("name") or "")
         if done is not None and vers and row_in.get("name") and (done.get("close_match") or not any(
                 re.search(r"(?<![\w.])" + re.escape(v) + r"(?![\w.])", str(done.get("name") or "")) for v in vers)):
@@ -1030,7 +1262,8 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
                 else:
                     row = done
                     row["_catalog"] = catalog
-        if done is not None and done.get("close_match") and not _shares_head(row_in, done, catalog):
+        if done is not None and done.get("close_match") and (not _shares_head(row_in, done, catalog)
+                                                            or _latin_missing(row_in, done)):
             done = None  # «microsoft sql server 2016» → EgoSecure: a «проверьте» row must share the vendor or head word
             row = _base(n, row_in)
             row["_catalog"] = catalog
@@ -1040,10 +1273,14 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
             row["status"] = "not_found"
             row["hint"] = _outside(catalog, row_in.get("name") or "")
             _absent_state(catalog, row, row_in)
-        elif not row_in.get("private") and HOME_RE.search(str(row.get("name") or "")):
+        elif not row_in.get("private") and _home_only(catalog, row):
             # only a home or private-person offer was found for an organisation: never shown as the answer
             row.update(status="check", slot="variant", offer_id=None, unit_price=None, total=None,
                        ask="для организации подходящей редакции в каталоге нет, есть только домашняя: уточнит менеджер")
+        elif not row_in.get("private") and row.get("offer_id") and _home_offer(_offer(catalog, row["offer_id"])):
+            # a home offer of a line that also sells to organisations: never shown as the answer
+            row.update(status="check", slot="variant", offer_id=None, unit_price=None, total=None,
+                       ask="найдена домашняя редакция; для организации уточните позицию")
     except Exception as e:  # noqa: BLE001  one bad row never breaks the table
         row.update(status="check", ask="не удалось сверить строку: проверит менеджер", hint=str(e)[:120])
     row.pop("_catalog", None)
@@ -1053,6 +1290,14 @@ def resolve_row(catalog: Any, row_in: dict, n: int) -> dict:
 
 
 _VER_RE = re.compile(r"(?<![\w.])(\d{1,2}\.\d{1,2}|\d{2}|(?:19|20)\d{2})(?![\w.])")
+
+
+def _latin_missing(row_in: dict, row: dict) -> bool:
+    """A Latin product word of the row («ocsp») that the close-match offer name lacks: another product (wave 12,
+    item B, record 101368: «OCSP Client» is not «TSP Client»)."""
+    have = set(_tokens(str(row.get("name") or "")))
+    return any(w not in have for w in re.findall(r"[a-z]{3,}", str(row_in.get("name") or "").lower())
+               if w not in GENERIC)
 
 
 def _client_versions(name: str) -> list[str]:

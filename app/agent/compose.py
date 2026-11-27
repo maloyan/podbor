@@ -33,7 +33,7 @@ _PROTECT_RE = re.compile(
     re.IGNORECASE)
 _ABBR = ("в т. ч.", "в т.ч.", "т. ч.", "т.ч.", "т. е.", "т.е.", "т. д.", "т.д.", "т. п.", "т.п.", "и др.", "руб.", "шт.", "мес.", "г.", "гг.", "др.", "напр.",
          "см.", "стр.", "ул.", "д.", "тел.", "коп.", "млн.", "тыс.", "ок.", "пр.", "англ.", "e.g.", "i.e.", "vs.",
-         "пп.", "п.", "ст.", "ч.", "гл.", "разд.", "прил.", "вкл.", "млрд.")
+         "пп.", "п.", "ст.", "ч.", "гл.", "разд.", "прил.", "вкл.", "млрд.", "раб.", "дн.")
 _LIST_RE = re.compile(r"^\s*(?:[•\-–—*]|\d{1,2}[.)])\s+")
 _PRONOUN_RE = re.compile(r"^\W*(?:он|она|оно|они|это|там|его|её|ее|их|ему|им|ей|этот|эта|эти|туда|тогда|"
                          r"he|she|it|they|this|there)\b", re.IGNORECASE)
@@ -57,7 +57,7 @@ def _protect(text: str) -> tuple[str, list[str]]:
         return f"\x00{len(spans) - 1}\x01"
     out = _PROTECT_RE.sub(sub, text)
     for a in _ABBR:  # an abbreviation's dot never ends a sentence
-        out = re.sub(r"(?<![\w])" + re.escape(a) + r"(?=\s+[а-яёa-z0-9])", lambda m: sub(m), out)
+        out = re.sub(r"(?<![\w])" + re.escape(a) + r"(?=\s+[а-яёa-z0-9—–\-(])", lambda m: sub(m), out)
     # «и т. п.)», «т. е.,»: a two-part abbreviation before a closing mark or a comma is one token (never «и т). П.»)
     out = re.sub(r"(?<![\w])(?:т\.\s?[епдч]\.|и\s+др\.)(?=[)\]»,;:])", lambda m: sub(m), out)
     return out, spans
@@ -417,3 +417,85 @@ def unescape(text: str) -> str:
         return text
     import html  # noqa: PLC0415
     return _ENTITY_RE.sub(lambda m: html.unescape(m.group(0)), text)
+
+
+# ---------------------------------------------------------------- the close of a knowledge-base answer (wave 12, item 8)
+# The owner: a how-to question (key, documents, order status) is closed by the answer itself. It ends with a statement
+# and the operator offer, never with a clarifying question, unless the question picks a product or asks for data that
+# the answer needs (licence count, OS, edition, term, order number, ИНН).
+KB_OPERATOR_LINE = "Если вопрос не решён, нажмите «Позвать оператора»: менеджер ответит здесь, в этом чате."
+KB_OPERATOR_LINE_EN = "If this does not solve it, press «Позвать оператора»: a manager will answer here."
+_KB_KEEP_Q_RE = re.compile(
+    r"сколько\s+(?:\w+\s+){0,2}(?:лицензи|пользовател|устройств|компьютер|мест|узл|сервер|ящик)|"
+    r"как(?:ой|ая|ую|ие|их)\s+(?:\w+\s+)?(?:продукт|программ|лицензи|редакци|верси|срок|ос\b|операционн|тариф|план)|"
+    r"на\s+какой\s+срок|windows\s+или|или\s+(?:linux|macos|windows)|нов\w+\s+(?:лицензи\w*\s+)?или\s+продлени|"
+    r"нужн\w*\s+(?:\w+\s+){0,2}лицензи|рабоч\w+\s+мест|пользовател|устройств|"
+    r"номер\w*\s+(?:вашего\s+)?заказ|\bинн\b|реквизит",
+    re.IGNORECASE)
+# a question about a past order («какой продукт был в заказе?») picks nothing: the answer closes with a statement
+_KB_PAST_Q_RE = re.compile(r"куплен\w*|купил\w*|был\w*\s+(?:\w+\s+)?в\s+заказ|в\s+заказе|покупал\w*|приобретал\w*|заказывал\w*",
+                           re.IGNORECASE)
+# an instruction that got a stray «?» («Напишите менеджеру … «Вопросы по заказу»?»): a statement, not a question
+_KB_ORDER_RE = re.compile(r"^\W*(?:если\s+[^,]+,\s*)?(?:напишите|обратитесь|откройте|нажмите|зайдите|перейдите|"
+                          r"укажите|проверьте|отправьте|свяжитесь)\b", re.IGNORECASE)
+_KB_ASK_WORD_RE = re.compile(r"\b(?:ли|как\w*|что|чем|сколько|когда|где|котор\w*|почему|зачем|чей|чья)\b|"
+                             r"\b(?:вы|вам|вас)\s+\w+\s*\?", re.IGNORECASE)
+_KB_OPERATOR_RE = re.compile(r"позвать\s+оператора|call\s+an?\s+operator", re.IGNORECASE)
+
+
+def close_kb(text: str, lang: str = "ru") -> str:
+    """The close of a knowledge-base answer to a how-to question. A trailing question that picks a product or asks for
+    needed data stays, and then nothing changes. Otherwise: an instruction with a stray «?» becomes a statement, a
+    needless clarifying question at the end is dropped, and the operator line closes the answer (once)."""
+    sents = split(text)
+    if not sents:
+        return text
+    if sents[-1].text.rstrip().endswith("?") and _KB_KEEP_Q_RE.search(sents[-1].text) and \
+            not _KB_PAST_Q_RE.search(sents[-1].text):
+        return text
+    while sents and sents[-1].text.rstrip().endswith("?"):
+        last = sents[-1].text.rstrip()
+        if _KB_ORDER_RE.search(last) and not _KB_ASK_WORD_RE.search(last):
+            sents[-1] = Sent(last[:-1].rstrip() + ".", sents[-1].line, sents[-1].list_item)
+            break
+        if len(sents) == 1:
+            return text  # the question is the whole answer: no statement to keep
+        sents = sents[:-1]
+    out = clean(join(sents))
+    if not _KB_OPERATOR_RE.search(out):
+        out = f"{out} {KB_OPERATOR_LINE_EN if lang == 'en' else KB_OPERATOR_LINE}".strip()
+    return out
+
+
+# ---------------------------------------------------------------- VAT statements (wave 12, item D)
+# The shop rule (KB entry price_vat, store.softline.ru/delivery_info/): catalog prices are final and include VAT. A
+# sentence that says a price is without VAT or that VAT comes on top is false; the only source for a VAT statement is
+# that entry. «может не облагаться НДС» (the registry exception of the entry) is allowed.
+VAT_BAD_RE = re.compile(
+    r"без\s+(?:уч[её]та\s+)?ндс|плюс\s+ндс|\+\s*ндс|ндс\s+сверху|сверху\s+(?:\w+\s+){0,2}ндс|"
+    r"ндс\s+(?:в\s+(?:цену|стоимость)\s+)?не\s+включ|не\s+включа\w*\s+(?:в\s+себя\s+)?ндс|"
+    r"(?:добав|начисл|прибав)\w*\s+(?:\w+\s+){0,2}ндс|ндс\s+(?:\w+\s+)?(?:добав|начисл|прибав)\w*|"
+    r"excl\w*\s+(?:of\s+)?vat|vat\s+(?:is\s+)?not\s+included|plus\s+vat|vat\s+on\s+top|without\s+vat",
+    re.IGNORECASE)
+
+
+def vat_violations(text: str) -> list[str]:
+    """The sentences of text that contradict the shop's VAT rule («Цена указана без НДС», «НДС сверху»)."""
+    return [s.text for s in split(text or "") if VAT_BAD_RE.search(s.text.replace("ё", "е"))]
+
+
+def cut_vat(text: str, entry_text: str | None = None) -> str:
+    """Drop the VAT sentences that contradict the rule. With entry_text (the answer of KB entry price_vat), its first
+    sentence takes their place once, before a trailing question."""
+    bad = vat_violations(text)
+    if not bad:
+        return text
+    out = drop_sentences(text, lambda s: s in bad, keep_if_empty=False)
+    rule = split(" ".join((entry_text or "").split()))
+    if rule and rule[0].text not in out:
+        sents = split(out)
+        if sents and sents[-1].text.rstrip().endswith("?"):
+            out = join(sents[:-1] + [Sent(rule[0].text, sents[-1].line, False), sents[-1]])
+        else:
+            out = f"{out} {rule[0].text}".strip()
+    return clean(out)

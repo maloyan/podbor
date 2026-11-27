@@ -322,10 +322,11 @@ async def test_outside_product_gets_same_class_cards_and_the_operator(tmp_path):
     agent.catalog.outside_class = lambda text: SimpleNamespace(product="Tableau", class_id="backup", lines=hits,
                                                                note="не аналог, а продукты того же класса")
     a, _, _ = await run(agent, "нужен Tableau на 10 пользователей")
-    assert a["handoff"] is False
+    # wave 12 (R04b item 5, the owner's rule): an outside vendor goes to the manager; class-mates as a side option
+    assert a["handoff"] is True and a["handoff_code"] == "not_in_catalog"
     assert [c["offer_id"] for c in a["cards"]] == ["6001", "5001"]
     assert "не аналог, а продукты того же класса" in a["text"] and a["text"].startswith("«Tableau» в каталоге")
-    assert "Позвать оператора" in a["quick_replies"]
+    assert "подготовит КП" in a["text"]
 
 
 async def test_outside_hook_is_optional(tmp_path):

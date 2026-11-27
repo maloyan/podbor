@@ -76,6 +76,10 @@ class Plan:
     terms: list[int] = field(default_factory=list)                 # «на 1 и 2 года» → [12, 24]
 
 
+LICENCE_ONE_RE = re.compile(r"(?<![\w])на\s+(?:1|одн\w*|один)\s+(?:рабоч\w+\s+)?(?:мест\w*|пк\b|устройств\w*|"
+                            r"пользовател\w*|компьютер\w*|станц\w*|узел|узл\w*)", re.IGNORECASE)
+
+
 def client_quantity(text: str) -> int | None:
     """The client's quantity: «на 50 сотрудников», «40 шт», «100шт», «30 nodes»; a bare number only in a short
     answer («50»). None when absent or when two different quantities are named."""
@@ -91,6 +95,8 @@ def client_quantity(text: str) -> int | None:
         if m and len(words) <= 3:
             vals = [int(m.group(1))]
     vals = list(dict.fromkeys(vals))
+    if len(vals) > 1 and 1 in vals and LICENCE_ONE_RE.search(t):
+        vals.remove(1)  # wave 12 (item M): «на 1 место» is the licence's unit, «3 штуки» is the count
     return vals[0] if len(vals) == 1 else None
 
 

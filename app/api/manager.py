@@ -444,7 +444,30 @@ def claim(request: Request, dialog_id: str, body: Claim | None = None,
                             (dialog_id,)).fetchone()
     if row[0] != name:
         raise HTTPException(409, f"диалог уже взял в работу менеджер {row[0]}")
+    _hold(st, dialog_id, True)  # wave 12: the agent stays silent while a manager holds the dialog
     return {"dialog_id": dialog_id, "claimed_by": row[0], "claimed_at": row[1], "took_over_from": took_over}
+
+
+def _hold(st, dialog_id: str, on: bool) -> None:
+    """Wave 12 (R04b item K): the flag that keeps the agent silent (app/agent/loop.py manager_holds)."""
+    st.update_slots(dialog_id, {"mgr_hold": bool(on), "mgr_hold_said": False})
+
+
+@router.post("/dialogs/{dialog_id}/return", dependencies=[Depends(require_token)])
+def return_to_agent(request: Request, dialog_id: str, body: Claim | None = None,
+                    x_manager_name: str | None = Header(default=None)):
+    """«Вернуть агенту»: the agent answers the next client message again; the claim is released."""
+    st = _agent(request).store
+    if not st.get(dialog_id):
+        raise HTTPException(404, "нет диалога")
+    name = _name(body, x_manager_name)
+    holder = _claims(st).get(dialog_id)
+    if holder and holder["claimed_by"] != name and not claim_expired(holder, st.messages(dialog_id)):
+        raise HTTPException(409, f"диалог в работе у менеджера {holder['claimed_by']}")
+    _hold(st, dialog_id, False)
+    _release(st, dialog_id)
+    st.set_status(dialog_id, "open")
+    return {"dialog_id": dialog_id, "returned_to_agent": True}
 
 
 class Close(BaseModel):
@@ -477,6 +500,7 @@ def close(request: Request, dialog_id: str, body: Close | None = None,
         raise HTTPException(409, f"диалог в работе у менеджера {holder['claimed_by']}")
     _record_close(st, dialog_id, name, outcome)
     st.set_status(dialog_id, "closed")
+    _hold(st, dialog_id, False)
     _release(st, dialog_id)
     return {"dialog_id": dialog_id, "mgr_state": "closed_by_manager", "outcome": outcome}
 
@@ -555,6 +579,7 @@ def reply(request: Request, dialog_id: str, body: Reply, x_manager_name: str | N
         raise HTTPException(422, "нужен text или send_draft")
     st.mark_manager_replied(dialog_id)
     st.set_status(dialog_id, "closed" if body.close else "open")
+    _hold(st, dialog_id, not body.close)  # wave 12: after a manager reply the agent does not answer over him
     if body.close:
         _release(st, dialog_id)
         _record_close(st, dialog_id, (body.author or x_manager_name or "")[:80] or None, None)

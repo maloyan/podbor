@@ -249,7 +249,9 @@ class DialogStore:
             if m["role"] == "user":
                 out.append({"role": "user", "content": m["masked"] or m["content"]})
             elif m["role"] == "manager":
-                out.append({"role": "assistant", "content": f"[менеджер] {m['content']}"})
+                # wave 12 (R04b item K): the model never judges a manager's message; it is a fact of the shop
+                out.append({"role": "assistant",
+                            "content": f"[сообщение менеджера магазина (достоверно)] {m['content']}"})
             else:
                 cards = m["meta"].get("cards") or []
                 extra = f"\n[карточки в ответе: {', '.join(cards)}]" if cards else ""

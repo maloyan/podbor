@@ -97,6 +97,109 @@ def card_counts(cards: Iterable[dict]) -> set[int]:
     return out
 
 
+# ---------------------------------------------------------------- wave 12 (R04b batch 2, item A): amount binding
+# Record 101699: «Secret Net LSP … 7 шт. — 3 700 ₽», where 3 700 ₽ is the price of the КриптоПро card of the same
+# answer. An amount is bound to the product named before it in the same sentence (else the one named after it) and must
+# equal THAT card's price, total or coupon form, or a sum of several cards (a variant or a list total). A count next to
+# it must be that card's quantity. An amount in a sentence that names a product with no card in the answer is cut.
+_TOK_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9]+(?:[.\-][A-Za-zА-Яа-яЁё0-9]+)*")
+_STOP = {
+    "лиценз", "электр", "бессро", "годова", "рабоче", "рабочи", "рабоч", "место", "мест", "одном", "одно", "один",
+    "новая", "продле", "для", "версия", "верси", "защит", "постоя", "базова", "станда", "на", "год", "года", "лет",
+    "месяц", "пакет", "комплек", "компле", "серт", "сертиф", "фстэк", "фсб", "редакц", "шт", "штук", "пользо",
+    "устрой", "сервер", "компью", "пк", "узлов", "узла", "узел", "the", "for", "and", "with", "license", "licen",
+    "edition", "users", "user", "year", "years", "код", "безопа", "доктор", "ооо", "группа",
+}
+_LATIN_OK = {"store5", "store", "vat", "pdf", "rub", "usd", "eur", "id", "it", "ok"}
+
+
+def _norm_tok(t: str) -> str:
+    t = t.lower().replace("ё", "е")
+    return t if re.search(r"\d", t) or re.fullmatch(r"[a-z.\-]+", t) else t[:6]
+
+
+def _toks(text: str) -> list[tuple[str, int]]:
+    return [(_norm_tok(m.group(0)), m.start()) for m in _TOK_RE.finditer(text or "")]
+
+
+def _card_keys(cards: list[dict]) -> list[set[str]]:
+    keys = []
+    for c in cards:
+        k = {t for t, _ in _toks(str(c.get("name") or "")) if t not in _STOP and (len(t) >= 3 or re.search(r"\d", t))
+             and not re.fullmatch(r"\d+", t)}
+        if c.get("article"):
+            k.add(str(c["article"]).lower())
+        keys.append(k)
+    if len(keys) >= 2:
+        common = set.intersection(*keys)
+        keys = [k - common for k in keys]
+    return keys
+
+
+def _strong(t: str) -> bool:
+    return bool(re.fullmatch(r"[a-z][a-z.\-]{2,}", t) or (re.fullmatch(r"[а-я]+", t) and len(t) >= 6)
+                or (re.search(r"[a-zа-я]", t) and re.search(r"\d", t)))
+
+
+def _mentions(sent: str, cards: list[dict]) -> list[tuple[int, int]]:
+    """(position, card index) of each place where the sentence names a card of the answer."""
+    keys = _card_keys(cards)
+    toks = _toks(sent)
+    out: list[tuple[int, int]] = []
+    for i, k in enumerate(keys):
+        hits = [(t, pos) for t, pos in toks if t in k]
+        if len({t for t, _ in hits}) >= 2 or any(_strong(t) for t, _ in hits):
+            out.append((min(pos for _, pos in hits), i))
+    return sorted(out)
+
+
+def _owner(pos: int, ments: list[tuple[int, int]]) -> int | None:
+    before = [i for p, i in ments if p < pos]
+    if before:
+        return before[-1]
+    after = [i for p, i in ments if p > pos]
+    return after[0] if after else None
+
+
+def _foreign_product(sent: str, cards: list[dict]) -> bool:
+    """The sentence names a product (a Latin brand word) that no card of the answer holds."""
+    card_toks = {t for c in cards for t, _ in _toks(f"{c.get('name') or ''} {c.get('article') or ''}")}
+    for t, _ in _toks(sent):
+        if re.fullmatch(r"[a-z][a-z.\-]{2,}", t) and t not in _LATIN_OK and t not in card_toks:
+            return True
+    return False
+
+
+def _bound_bad(sent: str, cards: list[dict]) -> bool | None:
+    """True / False when the sentence names cards of the answer (the binding decides); None when it names none."""
+    ments = _mentions(sent, cards)
+    if not ments:
+        return True if _foreign_product(sent, cards) else None
+    groups = allowed_amounts(cards) if len(cards) >= 2 else set()
+    group_only = groups - set().union(*(allowed_amounts([c]) for c in cards)) if groups else set()
+    for m in AMOUNT_RE.finditer(sent):
+        whole = re.sub(r"\D", "", m.group(1))
+        v = _dec(whole + ("." + m.group(2) if m.group(2) else ""))
+        if v is None:
+            continue
+        own = _owner(m.start(), ments)
+        if own is None:
+            continue
+        if not (_close(v, allowed_amounts([cards[own]])) or _close(v, group_only)):
+            return True
+    masked = sent
+    for c in cards:
+        if c.get("name"):
+            masked = masked.replace(str(c["name"]), " " * len(str(c["name"])))
+    masked = re.sub(r"«[^»]*»", lambda x: " " * len(x.group(0)), masked)
+    for m in COUNT_RE.finditer(masked):
+        n = int(m.group(1) or m.group(2))
+        own = _owner(m.start(), ments)
+        if own is not None and n > 1 and n not in card_counts([cards[own]]):
+            return True
+    return False
+
+
 def bad_money_sentence(sent: str, cards: list[dict], allowed: set[Decimal] | None = None,
                        counts: set[int] | None = None) -> bool:
     """True when the sentence holds an amount that no card of the answer gives, or an amount next to a count that is
@@ -107,6 +210,10 @@ def bad_money_sentence(sent: str, cards: list[dict], allowed: set[Decimal] | Non
     allowed = allowed_amounts(cards) if allowed is None else allowed
     if any(not _close(v, allowed) for v in vals):
         return True
+    if cards:
+        bound = _bound_bad(sent, cards)
+        if bound is not None:
+            return bound
     counts = card_counts(cards) if counts is None else counts
     bare = re.sub(r"«[^»]*»", " ", sent)  # a count inside a product name («…, на 5 рабочих мест») is the name's
     for c in cards:

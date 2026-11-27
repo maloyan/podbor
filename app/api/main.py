@@ -196,7 +196,8 @@ def create_app(agent: Any = None, web_dir: str | Path = "web") -> FastAPI:
         msg = body.message.strip()
         if not msg:
             raise HTTPException(422, "пустое сообщение")
-        if len(msg) > int(os.getenv("MAX_MESSAGE_CHARS", "2000")):
+        from app.agent.spec import message_limit  # noqa: PLC0415  (a pasted list may be up to 12,000 characters)
+        if len(msg) > message_limit(msg):
             raise HTTPException(413, "сообщение слишком длинное")
         if not limiter.allow(client_ip(request)):
             raise HTTPException(429, "слишком много сообщений, попробуйте через минуту")

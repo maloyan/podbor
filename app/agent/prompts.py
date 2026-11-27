@@ -216,8 +216,8 @@ REQ_SAVED_TEXT = "Реквизиты компании добавил в граф
 REQ_SAVED_NO_KP_TEXT = "Реквизиты компании сохранил: добавлю их в графу «Заказчик», когда соберём черновик КП."
 REQ_SAVED_SHORT_TEXT = "Реквизиты компании сохранил для графы «Заказчик» черновика КП."
 REQ_BAD_TEXT = "Не смог принять реквизиты: {errs}. Проверьте их или введите в форме под КП."
-OUTSIDE_CLASS_TEXT = ("«{product}» в каталоге магазина нет. В карточках ниже {note}{cls}. Если нужен именно "
-                      "«{product}», нажмите «Позвать оператора».")
+OUTSIDE_CLASS_TEXT = ("«{product}» в каталоге магазина нет. В карточках ниже {note}{cls}. Передал запрос "
+                      "менеджеру: он свяжется с вами и подготовит КП на «{product}».")
 PRODUCT_NOT_IN_CATALOG_TEXT = "«{what}» в каталоге магазина нет."
 POSITION_NOT_IN_CATALOG_TEXT = "Такой позиции в каталоге магазина нет."
 # batch 2, B: the code found a priced offer of the named line (the model said «нет цены» / «нет в каталоге»)
@@ -314,3 +314,17 @@ CODE_RU_UNKNOWN = ("По данным каталога не могу подтв�
 DEGRADED_LINE_TEXT = "Нашёл в каталоге «{title}»."
 DEGRADED_NO_FIT_TEXT = "Нашёл в каталоге «{title}», но подходящей позиции{what} с ценой у него нет."
 DEGRADED_LINE_TEXT_EN = "I found «{title}» in the catalog."
+
+
+# Wave 12 (R04b item K): while a manager holds the dialog, the agent never answers; the client gets one neutral line.
+MANAGER_HOLD_TEXT = "Передал ваше сообщение менеджеру, он ответит здесь."
+MANAGER_HOLD_AGAIN_TEXT = "Менеджер уже в диалоге, он ответит здесь."
+MANAGER_HOLD_TEXT_EN = "I have passed your message to the manager, they will answer here."
+OUTSIDE_HANDOFF_LINE = "Передал запрос менеджеру: он свяжется с вами и подготовит КП."
+NOT_IN_FEED_ALTS_TEXT = ("Версии с этой страницы в каталоге нет. В каталоге есть та же линейка с ценой, варианты ниже; "
+                         "если нужна именно версия со страницы, нажмите «Позвать оператора».")
+LINE_PRICED_NO_FIT_TEXT = ("У этой линейки в каталоге есть позиции с ценой, но точной позиции под ваш запрос среди них нет. "
+                           "Передал запрос менеджеру: он подберёт позицию и назовёт цену здесь, в этом чате.")
+EDITION_SWAP_TEXT = "Редакция «{edition}», которую вы назвали, в каталоге есть: карточка ниже."
+UNIT_SUM_LINE_TEXT = ("В карточке {n} шт.: {ws} ПК и {srv} сервер(а), лицензия этой линейки считается на устройства, "
+                      "сервер входит в это число.")

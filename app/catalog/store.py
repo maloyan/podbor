@@ -239,16 +239,32 @@ class Catalog:
         con = self._con()
         for w in words:
             forms = edition_forms(w)
-            if any(_tok_match(f, t) for h in top for t in tokens(h.title) for f in forms):
-                continue
-            ids = [h.line_id for h in top]
-            q = (f"SELECT 1 FROM offers WHERE line_id IN ({','.join('?' * len(ids))}) AND ("
-                 + " OR ".join("name_norm LIKE ?" for _ in forms) + ") LIMIT 1")
-            if con.execute(q, (*ids, *[f"%{f}%" for f in forms])).fetchone():
-                continue
-            m = re.search(re.escape(w), query, re.I)
+            if len(w) <= 2:
+                # wave 12 (item P): a short edition word («Exchange SE») matches whole words only, never «server»
+                ids = [h.line_id for h in top]
+                from .search import BRAND_ALIASES as _BA  # noqa: PLC0415  («SE» of Astra = «Special Edition»)
+                alts = [w.lower(), *[a.lower() for a in _BA.get(w.lower(), [])]]
+                rx = re.compile(r"(?<![0-9a-zа-я])(?:" + "|".join(re.escape(a) for a in alts) + r")(?![0-9a-zа-я])")
+                if any(rx.search(h.title.lower()) for h in top):
+                    continue
+                q = f"SELECT name_norm FROM offers WHERE line_id IN ({','.join('?' * len(ids))})"
+                if any(rx.search(r[0] or "") for r in con.execute(q, ids)):
+                    continue
+            else:
+                if any(_tok_match(f, t) for h in top for t in tokens(h.title) for f in forms):
+                    continue
+                ids = [h.line_id for h in top]
+                q = (f"SELECT 1 FROM offers WHERE line_id IN ({','.join('?' * len(ids))}) AND ("
+                     + " OR ".join("name_norm LIKE ?" for _ in forms) + ") LIMIT 1")
+                if con.execute(q, (*ids, *[f"%{f}%" for f in forms])).fetchone():
+                    continue
+            m = re.search(r"(?<![\w])" + re.escape(w) + r"(?![\w])", query, re.I) or re.search(re.escape(w), query, re.I)
             typed = query[m.start():m.end()] if m else w
-            base = next((h for h in hits if not h.is_addon), hits[0])
+            core = [t for t in query_tokens(query) if t != w.lower() and len(t) >= 3]
+            base = next((h for h in hits if not h.is_addon and core and
+                         tokens(re.sub(re.escape(h.vendor or ""), "", h.title, flags=re.I))[:1]
+                         and _tok_match(core[0], tokens(re.sub(re.escape(h.vendor or ""), "", h.title, flags=re.I))[0])),
+                        None) or next((h for h in hits if not h.is_addon), hits[0])
             for h in hits:
                 h.edition_absent, h.closest = typed, base.title
                 note = f"Редакции «{typed}» в каталоге нет; ближайшее: «{base.title}»"
@@ -356,6 +372,78 @@ class Catalog:
         r = self._con().execute(f"SELECT {_LINE_COLS} FROM lines WHERE line_id=?", (line_id,)).fetchone()
         return self._line_hit(r) if r else None
 
+    # ---------- wave 12 (R04b): catalog facts against a false absence ----------
+    def offer_dicts(self, line_id: str) -> list[dict]:
+        """price_unit, pack_size and band of every offer of the line (for names.pack_claim_ok)."""
+        rows = self._con().execute("SELECT id, price_unit, pack_size, band_from, band_to, price_num FROM offers "
+                                   "WHERE line_id=?", (line_id,)).fetchall()
+        return [{"id": r[0], "price_unit": r[1], "pack_size": r[2], "band_from": r[3], "band_to": r[4],
+                 "priced": bool(r[5])} for r in rows]
+
+    def priced_offers_like(self, line_id: str, text: str, limit: int = 3) -> list[Offer]:
+        """The priced offers of the line ranked by the client's words (synonyms applied: «установочный пакет» =
+        «установочный комплект»); with no shared word, the cheapest priced offers. Empty = the line has no price.
+        Used before any «цена по запросу» claim about a line (record 102168: 31 priced offers, «установочный
+        комплект» 1 680 ₽)."""
+        offers = [o for o in self._offers_of(line_id) if o.price]
+        if not offers:
+            return []
+        title = set(tokens(self._title_of(line_id)))
+        qt = [t for t in query_tokens(text or "") if t not in title and t not in LICENCE_WORDS and len(t) >= 3]
+
+        def score(o: Offer) -> tuple:
+            nt = tokens(o.name or "")
+            hit = sum(1 for q in qt if any(n.startswith(q[:5]) or q.startswith(n[:5]) for n in nt if len(n) >= 3))
+            return (-hit, o.price)
+        return sorted(offers, key=score)[:limit]
+
+    def article_family(self, line_id: str) -> str | None:
+        """Dr.Web product family by the article prefix of the line's offers: LBW workstations, LBS servers, LBG
+        gateways, LBM mail, LBP mobile (wave 12, item P: «Desktop Security Suite» is LBW, never a gateway)."""
+        cache = self.__dict__.setdefault("_fam_cache", {})
+        if line_id not in cache:
+            rows = self._con().execute("SELECT substr(article,1,3), count(*) FROM offers WHERE line_id=? AND article "
+                                       "LIKE 'LB_-%' GROUP BY 1 ORDER BY 2 DESC", (line_id,)).fetchall()
+            cache[line_id] = DRWEB_FAMILY.get((rows[0][0] or "").upper()) if rows else None
+        return cache[line_id]
+
+    def _drweb_family_order(self, query: str | None, hits: list[LineHit]) -> list[LineHit]:
+        """A Dr.Web request names a family («Desktop Security Suite», рабочие станции, ПК): the lines of that family
+        first, the other families of the vendor after them. No family named: the order stays."""
+        if not query or not hits:
+            return hits
+        want = None
+        for rx, fam in DRWEB_WANT:
+            if rx.search(query):
+                want = fam
+                break
+        if want is None or not any(self.article_family(h.line_id) for h in hits[:8]):
+            return hits
+        if want != "workstation" and not any(self.article_family(h.line_id) == want for h in hits):
+            return hits
+        if want == "workstation" and not any(self.article_family(h.line_id) == want for h in hits):
+            extra = [self.get_line(lid) for lid in ("drweb/комплексная-защита", "drweb/комплексная-защита-+-центр-управления")]
+            hits = [h for h in extra if h is not None] + hits
+        return sorted(hits, key=lambda h: (self.article_family(h.line_id) is not None
+                                           and self.article_family(h.line_id) != want))
+
+    def same_line_priced(self, text: str, limit: int = 3) -> list[Offer]:
+        """The priced base licences of the line that the text names, one per term (the cheapest, a workstation
+        licence first): for a page or a version the feed lacks (record 102638 «КриптоАРМ версии 6»: annual 525279
+        1 450 ₽, perpetual 525278 2 900 ₽). Updates, support certificates and add-ons are left out."""
+        core = re.sub(r"\(?\s*(?:лицензи\w*\s+)?верси\w*\s*\d+(?:[.,]\d+)*\s*\)?|\bv\.?\s*\d+(?:[.,]\d+)*", " ",
+                      text or "", flags=re.I)  # the version the feed lacks is not a search word
+        hits = self.search_lines(core, limit=3)
+        hit = next((h for h in hits if h.n_priced), None)
+        if hit is None:
+            return []
+        offers = [o for o in self._offers_of(hit.line_id) if o.price and o.license_kind in ("new", None)
+                  and o.term_months is not None]
+        best: dict[int, Offer] = {}
+        for o in sorted(offers, key=lambda o: (o.price, not re.search(r"рабоч\w* мест", o.name or "", re.I))):
+            best.setdefault(int(o.term_months), o)
+        return sorted(best.values(), key=lambda o: (o.term_months == 0, o.term_months))[:limit]
+
     # ---------- API ----------
     def categories(self) -> list[Category]:
         if getattr(self, "_cats", None) is None:
@@ -433,6 +521,7 @@ class Catalog:
         hits = self._priced_first(query, hits)
         self._edition_flag(query, hits)
         hits = self._platform_order(hits, platform)
+        hits = self._drweb_family_order(query, hits)
         if not (query and ASK_SPECIAL.search(query)) and not license_kind:
             for h in hits:
                 if h.n_priced and not h.n_priced_new and h.note is None:
@@ -2211,7 +2300,15 @@ ADDON_TITLE = re.compile(r"\badd-?ons?\b|\bplug-?ins?\b|плагин|допол�
 # Words that make an add-on when they follow a base title of the same vendor («MDaemon AntiVirus» = anti-virus of the
 # MDaemon mail server; «Kaspersky Anti-Virus» has no base line «Kaspersky» and stays a product).
 ADDON_AFTER_BASE = re.compile(r"(?:anti-?virus|antivirus|anti-?spam|antispam|webmail|outlook|for outlook)\b", re.I)
-_EDITION_WORD = re.compile(r"standard|standart|стандарт\w*|pro|professional|профессиональн\w*|enterprise|premium|"
+DRWEB_FAMILY = {"LBW": "workstation", "LBS": "server", "LBG": "gateway", "LBM": "mail", "LBP": "mobile"}
+DRWEB_WANT: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"gateway|шлюз|интернет[- ]шлюз", re.I), "gateway"),
+    (re.compile(r"mail security|почтов|mail server", re.I), "mail"),
+    (re.compile(r"server security|файлов\w* сервер|серверн|\bсервер(?:а|ов)?\b", re.I), "server"),
+    (re.compile(r"mobile|мобильн|android|андроид", re.I), "mobile"),
+    (re.compile(r"desktop|рабоч\w* станц|рабоч\w* мест|\bпк\b|компьютер|десктоп", re.I), "workstation"),
+]
+_EDITION_WORD = re.compile(r"se|standard|standart|стандарт\w*|pro|professional|профессиональн\w*|enterprise|premium|"
                            r"basic|базов\w*|ultimate|plus|плюс|advanced|расширенн\w*|select|essentials|business|бизнес",
                            re.I)
 

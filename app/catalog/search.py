@@ -58,6 +58,9 @@ BRAND_ALIASES: dict[str, list[str]] = {
     "автокада": ["autocad"], "ревит": ["revit"], "солидворкс": ["solidworks"], "компаса": ["компас"],
     "астры": ["astra"], "астру": ["astra"], "доктора": ["dr"], "drweb": ["dr web"], "др.веб": ["dr web"],
     "континента": ["континент"], "випнет": ["vipnet"], "vipnet": ["випнет"],
+    # wave 12 (record 102814): «конкурентные лицензии» = the feed's «Concurrent»
+    "конкурентные": ["concurrent"], "конкурентных": ["concurrent"], "конкурентная": ["concurrent"],
+    "конкурентной": ["concurrent"], "конкурентную": ["concurrent"], "конкурентный": ["concurrent"],
 }
 # Renamed vendors and products (batch 2, B): the client's name -> the catalog's successor, with the note shown to
 # the client. Applied only when the client's own words find no line. Never silent: every hit carries the note.
@@ -246,7 +249,23 @@ FILLER = set("""хотел хотела хотели хотелось хотим
 вот тут там его ее её их им они она оно мы вы ты он кто зачем почему какой у к о а я""".split())
 
 
+# Phrases of the client that the feed writes with other words (wave 12, R04b item 6, record 102168: «установочный пакет»
+# = the feed's «установочный комплект»). Applied to the query only, never to the index.
+PHRASE_SYNONYMS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"установочн\w*\s+(?:пакет|набор|диск|дистрибутив)\w*", re.I), "установочный комплект"),
+    (re.compile(r"(?:пакет|набор|дистрибутив)\w*\s+(?:для\s+)?установк\w*", re.I), "установочный комплект"),
+]
+
+
+def normalize_query(query: str) -> str:
+    out = query or ""
+    for rx, rep in PHRASE_SYNONYMS:
+        out = rx.sub(rep, out)
+    return out
+
+
 def query_tokens(query: str) -> list[str]:
+    query = normalize_query(query)
     toks = [t for t in tokens(query) if t not in STOP]
     core = [t for t in toks if t not in FILLER]
     return core or toks or tokens(query)
