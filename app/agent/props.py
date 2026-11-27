@@ -148,9 +148,26 @@ def product_offers(catalog: Any, text: str) -> tuple[str, list[dict]]:
     title = str(getattr(h, "title", "") or "")
     toks = [t for t in query_tokens(pw) if len(t) >= 2]
     if not toks or not all(t[:5] in title.lower() for t in toks):
-        return "", []
+        # wave 18 (j17-100903): a greeting or intent words around the name («добрый день! хотим приобрести лицензию
+        # office 2024 для дома и бизнеса»): the line whose whole title (the vendor word may be left out) is in the
+        # client's text, with a Latin word or a number in it; else the model answers
+        qset = {t[:5] for t in toks}
+        h = next((x for x in hits if _title_in_query(str(getattr(x, "title", "") or ""), qset)), None)
+        if h is None:
+            return "", []
+        title = str(getattr(h, "title", "") or "")
     offers = [as_dict(o) for o in (catalog.line_offers(h.line_id) or [])]
     return title, offers
+
+
+def _title_in_query(title: str, qset: set[str]) -> bool:
+    from app.catalog.search import query_tokens  # noqa: PLC0415
+
+    tt = [t for t in query_tokens(title) if len(t) >= 2]
+    if tt and tt[0][:5] not in qset:
+        tt = tt[1:]  # the vendor word («Microsoft») is often left out by the client
+    hard = [t for t in tt if re.search(r"[a-z0-9]", t)]
+    return len(tt) >= 2 and bool(hard) and all(t[:5] in qset for t in tt)
 
 
 def answer(catalog: Any, text: str) -> dict | None:
@@ -170,7 +187,9 @@ def answer(catalog: Any, text: str) -> dict | None:
     oid = str(g(o, "id", "offer_id"))
     name = str(g(o, "display_name", "name", default=oid)) if len(offers) == 1 else title
     yn = _yes_no(kind, text, value)
-    where = f"в карточке «{name}»" if len(offers) == 1 else f"в карточках «{name}» ({len(offers)} позиций)"
+    # wave 18 (j17-100903): never «в карточке»: the answer has no card, and the checker rejects a card reference
+    # with no card (the turn then went to the model, which said «не указан»)
+    where = f"в описании товара «{name}»" if len(offers) == 1 else f"в описаниях товаров «{name}» ({len(offers)} позиций)"
     body = f"{where} указано: {value}."
     want = asked_platform(text) if kind == "platform" else None
     if want and not yn:

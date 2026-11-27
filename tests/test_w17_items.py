@@ -102,6 +102,9 @@ def test_first_proposal_cards_are_the_code_pair(cat, tmp_path):
     ("в Office 2024 для дома и бизнеса есть русский язык?", "473582", "русская версия"),
     ("есть ли русский язык в Office 2024 для дома и бизнеса?", "473582", "русская версия"),
     ("Windows 11 Pro поставляется электронно?", "380385", "электронная"),
+    # wave 18 (j17-100903): a greeting and intent words around the product name
+    ("добрый день! хотим приобрести лицензию office 2024 для дома и бизнеса. подскажите, в вашей версии есть "
+     "русский язык?", "473582", "русская версия"),
 ])
 def test_property_answer_from_card(cat, q, offer, want):
     from app.agent import props

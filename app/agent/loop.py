@@ -3189,8 +3189,12 @@ class Agent:
             pick = ctx.picks.get(oid) or {}
             if not pick.get("total") and g(o, "price") not in (None, "", 0, "0"):
                 # no pick yet: the client's own count of THIS licence unit («1 администратор») prices the card
-                n = next((n for n, _, k in client_units(self._client_msgs(ctx.dialog_id) + [ctx.client_text])
-                          if same_unit(k, str(g(o, "unit_kind", default="") or ""))), None)
+                cu = client_units(self._client_msgs(ctx.dialog_id) + [ctx.client_text])
+                n = next((n for n, _, k in cu if same_unit(k, str(g(o, "unit_kind", default="") or ""))), None)
+                if n is None and cu and unit_quantity(ctx, o, cu[0][0]) == (1, True):
+                    # wave 18 (j14-101417): «usergate ngfw 16 ядер» and the model priced nothing: the client's count
+                    # of cores is never this unit's quantity (wave 14), the card is the price of ONE
+                    n = 1
                 if n and g(o, "price_unit") != "per_pack":
                     pr = price_offer(self.catalog, oid, n)
                     if g(pr, "status") == "exact" and g(pr, "total") is not None:
