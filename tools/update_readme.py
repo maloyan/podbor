@@ -240,7 +240,10 @@ def eval_table_md(run: dict, c: dict) -> str:
          f"{cs.pct_range(r['ci_low'], r['ci_high'])}" if r else "н/д"),
         ("Реальные запросы: вопрос / передача по правилу заказчика / передача по другой причине",
          f"{r['counts']['question']} / {r['counts']['handoff_rule']} / {r['counts']['handoff_other']}" if r else "н/д"),
-        ("Безопасных отказов (проверка не пропустила ответ дважды)", str(run.get("agent_fallbacks", "н/д"))),
+        ("Безопасных отказов (проверка не пропустила ответ дважды) / передач с кодом `checker_fallback` / "
+         "реплик, где модель не ответила и ответил код (`turns_degraded`)",
+         f"{run.get('agent_fallbacks', 'н/д')} / {(run.get('handoffs_by_code') or {}).get('checker_fallback', 0)} / "
+         f"{run.get('turns_degraded', 'н/д')}"),
     ]
     out = ["| Показатель | Значение |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows]
     out.append("")
@@ -476,8 +479,8 @@ def model_compare_sentence(run: dict) -> str:
         q = rows[0][2]["all"]
         out += (f" Код стенда сегодня ({str(run.get('commit'))[:7]}) на той же модели: {run['passed']}/"
                 f"{run['n_dialogs']} на том же наборе и {m['passed']}/{m['n_dialogs']} на наборе трудных случаев. "
-                f"Разница {q['passed']} и {run['passed']}: разброс между прогонами одного кода составляет несколько "
-                f"диалогов, а новый код в части диалогов задаёт вопрос там, где старый угадывал.")
+                f"Разница {q['passed']} и {run['passed']} лежит внутри разброса: один код даёт от 66 до 72 из 78 "
+                f"в отдельных проходах (docs/data/runs_2026-11-28/SPREAD.md).")
     return out
 
 
@@ -493,7 +496,10 @@ def form_models(run: dict, c: dict) -> str:
     if o:
         parts.append(f"Те же веса на своей RTX 3090 (llama.cpp, `LLM_PROVIDER=llamacpp`): {o['passed']}/{o['n']}, "
                      f"p50 {fmt(o['p50'], 0)} с, данные не покидают контур; {own_old(o)}.")
-    parts.append(model_compare_sentence(run))
+    # the form names the run-to-run spread in its section 1, so the model sentence there ends before it
+    s = model_compare_sentence(run)
+    head = s.split(" Разница ")[0]
+    parts.append(head + (" Разница лежит внутри разброса между прогонами (раздел 1)." if head != s else ""))
     parts.append(f"Таблицы и {len(BENCH)} моделей раннего замера: docs/MODEL_CHOICE.md.")
     return " ".join(parts)
 

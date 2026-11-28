@@ -19,14 +19,17 @@
 # make docs ALLOW_SMALL=1         build from a partial run on purpose (never for the submit)
 # make summaries                  rebuild eval/summaries/*.json from the run JSONL (needs eval/runs/, not in git)
 USD_RUB ?= 82.3130
-# FINAL runs of 27.11 (started 23:24 MSK): the stand's model (qwen/qwen3.8-27b) on the final code, commit FINAL_COMMIT,
+# FINAL runs of 28.11 (started 02:58 MSK; the file names keep 2026-11-27): the stand's model (qwen/qwen3.8-27b) on the
+# final code, commit FINAL_COMMIT,
 # frozen copy of the code, rule-based simulated client, concurrency 3, the STAND SETTING: REASONING_DEFAULT=off and
 # REASONING_FAST=off (the defaults of docker-compose.yml and .env.example), so no model call runs with hidden
 # reasoning. The code default of the loop stays low (app/agent/loop.py). The summaries record REASONING_DEFAULT=off.
 # The earlier final runs on commit 8ec8dde with REASONING_DEFAULT=low are kept only as eval/runs/prev8ec8dde_low_*
-# (not in git, not read by the documents). The reports print «Commit: none», so the commit comes from FINAL_COMMIT.
+# (not in git, not read by the documents). The runs on commit 6009edc with REASONING_DEFAULT=off are kept only as
+# eval/runs/prev6009edc_off_* (not in git, not read by the documents). The reports print «Commit: none», so the commit
+# comes from FINAL_COMMIT. Run-to-run spread on the same code: docs/data/runs_2026-11-28/ (paired passes 4dabbc3 / 6009edc).
 # Suites: all (SOURCE_RUN), attacks (ATTACKS_RUN), mix = jury12 + spec + customer in one run (SUITE_JURY12, SUITE_SPEC).
-FINAL_COMMIT ?= 6009edc
+FINAL_COMMIT ?= 4dabbc3
 SOURCE_RUN ?= final_qwen38_27b_all_2026-11-27
 SOURCE_META ?= eval/runs/report_final_qwen38_27b_all.md
 ATTACKS_RUN ?= final_qwen38_27b_attacks_2026-11-27
@@ -58,9 +61,9 @@ SUITE_REPLAY ?= open_qwen38_27b_replay_2026-11-27
 GIGA_COMMIT ?= a712f8f
 # Commit of the code that runs on the stand (GET /version of the stand). The ONE place for it: the documents name
 # the stand's commit only through this variable (tools/update_readme.py). The code of the stand (app/, web/,
-# docker-compose.yml) = commit 6009edc = FINAL_COMMIT; later commits change documents only.
+# docker-compose.yml) = commit 4dabbc3 = FINAL_COMMIT; later commits change documents only.
 # tools/update_readme.py checks with git, per run commit, whether app/ and web/ equal those of SHIPPED_COMMIT.
-SHIPPED_COMMIT ?= 6009edc
+SHIPPED_COMMIT ?= 4dabbc3
 GIGA_SUITES ?= all jury jury10 jury11 spec attacks
 RUN ?= eval/summaries/$(SOURCE_RUN).json
 RUN_ARGS = --run $(RUN) $(if $(ALLOW_SMALL),--allow-small,)
